@@ -1,4 +1,4 @@
-import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { X } from "lucide-react";
@@ -17,7 +17,7 @@ import ErrorBoundary from "./components/ErrorBoundary";
 import { Tooltip } from "./components/Tooltip";
 import DesktopBridge from "./components/DesktopBridge";
 import { getHealth } from "./api/client";
-import { isDesktop } from "./desktop";
+import { desktop, isDesktop } from "./desktop";
 
 const NAV_ITEMS = [
   { to: "/analysis", label: "Analysis", icon: Upload, hint: "Add media and run AI analysis" },
@@ -29,6 +29,7 @@ const NAV_ITEMS = [
 ];
 
 export default function App() {
+  const navigate = useNavigate();
   const setEnvironment = useStore((s) => s.setEnvironment);
   const setConfig = useStore((s) => s.setConfig);
   const environment = useStore((s) => s.environment);
@@ -91,6 +92,25 @@ export default function App() {
     : !environment.model_available
     ? { ok: false, label: "No AI model", title: "No vision GGUF is configured or available" }
     : { ok: true, label: "Engine + AI ready", title: "Tools, llama.cpp and the model are all available" };
+
+  const aiNotReady = Boolean(environment)
+    && (!environment?.llamacpp_running || !environment?.model_available);
+  const [setupBusy, setSetupBusy] = useState(false);
+  const onSetUpAi = async () => {
+    if (!isDesktop) {
+      navigate("/models");
+      return;
+    }
+    setSetupBusy(true);
+    try {
+      await desktop.runSetup();
+      toast.info("Setup started. Follow the setup window.");
+    } catch (err) {
+      toast.error(`Could not start setup: ${String(err)}`);
+    } finally {
+      setSetupBusy(false);
+    }
+  };
 
   // Responsive floor: 1024px is the supported minimum width. Below that, show
   // a dismissible banner (the app is not laid out for narrow viewports).
@@ -257,6 +277,27 @@ export default function App() {
             )}
           </div>
         </header>
+
+        {aiNotReady && (
+          <div className="flex flex-wrap items-center gap-3 border-b border-warn/40 bg-warn/10 px-5 py-3 text-sm">
+            <Cpu size={18} className="shrink-0 text-warn" />
+            <div className="min-w-0 flex-1">
+              <div className="font-semibold text-text">AI isn't set up yet</div>
+              <div className="text-xs text-text-dim">
+                Analysis needs a local AI model. Set it up once — the app restarts when it's ready.
+              </div>
+            </div>
+            <button
+              type="button"
+              className="ui-btn ui-btn-primary"
+              onClick={onSetUpAi}
+              disabled={setupBusy}
+            >
+              {setupBusy ? "Starting setup…" : "Set up AI now"}
+            </button>
+          </div>
+        )}
+
         <main className="flex-1 overflow-auto p-5">
           <motion.div
             initial={{ opacity: 0, y: 6 }}

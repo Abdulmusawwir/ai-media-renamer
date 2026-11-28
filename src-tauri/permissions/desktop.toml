@@ -18,5 +18,6 @@ commands.allow = [
   "open_data_folder",
   "get_backend_status",
   "restart_app",
+  "run_setup",
   "quit_app",
 ]

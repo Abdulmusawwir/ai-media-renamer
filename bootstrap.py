@@ -637,6 +637,7 @@ def _install_llamacpp_runtime(win, step: int) -> None:
             last_err = exc
             continue
 
+    _log(f"llama.cpp runtime download failed: {last_err}")
     win.set_step(step, "\u2716 llama.cpp download failed")
     win.set_progress(0)
     win.set_info(f"Automatic download failed: {last_err}. "
@@ -676,10 +677,13 @@ def _download_hf_with_mirror(url: str, dest: Path, win, label: str,
             return
         except Exception as exc:
             if expected_sha256 and "SHA-256 mismatch" in str(exc):
+                _log(f"checksum mismatch for {label}: {exc}")
                 raise RuntimeError(
                     f"Checksum verification failed for {label}: {exc}")
             last_err = exc
+            _log(f"download error for {label} from {host}: {exc}")
             continue
+    _log(f"download failed for {label}: {last_err}")
     raise RuntimeError(f"Download failed for {label}: {last_err}")
 
 
@@ -702,6 +706,7 @@ def _install_llamacpp_models(win, step: int, needs: set[str],
     """
     needs_vision = "vision_model" in needs
     needs_text = "text_model" in needs
+    _log(f"installing models: needs={sorted(needs)} vision={needs_vision} text={needs_text}")
 
     if needs_vision:
         model = _pick_llamacpp_model("vision", rec)
@@ -739,6 +744,7 @@ def _install_llamacpp_models(win, step: int, needs: set[str],
     configure_llamacpp_install(model["name"], gguf_path,
                                mmproj_path if needs_vision else None,
                                make_default=True)
+    _log(f"configured llama.cpp model {model['name']}: {gguf_path}")
 
     win.set_step(step, f"\u2713 {model['label']} \u2014 ready")
     win.set_progress(100)
@@ -748,11 +754,20 @@ def _install_llamacpp_models(win, step: int, needs: set[str],
 
 def _start_llamacpp_server(win) -> bool:
     """Launch the installed llama.cpp server (idempotent) and wait for it."""
+    _log("starting llama.cpp server")
     win.set_step(0, "\u27f3 Starting llama.cpp server...")
     win.set_progress(50)
     win.set_info("Launching local AI server in background...")
     win.update()
     ok = ensure_llamacpp_server(timeout=40)
+    _log(f"llama.cpp server start result: {ok}")
+    if not ok:
+        server_log = Path(engine.LOG_DIR) / "llamacpp_server.log"
+        try:
+            tail = server_log.read_text(encoding="utf-8", errors="replace")[-1500:]
+            _log(f"llamacpp_server.log tail: {tail}")
+        except Exception as exc:
+            _log(f"no llamacpp_server.log: {exc}")
     win.set_progress(100)
     win.set_info("")
     win.update()
@@ -1311,16 +1326,10 @@ def main(argv: list[str] | None = None) -> int:
         llm_exe = LLAMACPP_EXE if LLAMACPP_EXE.exists() else _resolve_binary_path("llama-server")
         if not llm_exe:
             _install_llamacpp_runtime(win, step)
-        if _llamacpp_server_running():
-            win.set_step(step, "\u2713 Checking llama.cpp... running")
+        else:
+            win.set_step(step, "\u2713 Checking llama.cpp... ready")
             win.set_progress(100)
             win.set_info("")
-        elif not _start_llamacpp_server(win):
-            win.set_step(step, "\u26a0 llama.cpp server did not start")
-            win.set_progress(100)
-            win.set_info("Please start llama-server manually and restart this app.")
-            win.update()
-            return _finish_setup(win, no_launch, success=False)
         win.update()
         step += 1
 
@@ -1355,6 +1364,23 @@ def main(argv: list[str] | None = None) -> int:
             _install_llamacpp_models(win, step, needs, rec_llamacpp)
             step += 1
         win.update()
+
+        # Start the server only after the model step. A fresh install previously
+        # tried this first, so llama-server had no GGUF to load and setup always
+        # failed at "Starting llama.cpp server".
+        if not _llamacpp_server_running():
+            if not _start_llamacpp_server(win):
+                win.set_step(step, "\u26a0 llama.cpp server did not start")
+                win.set_progress(100)
+                win.set_info("See cache/debug.log and logs/llamacpp_server.log for details.")
+                win.update()
+                return _finish_setup(win, no_launch, success=False)
+        else:
+            win.set_step(step, "\u2713 Checking llama.cpp... running")
+            win.set_progress(100)
+            win.set_info("")
+        win.update()
+        step += 1
 
         # ---- Step: Whisper (speech-to-text, when the profile needs it) ----
         if "whisper" in needs:
@@ -1393,6 +1419,7 @@ def main(argv: list[str] | None = None) -> int:
         return _finish_setup(win, no_launch)
 
     except Exception as exc:
+        _log(f"setup failed: {type(exc).__name__}: {exc}")
         if win.root:
             win.set_step(0, "\u2716 Setup failed")
             win.set_progress(0)

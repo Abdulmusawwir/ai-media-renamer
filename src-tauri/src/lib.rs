@@ -50,6 +50,7 @@ pub fn run() {
             commands::open_data_folder,
             commands::get_backend_status,
             commands::restart_app,
+            commands::run_setup,
             commands::quit_app
         ])
         .on_window_event(|window, event| {
