@@ -24,6 +24,7 @@ export interface Desktop {
     onProgress?: (event: unknown) => void
   ): Promise<void>;
   relaunch(): Promise<void>;
+  runSetup(): Promise<void>;
 }
 
 const w = window as unknown as {
@@ -119,5 +120,8 @@ export const desktop: Desktop = {
     if (!isDesktop) return;
     const { relaunch } = await import("@tauri-apps/plugin-process");
     await relaunch();
+  },
+  async runSetup(): Promise<void> {
+    await desktop.invoke("run_setup");
   },
 };

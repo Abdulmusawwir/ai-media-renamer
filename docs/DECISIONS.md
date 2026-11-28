@@ -20,6 +20,9 @@ Current architectural and UI rules. These are facts for the next session, not su
 - Per-file status is keyed by the full original path; `asset_error` now carries `path` as well as the basename `name`.
 - `frontend/src/utils/relativeTime.ts` and `analysisResults.ts` hold the shared time and result/status helpers.
 - The Tailwind theme uses `ok` for success; `success` is not a defined colour token.
+- The setup wizard installs the AI model before starting llama-server. Starting the server first left a fresh install with no GGUF to load.
+- When `/api/environment` says AI is not ready, the app shell shows a prominent banner with a one-click "Set up AI now" action (desktop invokes `run_setup`; browser links to Models).
+- Setup failures are appended to `cache/debug.log`; server crashes are in `logs/llamacpp_server.log`.
 
 ## Repository and release
 

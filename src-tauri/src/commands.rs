@@ -184,6 +184,13 @@ pub fn restart_app(app: AppHandle) {
     app.exit(0);
 }
 
+/// Start the same setup flow the tray menu offers, so the SPA can offer a
+/// one-click fix when AI is missing at launch.
+#[tauri::command]
+pub fn run_setup(app: AppHandle) {
+    crate::tray::run_setup(app);
+}
+
 #[tauri::command]
 pub fn quit_app(app: AppHandle) -> Result<(), String> {
     let state = app.state::<ShellState>();
