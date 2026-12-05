@@ -127,13 +127,10 @@ pub fn run_setup(app: AppHandle) {
 
 fn run_setup_now(app: AppHandle) {
     // Setup now runs inside the app through /api/setup, so the backend stays
-    // alive and cancelling never restarts the whole shell.
-    let for_main = app.clone();
-    if let Err(err) = app.run_on_main_thread(move || {
-        if let Err(err) = crate::open_setup_window(&for_main) {
-            crate::settings::log(&format!("could not open setup window: {err}"));
-        }
-    }) {
-        crate::settings::log(&format!("could not schedule setup window: {err}"));
+    // alive and cancelling never restarts the whole shell. This runs on the
+    // worker thread spawned by run_setup; building the window here (not on
+    // the main thread) avoids the Windows WebView2 creation deadlock.
+    if let Err(err) = crate::open_setup_window(&app) {
+        crate::settings::log(&format!("could not open setup window: {err}"));
     }
 }

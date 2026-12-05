@@ -183,13 +183,15 @@ pub fn restart_app(app: AppHandle) {
 /// Open the same setup flow the tray menu offers, as a styled SPA window.
 #[tauri::command]
 pub fn run_setup(app: AppHandle) -> Result<(), String> {
-    let for_main = app.clone();
-    app.run_on_main_thread(move || {
-        if let Err(err) = crate::open_setup_window(&for_main) {
+    // Build the window from a worker thread, like startup does for the main
+    // window. Building on the main thread deadlocks WebView2 creation on
+    // Windows (the completion event needs the main loop it is blocking).
+    std::thread::spawn(move || {
+        if let Err(err) = crate::open_setup_window(&app) {
             crate::settings::log(&format!("could not open setup window: {err}"));
         }
-    })
-    .map_err(|err| format!("could not schedule the setup window: {err}"))
+    });
+    Ok(())
 }
 
 #[tauri::command]
