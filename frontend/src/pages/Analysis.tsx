@@ -521,7 +521,11 @@ export default function Analysis() {
   // Allow the global Ctrl/Cmd+Enter shortcut (registered in App) to run the
   // exact same pipeline as the Run button.
   useEffect(() => {
-    const handler = () => runAnalysis();
+    // Pages stay mounted (hidden) under keep-alive; only run from Analysis.
+    const handler = () => {
+      if (window.location.pathname !== "/analysis") return;
+      runAnalysis();
+    };
     window.addEventListener("amr:run-analysis", handler);
     return () => window.removeEventListener("amr:run-analysis", handler);
   }, [runAnalysis]);

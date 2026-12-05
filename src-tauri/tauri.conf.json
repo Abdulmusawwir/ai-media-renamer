@@ -28,6 +28,17 @@
         "height": 680,
         "minWidth": 640,
         "minHeight": 520,
+        "decorations": false,
+        "visible": false,
+        "create": false
+      },
+      {
+        "label": "startup-error",
+        "title": "AI Media Renamer",
+        "width": 640,
+        "height": 480,
+        "minWidth": 480,
+        "minHeight": 360,
         "visible": false,
         "create": false
       }

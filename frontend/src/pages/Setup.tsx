@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
-import { Check, Download, FolderOpen, RefreshCw, Sparkles, X } from "lucide-react";
+import { Check, Download, FolderOpen, Minus, RefreshCw, Sparkles, Square, X } from "lucide-react";
 import { PageHeader } from "../components/PageHeader";
 import { Tooltip } from "../components/Tooltip";
 import { Spinner } from "../components/Skeleton";
@@ -25,6 +25,59 @@ const INITIAL_STATUS: SetupStatus = {
   progress: 0,
   events: [],
 };
+
+// Frameless setup window chrome (decorations are off for this window), so
+// the title bar matches the app instead of using the native Windows bar.
+function SetupTitleBar() {
+  if (!isDesktop) return null;
+  const act = async (kind: "minimize" | "toggleMaximize" | "close") => {
+    try {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      const win = getCurrentWindow();
+      if (kind === "minimize") await win.minimize();
+      else if (kind === "toggleMaximize") await win.toggleMaximize();
+      else await win.close();
+    } catch {
+      /* window controls are best-effort */
+    }
+  };
+  return (
+    <div
+      data-tauri-drag-region
+      className="flex h-10 items-center justify-between border-b border-border bg-bg-elev px-3"
+    >
+      <span data-tauri-drag-region className="text-xs font-medium text-text-dim">
+        AI setup
+      </span>
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          aria-label="Minimize"
+          className="ui-btn-icon"
+          onClick={() => void act("minimize")}
+        >
+          <Minus size={14} />
+        </button>
+        <button
+          type="button"
+          aria-label="Maximize or restore"
+          className="ui-btn-icon"
+          onClick={() => void act("toggleMaximize")}
+        >
+          <Square size={13} />
+        </button>
+        <button
+          type="button"
+          aria-label="Close"
+          className="ui-btn-icon hover:text-danger"
+          onClick={() => void act("close")}
+        >
+          <X size={14} />
+        </button>
+      </div>
+    </div>
+  );
+}
 
 export default function Setup() {
   const navigate = useNavigate();
@@ -130,6 +183,7 @@ export default function Setup() {
 
   return (
     <div className="min-h-screen bg-bg text-text">
+      <SetupTitleBar />
       <main className="mx-auto w-full max-w-3xl space-y-4 p-6">
       <PageHeader
         icon={Sparkles}

@@ -26,6 +26,11 @@ Current architectural and UI rules. These are facts for the next session, not su
 - Lazy routes preload on idle and on sidebar hover/focus, and use a skeleton fallback, so sidebar switches do not flash a plain loading state.
 - The desktop build script copies the installer to `dist\AI-Media-Renamer-<version>-setup.exe` so the setup file is not hidden next to the plain app exe in the bundle folder.
 - Setup progress events are throttled (labels always; progress/info at most 1/s) so download logs stay readable.
+- Main-app pages are keep-alive once visited (hidden, scroll restored per page); the Analysis keyboard shortcut ignores events while Analysis is hidden.
+- AI readiness refetches on window focus/visibility so the banner clears after setup completes in the other window.
+- Downloads resume from the `.part` file via Range requests; only checksum failures discard partial bytes.
+- The setup window is frameless with an in-app title bar (drag region + minimize/maximize/close).
+- Backend startup failures show the in-app startup-error page (Retry/Open Logs/Quit commands) in a dedicated window instead of a native dialog.
 - The separate splash window was removed. Tauri's `frontendDist` points at the real SPA build (`../frontend/dist`), and both capability files include the `setup` window.
 - When `/api/environment` says AI is not ready, the app shell shows a prominent banner with a one-click "Set up AI now" action (desktop invokes `run_setup`; browser links to Models).
 - Setup failures are appended to `cache/debug.log`; server crashes are in `logs/llamacpp_server.log`.

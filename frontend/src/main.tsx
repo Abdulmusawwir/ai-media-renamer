@@ -8,6 +8,7 @@ import { queryClient } from "./lib/query";
 import Toaster from "./components/Toaster";
 import ErrorBoundary from "./components/ErrorBoundary";
 import Analysis from "./pages/Analysis";
+import StartupError from "./pages/StartupError";
 import { getAnalysisToken, setAuthReady, setDesktopToken } from "./api/client";
 import { isDesktop } from "./desktop";
 
@@ -59,10 +60,17 @@ if (isDesktop) {
   setAuthReady(getAnalysisToken());
 }
 
+const startupErrorMode = Boolean(
+  (window as unknown as { __AMR_STARTUP_ERROR__?: boolean }).__AMR_STARTUP_ERROR__
+);
+
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <ErrorBoundary label="the app">
       <QueryClientProvider client={queryClient}>
+        {startupErrorMode ? (
+          <StartupError />
+        ) : (
         <BrowserRouter>
           <Suspense fallback={<RouteFallback />}>
             <Routes>
@@ -82,6 +90,7 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
             </Routes>
           </Suspense>
         </BrowserRouter>
+        )}
         <Toaster />
       </QueryClientProvider>
     </ErrorBoundary>

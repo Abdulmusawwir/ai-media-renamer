@@ -3342,7 +3342,8 @@ def download_file(url: str, dest: Path,
     HTTPS is mandatory: plain-HTTP downloads are rejected outright. When
     ``expected_sha256`` is supplied, the downloaded bytes are verified against
     the published digest before the file is accepted; a mismatch raises
-    ``RuntimeError`` and the partial file is removed.
+    ``RuntimeError`` and the partial file is removed. Transport failures keep
+    the ``.part`` file so a later call resumes with a Range request.
 
     Args:
         url: HTTPS URL to download.
@@ -3362,15 +3363,45 @@ def download_file(url: str, dest: Path,
     if not url.lower().startswith("https://"):
         raise ValueError(f"Refusing to download over insecure transport: {url}")
     tmp = dest.with_suffix(".part")
+    checksum_failed = False
     try:
-        resp = requests.get(url, stream=True, timeout=30)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        existing = tmp.stat().st_size if tmp.exists() else 0
+        headers = {"Range": f"bytes={existing}-"} if existing else {}
+        resp = requests.get(url, stream=True, timeout=30, headers=headers)
+        if resp.status_code == 416 and existing:
+            # The partial file already covers the whole resource (a previous
+            # attempt died after the last byte). Fall through to verification
+            # by treating the .part file as complete.
+            tmp.rename(dest)
+            if expected_sha256:
+                try:
+                    verify_sha256(dest, expected_sha256, dest.name)
+                except Exception:
+                    checksum_failed = True
+                    dest.unlink(missing_ok=True)
+                    raise
+            return True
         resp.raise_for_status()
         if not resp.url.lower().startswith("https://"):
             raise ValueError(f"Refusing to follow redirect to insecure transport: {resp.url}")
-        total = int(resp.headers.get("content-length", 0))
-        downloaded = 0
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        with open(tmp, "wb") as f:
+        if resp.status_code == 206 and existing:
+            downloaded = existing
+            range_total = resp.headers.get("content-range", "")
+            if "/" in range_total:
+                downloaded_total = range_total.rsplit("/", 1)[-1]
+                if downloaded_total.isdigit():
+                    total = int(downloaded_total)
+                else:
+                    total = existing + int(resp.headers.get("content-length", 0))
+            else:
+                total = existing + int(resp.headers.get("content-length", 0))
+            mode = "ab"
+        else:
+            downloaded = 0
+            total = int(resp.headers.get("content-length", 0))
+            mode = "wb"
+        with open(tmp, mode) as f:
             for chunk in resp.iter_content(chunk_size=chunk_size):
                 if chunk:
                     f.write(chunk)
@@ -3382,11 +3413,15 @@ def download_file(url: str, dest: Path,
             try:
                 verify_sha256(dest, expected_sha256, dest.name)
             except Exception:
+                checksum_failed = True
                 dest.unlink(missing_ok=True)
                 raise
         return True
     except Exception:
-        if tmp.exists():
+        # Keep the .part file on transport failures so a retry resumes with a
+        # Range request instead of starting a multi-GB download over. Only a
+        # checksum failure discards it (the bytes are provably wrong).
+        if checksum_failed and tmp.exists():
             tmp.unlink(missing_ok=True)
         raise
 
