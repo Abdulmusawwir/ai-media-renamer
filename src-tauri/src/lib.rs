@@ -350,7 +350,7 @@ pub(crate) fn open_setup_window(app: &AppHandle) -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
     let script = desktop_init_script(port, &token);
-    let window = WebviewWindowBuilder::new(app, "setup", WebviewUrl::External(target.parse()?))
+    let _window = WebviewWindowBuilder::new(app, "setup", WebviewUrl::External(target.parse()?))
         .title("AI setup")
         .inner_size(960.0, 720.0)
         .min_inner_size(760.0, 560.0)
@@ -359,9 +359,24 @@ pub(crate) fn open_setup_window(app: &AppHandle) -> Result<(), Box<dyn Error>> {
         .visible(true)
         .initialization_script(script.as_str())
         .build()?;
-    // External windows do not navigate on build alone (the main window relies
-    // on the same explicit navigate in desktop_ready), so load /setup now.
-    window.navigate(target.parse()?)?;
+    // External windows do not navigate on build alone, and a navigate issued
+    // immediately after build can be dropped before the webview is ready
+    // (the main window avoids this by navigating from desktop_ready, seconds
+    // later). Delay briefly, then navigate on the main thread.
+    let app_for_nav = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(700));
+        let nav_app = app_for_nav.clone();
+        let _ = app_for_nav.run_on_main_thread(move || {
+            if let Some(window) = nav_app.get_webview_window("setup") {
+                if let Ok(url) = target.parse() {
+                    let _ = window.navigate(url);
+                }
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        });
+    });
     Ok(())
 }
 
