@@ -187,6 +187,7 @@ class TestDownloadFile:
         class _FakeResp:
             headers = {"content-length": "3"}
             url = "https://example.com/x.zip"
+            status_code = 200
 
             def raise_for_status(self):
                 return None
@@ -194,7 +195,7 @@ class TestDownloadFile:
             def iter_content(self, chunk_size=8192):
                 return [b"abc"]
 
-        def fake_get(url, stream=True, timeout=30):
+        def fake_get(url, stream=True, timeout=30, headers=None):
             calls.append(url)
             return _FakeResp()
 
@@ -213,6 +214,7 @@ class TestDownloadFile:
         class _FakeResp:
             headers = {"content-length": str(len(data))}
             url = "https://example.com/x.zip"
+            status_code = 200
 
             def raise_for_status(self):
                 return None
@@ -221,12 +223,66 @@ class TestDownloadFile:
                 return [data]
 
         monkeypatch.setattr(engine.requests, "get",
-                            lambda url, stream=True, timeout=30: _FakeResp())
+                            lambda url, stream=True, timeout=30, headers=None: _FakeResp())
         ok = engine.download_file(
             "https://example.com/x.zip", dest,
             expected_sha256="b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9")
         assert ok is True
         assert dest.read_bytes() == data
+
+    def test_resumes_from_existing_part_file(self, tmp_path, monkeypatch):
+        dest = tmp_path / "model.gguf"
+        part = dest.with_suffix(".part")
+        part.write_bytes(b"hello ")
+        seen_headers = []
+
+        class _FakeResp:
+            headers = {"content-length": "6", "content-range": "bytes 6-11/12"}
+            url = "https://example.com/model.gguf"
+            status_code = 206
+
+            def raise_for_status(self):
+                return None
+
+            def iter_content(self, chunk_size=8192):
+                return [b"world!"]
+
+        def fake_get(url, stream=True, timeout=30, headers=None):
+            seen_headers.append(headers or {})
+            return _FakeResp()
+
+        monkeypatch.setattr(engine.requests, "get", fake_get)
+        progress = []
+        ok = engine.download_file(
+            "https://example.com/model.gguf", dest,
+            progress_callback=lambda done, total: progress.append((done, total)),
+        )
+        assert ok is True
+        assert dest.read_bytes() == b"hello world!"
+        assert seen_headers[0].get("Range") == "bytes=6-"
+        assert progress[-1] == (12, 12)
+
+    def test_transport_failure_keeps_part_for_resume(self, tmp_path, monkeypatch):
+        dest = tmp_path / "model.gguf"
+
+        class _FakeResp:
+            headers = {"content-length": "6"}
+            url = "https://example.com/model.gguf"
+            status_code = 200
+
+            def raise_for_status(self):
+                return None
+
+            def iter_content(self, chunk_size=8192):
+                yield b"hel"
+                raise ConnectionError("dropped")
+
+        monkeypatch.setattr(engine.requests, "get",
+                            lambda url, stream=True, timeout=30, headers=None: _FakeResp())
+        with pytest.raises(ConnectionError):
+            engine.download_file("https://example.com/model.gguf", dest)
+        assert not dest.exists()
+        assert dest.with_suffix(".part").read_bytes() == b"hel"
 
 
 # ---------------------------------------------------------------------------

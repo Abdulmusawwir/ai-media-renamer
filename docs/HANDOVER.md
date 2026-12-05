@@ -4,12 +4,17 @@ Facts on disk, not conversation history. Read this before making changes.
 
 ## Current work
 
-- Active branch: `fix/sidebar-preload` (local; **not pushed**), based on `main` at `c03eb22`.
-- Version stays **2.2.6**. The currently published installer does not yet contain this branch's hover-preload or `dist\` installer copy.
-- Task: remove the sidebar flash on first navigation (hover/focus route preloading) and make the built installer easy to find (`dist\AI-Media-Renamer-<version>-setup.exe`).
+- Active branch: `fix/keepalive-resume-suite` (local; **not pushed**), based on `main` at `6ec9c8c` plus handover docs.
+- Version stays **2.2.6**. The currently published installer does not yet contain this branch's keep-alive pages, resumable downloads, custom setup title bar, or startup-error page.
+- Task: the five follow-up improvements — keep-alive pages, AI status refresh on focus, resumable downloads, custom setup title bar, and an in-app startup-error page.
 
 ## Completed
 
+- Pages are keep-alive: visited pages stay mounted (hidden) with per-page scroll restoration, so switching back preserves state instead of remounting.
+- AI readiness refetches on window focus/visibility, so the banner clears after setup finishes in the other window without a reload.
+- Downloads resume: the `.part` file survives transport failures and continues with a Range request; only checksum failures discard it.
+- Setup window is frameless with an in-app title bar (minimize/maximize/close, drag region).
+- Backend startup failures now show an in-app error page (Retry / Open Logs / Quit) instead of a native dialog.
 - Sidebar items preload their lazy page chunk on hover/focus, so even a click before the idle preload runs does not flash the route fallback.
 - `scripts/build-desktop.ps1` now copies the installer to `dist\AI-Media-Renamer-<version>-setup.exe` (the bundle folder next to the plain app exe was easy to miss).
 - Moved `/setup` outside the app shell: standalone minimal layout with no sidebar, header, banners or toasts from the main window.
@@ -28,7 +33,7 @@ Facts on disk, not conversation history. Read this before making changes.
 | Check | Command | Result |
 |---|---|---|
 | Python lint | `python -m ruff check .` | passed |
-| Python tests | `python -m pytest -q` | 455 passed, 1 skipped |
+| Python tests | `python -m pytest -q` | 457 passed, 1 skipped |
 | Version validator | `python scripts/check_versions.py --tag v2.2.6 --latest-json dist/latest.json` | all versions match |
 | TypeScript | `npx tsc --noEmit -p tsconfig.json` | exit 0 |
 | Frontend tests | `npm test` | 8 files, 41 tests passed |
@@ -41,17 +46,19 @@ Facts on disk, not conversation history. Read this before making changes.
 | Installed analysis | Playwright on Analysis with `play_pause_buttons.mp4` | 1 asset analysed and staged, result card shown, 0 console errors |
 | Minimal setup + navigation pass | Playwright against the backend-served build | `/setup` has no sidebar/workspace/banners; sidebar switches measured 52–113 ms; 0 console errors |
 | Early-click navigation pass | Playwright, clicks before idle preload completes | Hover-preloaded switches measured 42–85 ms; 0 console errors |
+| Keep-alive + startup-error pass | Playwright against the backend-served build | Analysis source-tab state preserved across navigation; startup-error page shows Retry/Open Logs/Quit with no sidebar; 0 console errors |
+| Download resume tests | `pytest tests/test_llamacpp_setup.py` | Range resume and keep-`.part`-on-failure covered |
 | Installed launch + minimal setup | UIA + Playwright over CDP on the installed build | Main window visible immediately on launch (not offscreen); sidebar switches 40–100 ms; `/setup` has no sidebar links or workspace label; 0 console errors |
 
 No E2E suite exists; browser checks were manual Playwright runs. Two blank-window defects were found by installed testing and fixed before the final build: external windows need an explicit navigate after the webview is ready, and the window must be built off the main thread on Windows.
 
 ## Pending / uncommitted
 
-- Working tree on `fix/sidebar-preload` at the end of the build stage; commit locally after the verification gate.
+- Working tree on `fix/keepalive-resume-suite` at the end of the build stage; commit locally after the verification gate.
 
 ## Waiting on the user
 
-- Approval to push, merge and replace the v2.2.6 assets again with this preload fix.
+- Approval to push, merge and replace the v2.2.6 assets again with this suite.
 - Clean-machine first-run wizard with an empty `%APPDATA%\ai-media-renamer` and no network cache.
 - Any future push, merge or release needs a new explicit yes. Version stays 2.2.6.
 

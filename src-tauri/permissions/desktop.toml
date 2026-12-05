@@ -20,5 +20,7 @@ commands.allow = [
   "restart_app",
   "run_setup",
   "close_setup",
+  "startup_error",
+  "retry_startup",
   "quit_app",
 ]

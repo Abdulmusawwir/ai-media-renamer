@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Local capability for the shell and setup windows.",
-  "windows": ["main", "setup"],
+  "description": "Local capability for the shell, setup and startup-error windows.",
+  "windows": ["main", "setup", "startup-error"],
   "permissions": [
     "core:app:default",
     "core:event:default",

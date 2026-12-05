@@ -1,5 +1,5 @@
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { useEffect, useRef, useState } from "react";
+import { NavLink, useLocation, useNavigate } from "react-router-dom";
+import { Suspense, lazy, useEffect, useRef, useState, type ComponentType } from "react";
 import { motion } from "framer-motion";
 import { X } from "lucide-react";
 import {
@@ -18,6 +18,33 @@ import { Tooltip } from "./components/Tooltip";
 import DesktopBridge from "./components/DesktopBridge";
 import { getHealth } from "./api/client";
 import { desktop, isDesktop } from "./desktop";
+import Analysis from "./pages/Analysis";
+
+const StagingPage = lazy(() => import("./pages/Staging"));
+const CommitPage = lazy(() => import("./pages/Commit"));
+const SessionsPage = lazy(() => import("./pages/Sessions"));
+const SettingsPage = lazy(() => import("./pages/Settings"));
+const ModelsPage = lazy(() => import("./pages/Models"));
+
+// Pages stay mounted once visited (hidden with display:none) so switching
+// away and back preserves component state and scroll position instead of
+// remounting and flashing loading skeletons.
+const PAGE_COMPONENTS: Record<string, ComponentType> = {
+  analysis: Analysis,
+  staging: StagingPage,
+  commit: CommitPage,
+  sessions: SessionsPage,
+  settings: SettingsPage,
+  models: ModelsPage,
+};
+
+const RouteSkeleton = () => (
+  <div className="space-y-4" role="status" aria-label="Loading page">
+    <div className="h-12 animate-pulse rounded-lg bg-bg-elev-2" />
+    <div className="h-40 animate-pulse rounded-lg bg-bg-elev-2" />
+    <div className="h-24 animate-pulse rounded-lg bg-bg-elev-2" />
+  </div>
+);
 
 const NAV_ITEMS = [
   { to: "/analysis", label: "Analysis", icon: Upload, hint: "Add media and run AI analysis" },
@@ -91,6 +118,22 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [isDesktop, environment?.llamacpp_running, envQuery.refetch]);
 
+  // Refresh AI readiness when the window regains focus (e.g. after the
+  // separate setup window closes) so the banner/status do not go stale.
+  useEffect(() => {
+    const refetch = envQuery.refetch;
+    const onFocus = () => { void refetch(); };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void refetch();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [envQuery.refetch]);
+
   // Keep "backend reachable" separate from "AI ready": /health only proves
   // FastAPI is alive, while /api/environment also knows about llama.cpp.
   const engineStatus = !environment
@@ -134,6 +177,25 @@ export default function App() {
   }, []);
 
   const location = useLocation();
+  const segment = location.pathname.split("/")[1] || "analysis";
+  const [visited, setVisited] = useState<string[]>(() =>
+    PAGE_COMPONENTS[segment] ? [segment] : ["analysis"]
+  );
+  const mainRef = useRef<HTMLElement | null>(null);
+  const scrollBySegment = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    if (!PAGE_COMPONENTS[segment]) return;
+    setVisited((prev) =>
+      prev.includes(segment) ? prev : [...prev, segment]
+    );
+    const raf = requestAnimationFrame(() => {
+      if (mainRef.current) {
+        mainRef.current.scrollTop = scrollBySegment.current[segment] ?? 0;
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [segment]);
 
   // Global keyboard shortcuts. Modals/dialogs close on Escape; Delete removes
   // staged rows; Ctrl/Cmd+Enter runs analysis; Ctrl/Cmd+S saves; Ctrl/Cmd+Z undo.
@@ -310,19 +372,36 @@ export default function App() {
           </div>
         )}
 
-        <main className="flex-1 overflow-auto p-5">
+        <main
+          ref={mainRef}
+          className="flex-1 overflow-auto p-5"
+          onScroll={(event) => {
+            scrollBySegment.current[segment] = event.currentTarget.scrollTop;
+          }}
+        >
           <motion.div
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.2 }}
             className="mx-auto w-full max-w-[1400px]"
           >
-            {/* Per-page boundary: a crash on one route shows a fallback without
-                tearing down the app shell (sidebar / header stay alive). The
-                key resets the boundary when navigating between pages. */}
-            <ErrorBoundary key={location.pathname} label="this page">
-              <Outlet />
-            </ErrorBoundary>
+            {/* Keep-alive: visited pages stay mounted (hidden) so switching
+                back preserves state and scroll instead of remounting. Each
+                page keeps its own error boundary so a crash on one route
+                does not tear down the app shell. */}
+            {visited.map((key) => {
+              const Page = PAGE_COMPONENTS[key];
+              const active = key === segment;
+              return (
+                <div key={key} hidden={!active}>
+                  <ErrorBoundary label="this page">
+                    <Suspense fallback={active ? <RouteSkeleton /> : null}>
+                      <Page />
+                    </Suspense>
+                  </ErrorBoundary>
+                </div>
+              );
+            })}
           </motion.div>
         </main>
       </div>

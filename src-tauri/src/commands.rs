@@ -205,6 +205,26 @@ pub fn close_setup(app: AppHandle) -> Result<(), String> {
     }
 }
 
+/// Latest backend startup failure message for the in-app error page.
+#[tauri::command]
+pub fn startup_error(state: State<'_, ShellState>) -> Option<String> {
+    state
+        .startup_error
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
+/// Retry backend startup from the in-app error page: close it and restart.
+#[tauri::command]
+pub fn retry_startup(app: AppHandle) {
+    if let Some(window) = app.get_webview_window("startup-error") {
+        let _ = window.close();
+    }
+    crate::settings::log("retrying backend startup");
+    crate::start_release(&app);
+}
+
 #[tauri::command]
 pub fn quit_app(app: AppHandle) -> Result<(), String> {
     let state = app.state::<ShellState>();

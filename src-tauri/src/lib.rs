@@ -6,7 +6,7 @@ mod settings;
 mod tray;
 
 use std::error::Error;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -25,6 +25,7 @@ pub struct ShellState {
     pub pending_paths: Mutex<Vec<PathBuf>>,
     pub ready: AtomicBool,
     pub failed: AtomicBool,
+    pub startup_error: Mutex<Option<String>>,
     pub quitting: AtomicBool,
     pub data_dir: Mutex<Option<PathBuf>>,
 }
@@ -52,6 +53,8 @@ pub fn run() {
             commands::restart_app,
             commands::run_setup,
             commands::close_setup,
+            commands::startup_error,
+            commands::retry_startup,
             commands::quit_app
         ])
         .on_window_event(|window, event| {
@@ -133,7 +136,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn start_release(app: &AppHandle) {
+pub(crate) fn start_release(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         stop_backend(&app);
@@ -435,71 +438,47 @@ fn spawn_ready_fallback(app: AppHandle) {
 }
 
 fn prompt_failure(app: AppHandle, error: String) {
-    let main = app.clone();
-    if let Err(err) = main.run_on_main_thread(move || show_failure_dialog(app, error)) {
-        settings::log(&format!("could not show the failure dialog: {err}"));
+    {
+        let state = app.state::<ShellState>();
+        if let Ok(mut slot) = state.startup_error.lock() {
+            *slot = Some(error.clone());
+        };
     }
+    settings::log(&format!("backend startup failed: {error}"));
+    let for_thread = app.clone();
+    std::thread::spawn(move || {
+        if let Err(err) = crate::open_startup_error_window(&for_thread) {
+            settings::log(&format!("could not open startup error window: {err}"));
+        }
+    });
 }
 
-/// Non-blocking Retry / Open Logs / Quit dialog.
-fn show_failure_dialog(app: AppHandle, error: String) {
-    use tauri_plugin_dialog::{
-        DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult,
-    };
-
-    let data_dir = app
-        .state::<ShellState>()
-        .data_dir
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone()
-        .unwrap_or_else(backend::resolve_data_dir);
-
-    let message = format!(
-        "AI Media Renamer could not start its backend.\n\n{error}\n\nLogs: {}",
-        settings::logs_dir(&data_dir).display()
-    );
-
-    let app_for_callback = app.clone();
-    app.dialog()
-        .message(message)
-        .title("AI Media Renamer")
-        .kind(MessageDialogKind::Error)
-        .buttons(MessageDialogButtons::YesNoCancelCustom(
-            "Retry".to_string(),
-            "Open Logs".to_string(),
-            "Quit".to_string(),
-        ))
-        .show_with_result(move |result| match result {
-            MessageDialogResult::Yes => retry_startup(app_for_callback),
-            MessageDialogResult::Custom(ref label) if label.as_str() == "Retry" => {
-                retry_startup(app_for_callback)
-            }
-            MessageDialogResult::No => {
-                open_logs(&data_dir);
-            }
-            MessageDialogResult::Custom(ref label) if label.as_str() == "Open Logs" => {
-                open_logs(&data_dir);
-            }
-            _ => quit(&app_for_callback),
-        });
-}
-
-fn retry_startup(app: AppHandle) {
-    settings::log("retrying backend startup");
-    start_release(&app);
-}
-
-fn quit(app: &AppHandle) {
-    let state = app.state::<ShellState>();
-    state.failed.store(true, Ordering::SeqCst);
-    app.exit(1);
-}
-
-fn open_logs(data_dir: &Path) {
-    let logs = settings::logs_dir(data_dir);
-    settings::log(&format!("opening logs folder {}", logs.display()));
-    let _ = std::process::Command::new("explorer").arg(&logs).spawn();
+/// Show the in-app startup error page (embedded SPA) instead of a native
+/// dialog, so startup failures match the app UI. The page reads the stored
+/// message via the `startup_error` command and offers Retry / Open Logs /
+/// Quit through the same commands.
+pub(crate) fn open_startup_error_window(app: &AppHandle) -> Result<(), Box<dyn Error>> {
+    if let Some(window) = app.get_webview_window("startup-error") {
+        window.reload()?;
+        window.show()?;
+        window.set_focus()?;
+        return Ok(());
+    }
+    let mut config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|window| window.label == "startup-error")
+        .cloned()
+        .ok_or_else(|| std::io::Error::other("tauri.conf.json has no startup-error window"))?;
+    config.url = WebviewUrl::App("index.html".into());
+    let window = WebviewWindowBuilder::from_config(app, &config)?
+        .initialization_script("window.__AMR_STARTUP_ERROR__ = true;")
+        .build()?;
+    window.show()?;
+    window.set_focus()?;
+    Ok(())
 }
 
 pub fn stop_backend(app: &AppHandle) {
