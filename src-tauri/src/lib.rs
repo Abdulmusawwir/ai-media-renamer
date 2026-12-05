@@ -349,16 +349,23 @@ pub(crate) fn open_setup_window(app: &AppHandle) -> Result<(), Box<dyn Error>> {
         window.set_focus()?;
         return Ok(());
     }
+    // Mirror create_main_window: build from the tauri.conf window config with
+    // the backend URL, instead of WebviewWindowBuilder::new with an external
+    // URL (which stayed about:blank in installed testing).
+    let mut config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|window| window.label == "setup")
+        .cloned()
+        .ok_or_else(|| std::io::Error::other("tauri.conf.json has no setup window"))?;
+    config.url = WebviewUrl::External(target.parse()?);
     let script = desktop_init_script(port, &token);
-    let _window = WebviewWindowBuilder::new(app, "setup", WebviewUrl::External(target.parse()?))
-        .title("AI setup")
-        .inner_size(960.0, 720.0)
-        .min_inner_size(760.0, 560.0)
-        .center()
-        .resizable(true)
-        .visible(true)
+    let _window = WebviewWindowBuilder::from_config(app, &config)?
         .initialization_script(script.as_str())
         .build()?;
+    settings::log("setup window created; navigating after webview is ready");
     // External windows do not navigate on build alone, and a navigate issued
     // immediately after build can be dropped before the webview is ready
     // (the main window avoids this by navigating from desktop_ready, seconds
@@ -370,7 +377,12 @@ pub(crate) fn open_setup_window(app: &AppHandle) -> Result<(), Box<dyn Error>> {
         let _ = app_for_nav.run_on_main_thread(move || {
             if let Some(window) = nav_app.get_webview_window("setup") {
                 if let Ok(url) = target.parse() {
-                    let _ = window.navigate(url);
+                    match window.navigate(url) {
+                        Ok(()) => settings::log("setup window navigation requested"),
+                        Err(err) => {
+                            settings::log(&format!("setup window navigation failed: {err}"))
+                        }
+                    }
                 }
                 let _ = window.show();
                 let _ = window.set_focus();
