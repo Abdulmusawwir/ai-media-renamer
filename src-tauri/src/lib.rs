@@ -325,11 +325,6 @@ fn create_main_window(
 }
 
 pub(crate) fn open_setup_window(app: &AppHandle) -> Result<(), Box<dyn Error>> {
-    if let Some(window) = app.get_webview_window("setup") {
-        window.show()?;
-        window.set_focus()?;
-        return Ok(());
-    }
     let (port, token) = {
         let state = app.state::<ShellState>();
         let port = *state
@@ -347,9 +342,15 @@ pub(crate) fn open_setup_window(app: &AppHandle) -> Result<(), Box<dyn Error>> {
             token,
         )
     };
-    let url = WebviewUrl::External(format!("http://127.0.0.1:{port}/setup").parse()?);
+    let target = format!("http://127.0.0.1:{port}/setup");
+    if let Some(window) = app.get_webview_window("setup") {
+        window.navigate(target.parse()?)?;
+        window.show()?;
+        window.set_focus()?;
+        return Ok(());
+    }
     let script = desktop_init_script(port, &token);
-    WebviewWindowBuilder::new(app, "setup", url)
+    let window = WebviewWindowBuilder::new(app, "setup", WebviewUrl::External(target.parse()?))
         .title("AI setup")
         .inner_size(960.0, 720.0)
         .min_inner_size(760.0, 560.0)
@@ -358,6 +359,9 @@ pub(crate) fn open_setup_window(app: &AppHandle) -> Result<(), Box<dyn Error>> {
         .visible(true)
         .initialization_script(script.as_str())
         .build()?;
+    // External windows do not navigate on build alone (the main window relies
+    // on the same explicit navigate in desktop_ready), so load /setup now.
+    window.navigate(target.parse()?)?;
     Ok(())
 }
 

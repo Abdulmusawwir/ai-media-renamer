@@ -9,6 +9,10 @@ export default function DesktopBridge() {
 
   useEffect(() => {
     if (!isDesktop) return;
+    // The setup window shares the SPA shell but is not the main window:
+    // desktop_ready would focus/navigate main, and draining pending_paths
+    // here would steal files meant for Analysis.
+    if (window.location.pathname.startsWith("/setup")) return;
     const cleanups: Array<() => void> = [];
     let cancelled = false;
 
