@@ -18,6 +18,7 @@ const Commit = lazy(() => import("./pages/Commit"));
 const Sessions = lazy(() => import("./pages/Sessions"));
 const Settings = lazy(() => import("./pages/Settings"));
 const Models = lazy(() => import("./pages/Models"));
+const Setup = lazy(() => import("./pages/Setup"));
 
 const RouteFallback = () => (
   <div className="flex h-full items-center justify-center text-sm text-text-dim">
@@ -50,6 +51,7 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
                 <Route path="sessions" element={<Sessions />} />
                 <Route path="settings" element={<Settings />} />
                 <Route path="models" element={<Models />} />
+                <Route path="setup" element={<Setup />} />
                 <Route path="*" element={<Navigate to="/analysis" replace />} />
               </Route>
             </Routes>

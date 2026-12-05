@@ -126,42 +126,14 @@ pub fn run_setup(app: AppHandle) {
 }
 
 fn run_setup_now(app: AppHandle) {
-    crate::stop_backend(&app);
-    let exe = backend::backend_exe_path();
-    let data_dir = resolve_data_dir(&app);
-    let mut command = std::process::Command::new(&exe);
-    command
-        .arg("--setup")
-        .arg("--no-launch")
-        .arg("--no-update-check")
-        .current_dir(&data_dir)
-        .env("AMR_DATA_DIR", &data_dir);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-    let status = command.status();
-    let success = status.map(|s| s.success()).unwrap_or(false);
-    if success {
-        crate::commands::restart_app(app);
-    } else {
-        let app_for_retry = app.clone();
-        app.dialog()
-            .message("Setup did not complete successfully.")
-            .title("AI Media Renamer")
-            .kind(tauri_plugin_dialog::MessageDialogKind::Error)
-            .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancelCustom(
-                "Retry".to_string(),
-                "Quit".to_string(),
-            ))
-            .show_with_result(move |result| {
-                if matches!(result, tauri_plugin_dialog::MessageDialogResult::Ok) {
-                    run_setup(app_for_retry.clone());
-                } else {
-                    let _ = crate::commands::quit_app(app_for_retry.clone());
-                }
-            });
+    // Setup now runs inside the app through /api/setup, so the backend stays
+    // alive and cancelling never restarts the whole shell.
+    let for_main = app.clone();
+    if let Err(err) = app.run_on_main_thread(move || {
+        if let Err(err) = crate::open_setup_window(&for_main) {
+            crate::settings::log(&format!("could not open setup window: {err}"));
+        }
+    }) {
+        crate::settings::log(&format!("could not schedule setup window: {err}"));
     }
 }

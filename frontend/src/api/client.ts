@@ -282,6 +282,48 @@ export function downloadModel(name: string): Promise<Json> {
   return request<Json>("POST", "/api/models/download", { model: name });
 }
 
+export interface SetupPlan {
+  use_cases: { key: string; label: string; desc: string }[];
+  needs: string[];
+  recommendations: Record<string, string>;
+  installed: Record<string, boolean>;
+}
+
+export interface SetupEvent {
+  at: number;
+  step?: number;
+  label?: string;
+  info?: string;
+  progress?: number;
+}
+
+export interface SetupStatus {
+  running: boolean;
+  success: boolean | null;
+  error: string | null;
+  profile: string[];
+  label: string;
+  info: string;
+  progress: number;
+  events: SetupEvent[];
+}
+
+export function getSetupPlan(): Promise<SetupPlan> {
+  return request<SetupPlan>("GET", "/api/setup/plan");
+}
+
+export function startSetup(profile: string[]): Promise<Json> {
+  return request<Json>("POST", "/api/setup/start", { profile });
+}
+
+export function getSetupStatus(): Promise<SetupStatus> {
+  return request<SetupStatus>("GET", "/api/setup/status");
+}
+
+export function cancelSetup(): Promise<Json> {
+  return request<Json>("POST", "/api/setup/cancel", {});
+}
+
 // ---------------------------------------------------------------------------
 // WebSocket: /api/analyze/stream
 // ---------------------------------------------------------------------------

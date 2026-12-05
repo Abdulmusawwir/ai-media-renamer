@@ -19,5 +19,6 @@ commands.allow = [
   "get_backend_status",
   "restart_app",
   "run_setup",
+  "close_setup",
   "quit_app",
 ]

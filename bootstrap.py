@@ -59,6 +59,10 @@ INSTALLER_CACHE = CACHE_DIR
 LLAMACPP_ZIP_CACHE = CACHE_DIR / "llamacpp.zip"
 LLAMACPP_EXE = BIN_DIR / "llama-server.exe"
 
+
+class SetupCancelledError(Exception):
+    """Raised by a progress reporter when the user cancels setup."""
+
 # ---------- theme colors (modern dark) ----------
 BG = "#14161c"
 PANEL = "#1f232c"
@@ -472,6 +476,8 @@ def _install_exiftool(win) -> None:
             win.set_info("")
             win.update()
             return
+        except SetupCancelledError:
+            raise
         except Exception as exc:
             last_err = exc
             continue
@@ -532,6 +538,8 @@ def _install_ffmpeg(win) -> None:
         win.set_progress(100)
         win.set_info("")
         win.update()
+    except SetupCancelledError:
+        raise
     except Exception as exc:
         win.set_step(2, "\u2716 FFmpeg download failed")
         win.set_progress(0)
@@ -633,6 +641,8 @@ def _install_llamacpp_runtime(win, step: int) -> None:
             win.set_info("")
             win.update()
             return
+        except SetupCancelledError:
+            raise
         except Exception as exc:
             last_err = exc
             continue
@@ -675,6 +685,8 @@ def _download_hf_with_mirror(url: str, dest: Path, win, label: str,
                           progress_callback=lambda d, t: _progress_callback(d, t, win, label),
                           expected_sha256=expected_sha256)
             return
+        except SetupCancelledError:
+            raise
         except Exception as exc:
             if expected_sha256 and "SHA-256 mismatch" in str(exc):
                 _log(f"checksum mismatch for {label}: {exc}")
@@ -1319,104 +1331,8 @@ def main(argv: list[str] | None = None) -> int:
                 save_setup_profile(profile=profile, onboarded=True)
                 return _finish_setup(win, no_launch)
 
-        step = 1
-
-        # ---- Step: Local AI runtime (llama.cpp) ----
-        runtime = "llamacpp"
-        llm_exe = LLAMACPP_EXE if LLAMACPP_EXE.exists() else _resolve_binary_path("llama-server")
-        if not llm_exe:
-            _install_llamacpp_runtime(win, step)
-        else:
-            win.set_step(step, "\u2713 Checking llama.cpp... ready")
-            win.set_progress(100)
-            win.set_info("")
-        win.update()
-        step += 1
-
-        # ---- Step: ExifTool (only when the profile needs it) ----
-        if "exiftool" in needs:
-            if _resolve_binary_path("exiftool"):
-                win.set_step(step, "\u2713 Checking ExifTool... found")
-                win.set_progress(100)
-                win.set_info("")
-            else:
-                _install_exiftool(win)
-            win.update()
-            step += 1
-
-        # ---- Step: FFmpeg (only when the profile needs it) ----
-        if "ffmpeg" in needs:
-            if _resolve_binary_path("ffmpeg"):
-                win.set_step(step, "\u2713 Checking FFmpeg... found")
-                win.set_progress(100)
-                win.set_info("")
-            else:
-                _install_ffmpeg(win)
-            win.update()
-            step += 1
-
-        # ---- Step: AI models (vision and/or text for the profile) ----
-        needs_vision = "vision_model" in needs
-        needs_text = "text_model" in needs
-
-        if needs_vision or needs_text:
-            rec_llamacpp = recommended_llamacpp_models(profile)
-            _install_llamacpp_models(win, step, needs, rec_llamacpp)
-            step += 1
-        win.update()
-
-        # Start the server only after the model step. A fresh install previously
-        # tried this first, so llama-server had no GGUF to load and setup always
-        # failed at "Starting llama.cpp server".
-        if not _llamacpp_server_running():
-            if not _start_llamacpp_server(win):
-                win.set_step(step, "\u26a0 llama.cpp server did not start")
-                win.set_progress(100)
-                win.set_info("See cache/debug.log and logs/llamacpp_server.log for details.")
-                win.update()
-                return _finish_setup(win, no_launch, success=False)
-        else:
-            win.set_step(step, "\u2713 Checking llama.cpp... running")
-            win.set_progress(100)
-            win.set_info("")
-        win.update()
-        step += 1
-
-        # ---- Step: Whisper (speech-to-text, when the profile needs it) ----
-        if "whisper" in needs:
-            win.set_step(step, "\u27f3 Preparing Whisper (speech-to-text)...")
-            win.set_progress(50)
-            win.set_info("Downloading speech-to-text model (~74 MB)...")
-            win.update()
-            pre_download_whisper("base")
-            win.set_step(step, "\u2713 Whisper \u2014 ready")
-            win.set_progress(100)
-            win.set_info("")
-            win.update()
-            step += 1
-
-        # ---- Persist the onboarding profile ----
-        if not onboarded or force_setup:
-            save_setup_profile(profile=profile, onboarded=True, runtime=runtime)
-
-        # ---- Step: Update check ----
-        if not no_update_check:
-            update_info = check_for_updates()
-            if update_info.get("ok") and update_info.get("update_available"):
-                win.set_step(step, "\u26a0 Update available")
-                win.set_progress(100)
-                win.set_info("")
-                win.show_update(update_info)
-                win.update()
-                win.wait_for_user()
-            else:
-                win.set_step(step, "\u2713 Checking for updates... up to date")
-                win.set_progress(100)
-                win.set_info("")
-        win.update()
-
-        # ---- Finish: launch the app unless setup-only mode ----
-        return _finish_setup(win, no_launch)
+        return run_setup_flow(profile, win, no_launch, no_update_check,
+                              force_setup, onboarded)
 
     except Exception as exc:
         _log(f"setup failed: {type(exc).__name__}: {exc}")
@@ -1431,6 +1347,116 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Setup failed: {exc}")
         win.close()
         return 1
+
+
+def run_setup_flow(profile: list[str], win, no_launch: bool = True,
+                   no_update_check: bool = True, force_setup: bool = True,
+                   onboarded: bool = False) -> int:
+    """Run the install steps with any progress reporter.
+
+    The Tk wizard and the in-app React setup both call this, so there is a
+    single setup engine. ``win`` only needs set_step/set_progress/set_info,
+    update, close, show_update and wait_for_user.
+    """
+    needs = use_cases_needs(profile) if profile else {"ffmpeg", "exiftool"}
+    step = 1
+
+    # ---- Step: Local AI runtime (llama.cpp) ----
+    runtime = "llamacpp"
+    llm_exe = LLAMACPP_EXE if LLAMACPP_EXE.exists() else _resolve_binary_path("llama-server")
+    if not llm_exe:
+        _install_llamacpp_runtime(win, step)
+    else:
+        win.set_step(step, "\u2713 Checking llama.cpp... ready")
+        win.set_progress(100)
+        win.set_info("")
+    win.update()
+    step += 1
+
+    # ---- Step: ExifTool (only when the profile needs it) ----
+    if "exiftool" in needs:
+        if _resolve_binary_path("exiftool"):
+            win.set_step(step, "\u2713 Checking ExifTool... found")
+            win.set_progress(100)
+            win.set_info("")
+        else:
+            _install_exiftool(win)
+        win.update()
+        step += 1
+
+    # ---- Step: FFmpeg (only when the profile needs it) ----
+    if "ffmpeg" in needs:
+        if _resolve_binary_path("ffmpeg"):
+            win.set_step(step, "\u2713 Checking FFmpeg... found")
+            win.set_progress(100)
+            win.set_info("")
+        else:
+            _install_ffmpeg(win)
+        win.update()
+        step += 1
+
+    # ---- Step: AI models (vision and/or text for the profile) ----
+    needs_vision = "vision_model" in needs
+    needs_text = "text_model" in needs
+
+    if needs_vision or needs_text:
+        rec_llamacpp = recommended_llamacpp_models(profile)
+        _install_llamacpp_models(win, step, needs, rec_llamacpp)
+        step += 1
+    win.update()
+
+    # Start the server only after the model step. A fresh install previously
+    # tried this first, so llama-server had no GGUF to load and setup always
+    # failed at "Starting llama.cpp server".
+    if not _llamacpp_server_running():
+        if not _start_llamacpp_server(win):
+            win.set_step(step, "\u26a0 llama.cpp server did not start")
+            win.set_progress(100)
+            win.set_info("See cache/debug.log and logs/llamacpp_server.log for details.")
+            win.update()
+            return _finish_setup(win, no_launch, success=False)
+    else:
+        win.set_step(step, "\u2713 Checking llama.cpp... running")
+        win.set_progress(100)
+        win.set_info("")
+    win.update()
+    step += 1
+
+    # ---- Step: Whisper (speech-to-text, when the profile needs it) ----
+    if "whisper" in needs:
+        win.set_step(step, "\u27f3 Preparing Whisper (speech-to-text)...")
+        win.set_progress(50)
+        win.set_info("Downloading speech-to-text model (~74 MB)...")
+        win.update()
+        pre_download_whisper("base")
+        win.set_step(step, "\u2713 Whisper \u2014 ready")
+        win.set_progress(100)
+        win.set_info("")
+        win.update()
+        step += 1
+
+    # ---- Persist the onboarding profile ----
+    if not onboarded or force_setup:
+        save_setup_profile(profile=profile, onboarded=True, runtime=runtime)
+
+    # ---- Step: Update check ----
+    if not no_update_check:
+        update_info = check_for_updates()
+        if update_info.get("ok") and update_info.get("update_available"):
+            win.set_step(step, "\u26a0 Update available")
+            win.set_progress(100)
+            win.set_info("")
+            win.show_update(update_info)
+            win.update()
+            win.wait_for_user()
+        else:
+            win.set_step(step, "\u2713 Checking for updates... up to date")
+            win.set_progress(100)
+            win.set_info("")
+    win.update()
+
+    # ---- Finish: launch the app unless setup-only mode ----
+    return _finish_setup(win, no_launch)
 
 
 def _launch_app(win) -> None:

@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/remote-schema.json",
   "identifier": "remote",
   "description": "Restricted capability for the loopback-hosted SPA (no shell or filesystem access).",
-  "windows": ["main"],
+  "windows": ["main", "setup"],
   "remote": {
     "urls": ["http://127.0.0.1:*"]
   },

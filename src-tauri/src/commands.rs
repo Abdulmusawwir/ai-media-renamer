@@ -9,8 +9,8 @@ use crate::ShellState;
 
 const RELEASE_PAGE: &str = "https://github.com/Abdulmusawwir/ai-media-renamer/releases/latest";
 
-/// Called by the SPA once it has mounted. Shows the main window, closes the
-/// splash, and navigates to the backend if the window is not already there.
+/// Called by the SPA once it has mounted. Shows the main window and navigates
+/// to the backend if the window is not already there.
 #[tauri::command]
 pub fn desktop_ready(app: AppHandle) -> Result<(), String> {
     let state = app.state::<ShellState>();
@@ -37,10 +37,6 @@ pub fn desktop_ready(app: AppHandle) -> Result<(), String> {
     main.show()
         .map_err(|err| format!("could not show the main window: {err}"))?;
     let _ = main.set_focus();
-
-    if let Some(splash) = app.get_webview_window("splash") {
-        let _ = splash.close();
-    }
 
     state.ready.store(true, Ordering::SeqCst);
     Ok(())
@@ -184,11 +180,27 @@ pub fn restart_app(app: AppHandle) {
     app.exit(0);
 }
 
-/// Start the same setup flow the tray menu offers, so the SPA can offer a
-/// one-click fix when AI is missing at launch.
+/// Open the same setup flow the tray menu offers, as a styled SPA window.
 #[tauri::command]
-pub fn run_setup(app: AppHandle) {
-    crate::tray::run_setup(app);
+pub fn run_setup(app: AppHandle) -> Result<(), String> {
+    let for_main = app.clone();
+    app.run_on_main_thread(move || {
+        if let Err(err) = crate::open_setup_window(&for_main) {
+            crate::settings::log(&format!("could not open setup window: {err}"));
+        }
+    })
+    .map_err(|err| format!("could not schedule the setup window: {err}"))
+}
+
+#[tauri::command]
+pub fn close_setup(app: AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("setup") {
+        window
+            .close()
+            .map_err(|err| format!("could not close the setup window: {err}"))
+    } else {
+        Ok(())
+    }
 }
 
 #[tauri::command]
