@@ -21,10 +21,33 @@ const Models = lazy(() => import("./pages/Models"));
 const Setup = lazy(() => import("./pages/Setup"));
 
 const RouteFallback = () => (
-  <div className="flex h-full items-center justify-center text-sm text-text-dim">
-    Loading…
+  <div className="space-y-4" role="status" aria-label="Loading page">
+    <div className="h-12 animate-pulse rounded-lg bg-bg-elev-2" />
+    <div className="h-40 animate-pulse rounded-lg bg-bg-elev-2" />
+    <div className="h-24 animate-pulse rounded-lg bg-bg-elev-2" />
   </div>
 );
+
+// Warm the lazy route chunks after first paint so sidebar switches are
+// instant instead of showing the fallback on first visit.
+const preloadRoutes = () => {
+  void import("./pages/Staging");
+  void import("./pages/Commit");
+  void import("./pages/Sessions");
+  void import("./pages/Settings");
+  void import("./pages/Models");
+  void import("./pages/Setup");
+};
+const idleCallback = (
+  window as Window & {
+    requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+  }
+).requestIdleCallback;
+if (idleCallback) {
+  idleCallback.call(window, preloadRoutes, { timeout: 2000 });
+} else {
+  window.setTimeout(preloadRoutes, 1200);
+}
 
 // Best-effort: fetch a LAN auth token up front so REST calls (staging, commit,
 // rollback) carry the bearer header when the backend has auth enabled. Failures
@@ -43,6 +66,9 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
         <BrowserRouter>
           <Suspense fallback={<RouteFallback />}>
             <Routes>
+              {/* Setup is intentionally outside the app shell: a focused,
+                  minimal window with no sidebar, header or banners. */}
+              <Route path="/setup" element={<Setup />} />
               <Route path="/" element={<App />}>
                 <Route index element={<Navigate to="/analysis" replace />} />
                 <Route path="analysis" element={<Analysis />} />
@@ -51,7 +77,6 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
                 <Route path="sessions" element={<Sessions />} />
                 <Route path="settings" element={<Settings />} />
                 <Route path="models" element={<Models />} />
-                <Route path="setup" element={<Setup />} />
                 <Route path="*" element={<Navigate to="/analysis" replace />} />
               </Route>
             </Routes>

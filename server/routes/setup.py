@@ -22,6 +22,7 @@ router = APIRouter(prefix="/api/setup", tags=["setup"])
 
 _lock = threading.Lock()
 _cancel = threading.Event()
+_last_event_at = 0.0
 _state: dict[str, Any] = {
     "running": False,
     "success": None,
@@ -62,14 +63,19 @@ class _Progress:
         pass
 
     def _event(self, **fields: Any) -> None:
+        global _last_event_at
         with _lock:
-            event = {"at": time.time(), **fields}
-            _state["events"].append(event)
-            if len(_state["events"]) > 200:
-                _state["events"].pop(0)
             for key in ("label", "info", "progress"):
                 if key in fields:
                     _state[key] = fields[key]
+            # Download callbacks fire per chunk; keep the log readable by
+            # appending label changes always and progress/info at most 1/s.
+            now = time.time()
+            if "label" in fields or now - _last_event_at >= 1.0:
+                _state["events"].append({"at": now, **fields})
+                if len(_state["events"]) > 200:
+                    _state["events"].pop(0)
+                _last_event_at = now
 
 
 def _worker(profile: list[str]) -> None:
@@ -128,7 +134,9 @@ def start_setup(req: SetupStartRequest) -> dict:
         raise HTTPException(status_code=400, detail=f"unknown use cases: {invalid}")
     if not profile:
         raise HTTPException(status_code=400, detail="select at least one use case")
+    global _last_event_at
     with _lock:
+        _last_event_at = 0.0
         if _state["running"]:
             raise HTTPException(status_code=409, detail="setup is already running")
         _cancel.clear()
