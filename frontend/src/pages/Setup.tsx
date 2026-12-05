@@ -43,9 +43,6 @@ export default function Setup() {
       .then((data) => {
         if (cancelled) return;
         setPlan(data);
-        setSelected((prev) =>
-          prev.length ? prev : data.use_cases.map((u) => u.key)
-        );
       })
       .catch((err) => {
         if (!cancelled) toast.error(`Could not load the setup plan: ${String(err)}`);
@@ -123,6 +120,13 @@ export default function Setup() {
   };
 
   const finished = status.success !== null && !status.running;
+  const selectedNeeds = Array.from(
+    new Set(
+      selected.flatMap(
+        (key) => plan?.use_cases.find((item) => item.key === key)?.needs ?? []
+      )
+    )
+  ).sort();
 
   return (
     <div className="space-y-4">
@@ -213,7 +217,7 @@ export default function Setup() {
             Download plan
           </div>
           <div className="flex flex-wrap gap-2">
-            {(plan?.needs ?? []).map((need) => (
+            {selectedNeeds.map((need) => (
               <span
                 key={need}
                 className="rounded-full border border-border bg-bg px-2.5 py-1 text-[11px] text-text-dim"
@@ -221,9 +225,25 @@ export default function Setup() {
                 {need.replace(/_/g, " ")}
               </span>
             ))}
+            {selectedNeeds.includes("vision_model") && plan?.recommendations.vision && (
+              <span className="rounded-full border border-accent/30 bg-accent/10 px-2.5 py-1 text-[11px] font-semibold text-accent">
+                {plan.recommendations.vision}
+              </span>
+            )}
+            {selectedNeeds.includes("text_model") &&
+              !selectedNeeds.includes("vision_model") &&
+              plan?.recommendations.text && (
+                <span className="rounded-full border border-accent/30 bg-accent/10 px-2.5 py-1 text-[11px] font-semibold text-accent">
+                  {plan.recommendations.text}
+                </span>
+              )}
           </div>
           <p className="text-xs text-text-dim">
-            A vision model is about 4.7 GB with a 0.7 GB projector; a text model is about 2.1 GB.
+            {selectedNeeds.includes("vision_model") &&
+              "A vision model is about 4.7 GB with a 0.7 GB projector. "}
+            {selectedNeeds.includes("text_model") &&
+              !selectedNeeds.includes("vision_model") &&
+              "A text model is about 2.1 GB. "}
             Downloads use the local AI server and stay on this machine.
           </p>
           <div className="flex flex-wrap justify-end gap-2">

@@ -55,6 +55,10 @@ def test_setup_plan_lists_use_cases(monkeypatch):
     assert resp.status_code == 200
     body = resp.json()
     assert [item["key"] for item in body["use_cases"]] == list(engine.SETUP_USE_CASES)
+    photos = next(item for item in body["use_cases"] if item["key"] == "photos")
+    assert "vision_model" in photos["needs"]
+    documents = next(item for item in body["use_cases"] if item["key"] == "documents")
+    assert documents["needs"] == ["text_model"]
     assert body["recommendations"]["vision"] == "qwen2.5vl:7b"
     assert body["installed"]["llamacpp"]
 

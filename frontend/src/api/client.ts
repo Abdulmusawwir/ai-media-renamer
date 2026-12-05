@@ -283,7 +283,7 @@ export function downloadModel(name: string): Promise<Json> {
 }
 
 export interface SetupPlan {
-  use_cases: { key: string; label: string; desc: string }[];
+  use_cases: { key: string; label: string; desc: string; needs?: string[] }[];
   needs: string[];
   recommendations: Record<string, string>;
   installed: Record<string, boolean>;

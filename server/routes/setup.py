@@ -102,7 +102,11 @@ def setup_plan() -> dict:
     needs = engine.use_cases_needs(list(engine.SETUP_USE_CASES))
     return {
         "use_cases": [
-            {"key": key, **{k: value[k] for k in ("label", "desc") if k in value}}
+            {
+                "key": key,
+                **{k: value[k] for k in ("label", "desc") if k in value},
+                "needs": sorted(value.get("needs", set())),
+            }
             for key, value in engine.SETUP_USE_CASES.items()
         ],
         "needs": sorted(needs),
