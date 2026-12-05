@@ -23,7 +23,8 @@ Current architectural and UI rules. These are facts for the next session, not su
 - The setup engine installs the AI model before starting llama-server. Starting the server first left a fresh install with no GGUF to load.
 - Setup UI is a standalone React route (`/setup`, outside the app shell) in a dedicated Tauri window, backed by `/api/setup/*` and the shared `bootstrap.run_setup_flow` engine. The Tk wizard is no longer the desktop path; cancelling is cooperative and never stops the backend or restarts the shell.
 - The main window is shown as soon as it is created (the backend is already ready); it must not sit hidden in the tray waiting for the SPA.
-- Lazy routes preload on idle and use a skeleton fallback, so sidebar switches do not flash a plain loading state.
+- Lazy routes preload on idle and on sidebar hover/focus, and use a skeleton fallback, so sidebar switches do not flash a plain loading state.
+- The desktop build script copies the installer to `dist\AI-Media-Renamer-<version>-setup.exe` so the setup file is not hidden next to the plain app exe in the bundle folder.
 - Setup progress events are throttled (labels always; progress/info at most 1/s) so download logs stay readable.
 - The separate splash window was removed. Tauri's `frontendDist` points at the real SPA build (`../frontend/dist`), and both capability files include the `setup` window.
 - When `/api/environment` says AI is not ready, the app shell shows a prominent banner with a one-click "Set up AI now" action (desktop invokes `run_setup`; browser links to Models).

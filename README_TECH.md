@@ -23,7 +23,7 @@ python launch.py
 npm run build:desktop
 ```
 
-`npm run build:desktop` runs `scripts/build-desktop.ps1`: it removes any stale bundled backend, rebuilds the SPA and backend bundle, then builds the NSIS installer and checks both the installer and its signature. Running `npm run tauri build` on its own can package an old UI and is not supported.
+`npm run build:desktop` runs `scripts/build-desktop.ps1`: it removes any stale bundled backend, rebuilds the SPA and backend bundle, then builds the NSIS installer and checks both the installer and its signature. It also copies the installer to `dist\AI-Media-Renamer-<version>-setup.exe` (easy to find; the bundle copy lives in `src-tauri\target\release\bundle\nsis\`). Running `npm run tauri build` on its own can package an old UI and is not supported. Note the plain `ai-media-renamer.exe` in `src-tauri\target\release` is the app binary, not the installer — run the `*-setup.exe` to install.
 
 ---
 

@@ -59,3 +59,8 @@ if (-not $exe) { throw "NSIS installer for v$version not found in $bundle" }
 if (-not $sig) { throw "Signature for v$version not found in $bundle" }
 if ($exe.Count -ne $sig.Count) { throw "Installer/signature count mismatch in $bundle" }
 Write-Host "Build complete: $($exe[0].FullName)"
+# Leave a clearly named copy at dist\ so the setup file is easy to find
+# (the bundle folder name is easy to miss next to the plain app exe).
+$installerCopy = Join-Path $root "dist/AI-Media-Renamer-$version-setup.exe"
+Copy-Item $exe[0].FullName $installerCopy -Force
+Write-Host "Installer copy: $installerCopy"

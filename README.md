@@ -151,8 +151,8 @@ Free forever · Open source · Runs on your machine, not ours
 
 AI Media Renamer ships as a signed per-user NSIS installer built on a Tauri v2 shell:
 
-- **Install:** run the `AI Media Renamer_*.exe` installer (per-user, no admin). The app lives in the tray; closing the window hides it.
-- **Setup:** first launch runs the dependency wizard (llama.cpp runtime + a GGUF model). Re-run anytime from the tray ("Setup & Dependencies").
+- **Install:** run the `AI Media Renamer_*.exe` installer (per-user, no admin). Opening the app shows its window; closing the window hides it to the tray (right-click the tray icon → Show to bring it back).
+- **Setup:** if AI isn't set up yet, the app shows a banner with one-click setup in a dedicated minimal window (llama.cpp runtime + a GGUF model). Re-run anytime from the tray ("Setup & Dependencies").
 - **Data:** config, logs, sessions, undo log, and models live under `%APPDATA%\ai-media-renamer` (override with `AMR_DATA_DIR`).
 - **Updates:** in-app signed updates via the Tauri updater; "Check for Updates" in Settings or the tray.
 - **Browser & CLI still work:** `python launch.py` and `python cli.py` are unchanged.
