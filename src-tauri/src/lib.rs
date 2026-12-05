@@ -160,7 +160,14 @@ fn finish_startup(app: AppHandle) {
     // this worker avoids the WebView2 deadlock that hits synchronous event
     // handlers on Windows.
     match create_main_window(&app, Some(port), Some(&token)) {
-        Ok(_) => spawn_ready_fallback(app),
+        Ok(window) => {
+            // Show immediately: the backend is already ready at this point,
+            // so there is no reason to sit hidden in the tray until the SPA
+            // asks via desktop_ready (which still navigates/focuses).
+            let _ = window.show();
+            let _ = window.set_focus();
+            spawn_ready_fallback(app)
+        }
         Err(err) => {
             let message = format!("could not create the main window: {err}");
             settings::log(&message);

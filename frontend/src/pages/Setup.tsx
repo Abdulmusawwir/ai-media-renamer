@@ -129,7 +129,8 @@ export default function Setup() {
   ).sort();
 
   return (
-    <div className="space-y-4">
+    <div className="min-h-screen bg-bg text-text">
+      <main className="mx-auto w-full max-w-3xl space-y-4 p-6">
       <PageHeader
         icon={Sparkles}
         title="AI setup"
@@ -299,6 +300,7 @@ export default function Setup() {
         <RefreshCw size={13} />
         Setup details are logged in <code>cache/debug.log</code> if something fails.
       </div>
+      </main>
     </div>
   );
 }

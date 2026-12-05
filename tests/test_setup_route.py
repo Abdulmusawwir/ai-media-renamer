@@ -27,10 +27,12 @@ def _reset_setup_state():
             events=[],
         )
     setup_route._cancel.clear()
+    setup_route._last_event_at = 0.0
     yield
     with setup_route._lock:
         setup_route._state["running"] = False
     setup_route._cancel.clear()
+    setup_route._last_event_at = 0.0
 
 
 def _wait_until_idle(client: TestClient) -> dict:
@@ -106,6 +108,19 @@ def test_setup_cancel_is_reported(monkeypatch):
 
     assert body["success"] is None
     assert body["error"] == "cancelled"
+
+
+def test_progress_events_are_throttled():
+    progress = setup_route._Progress()
+    for _ in range(20):
+        progress.set_info("same progress")
+        progress.set_progress(10)
+    progress.set_step(1, "Downloading model")
+
+    body = setup_route.setup_status()
+    labels = [event.get("label") for event in body["events"] if event.get("label")]
+    assert labels == ["Downloading model"]
+    assert len(body["events"]) <= 3
 
 
 def test_download_mirror_does_not_swallow_cancellation(monkeypatch, tmp_path):

@@ -4,12 +4,16 @@ Facts on disk, not conversation history. Read this before making changes.
 
 ## Current work
 
-- `main` clean. Latest code change: `487b2b9` (setup window built off the main thread).
-- Version stays **2.2.6**. The release assets were replaced again with the in-app setup build after installed testing exposed and fixed blank-window issues.
-- Task complete: setup runs in a styled React/Tauri window, the Tk wizard and splash window are gone from the desktop path, cancelling setup no longer restarts the app, and the model download was verified end to end on the installed build.
+- Active branch: `fix/setup-minimal-window` (local; **not pushed**), based on `main` at `39a7955`.
+- Version stays **2.2.6**. The currently published installer does not yet contain this branch's minimal setup window, show-on-create main window, or route preloading.
+- Task: polish pass from user feedback — setup window should be minimal (no app sidebar), the app should open visibly instead of hiding in the tray, and sidebar switching should not flash a loading state.
 
 ## Completed
 
+- Moved `/setup` outside the app shell: standalone minimal layout with no sidebar, header, banners or toasts from the main window.
+- Main window is shown immediately on creation (backend is already ready), instead of waiting hidden in the tray for the SPA's `desktop_ready`.
+- Lazy route chunks preload on idle and the route fallback is a skeleton, so sidebar switches measured 52–113 ms in the browser pass with no plain "Loading…" flash.
+- Setup progress events are throttled (label changes always; progress/info at most 1/s), so the running log no longer repeats the same download line per chunk.
 - Extracted `bootstrap.run_setup_flow` as the single setup engine; Tk (source/headless) and the API call the same steps.
 - Added `/api/setup/plan|status|start|cancel` with progress events, validation and cooperative cancellation (`SetupCancelledError` re-raised by installers).
 - React `/setup` page (select → plan → running) in a dedicated Tauri window created from config like the main window and built on a worker thread; tray setup and the missing-AI banner open the same window without stopping the backend.
@@ -22,7 +26,7 @@ Facts on disk, not conversation history. Read this before making changes.
 | Check | Command | Result |
 |---|---|---|
 | Python lint | `python -m ruff check .` | passed |
-| Python tests | `python -m pytest -q` | 454 passed, 1 skipped |
+| Python tests | `python -m pytest -q` | 455 passed, 1 skipped |
 | Version validator | `python scripts/check_versions.py --tag v2.2.6 --latest-json dist/latest.json` | all versions match |
 | TypeScript | `npx tsc --noEmit -p tsconfig.json` | exit 0 |
 | Frontend tests | `npm test` | 8 files, 41 tests passed |
@@ -33,15 +37,18 @@ Facts on disk, not conversation history. Read this before making changes.
 | Installed setup window | Playwright over CDP on the installed build | banner button opened `/setup`; shell log shows window created and navigation requested |
 | Model download | Videos profile through the in-app setup window | Qwen 2 VL 7B (4,683,072,416 bytes) + mmproj (721,032,672 bytes) + Whisper downloaded and checksum-verified; setup success; `/api/environment` reports `llamacpp_running=true`, `model_available=true`, `vision_models=["qwen2.5vl:7b"]` |
 | Installed analysis | Playwright on Analysis with `play_pause_buttons.mp4` | 1 asset analysed and staged, result card shown, 0 console errors |
+| Minimal setup + navigation pass | Playwright against the backend-served build | `/setup` has no sidebar/workspace/banners; sidebar switches measured 52–113 ms; 0 console errors |
 
 No E2E suite exists; browser checks were manual Playwright runs. Two blank-window defects were found by installed testing and fixed before the final build: external windows need an explicit navigate after the webview is ready, and the window must be built off the main thread on Windows.
 
 ## Pending / uncommitted
 
-- None. Working tree clean on `main` apart from this handover update.
+- Working tree on `fix/setup-minimal-window` at the end of the build stage; commit locally after the verification gate.
 
 ## Waiting on the user
 
+- Approval to push, merge and replace the v2.2.6 assets again with this polish pass.
+- Installed verification that the main window appears immediately on launch (no tray-only start).
 - Tray menu clicks for Show and Quit.
 - Clean-machine first-run wizard with an empty `%APPDATA%\ai-media-renamer` and no network cache.
 - Any future push, merge or release needs a new explicit yes. Version stays 2.2.6.
