@@ -20,6 +20,16 @@
         "minHeight": 640,
         "visible": false,
         "create": false
+      },
+      {
+        "label": "setup",
+        "title": "AI setup",
+        "width": 960,
+        "height": 720,
+        "minWidth": 760,
+        "minHeight": 560,
+        "visible": false,
+        "create": false
       }
     ],
     "security": {
