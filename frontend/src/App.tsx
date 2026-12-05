@@ -28,6 +28,16 @@ const NAV_ITEMS = [
   { to: "/models", label: "Models", icon: Boxes, hint: "Download or inspect local models" },
 ];
 
+// Warm each lazy page chunk on hover/focus so the first sidebar click does
+// not flash the route fallback while the chunk loads.
+const routePreloaders: Record<string, () => void> = {
+  "/staging": () => { void import("./pages/Staging"); },
+  "/commit": () => { void import("./pages/Commit"); },
+  "/sessions": () => { void import("./pages/Sessions"); },
+  "/settings": () => { void import("./pages/Settings"); },
+  "/models": () => { void import("./pages/Models"); },
+};
+
 export default function App() {
   const navigate = useNavigate();
   const setEnvironment = useStore((s) => s.setEnvironment);
@@ -214,6 +224,8 @@ export default function App() {
               <Tooltip key={item.to} label={item.hint} side="bottom">
                 <NavLink
                   to={item.to}
+                  onMouseEnter={() => routePreloaders[item.to]?.()}
+                  onFocus={() => routePreloaders[item.to]?.()}
                   className={({ isActive }) =>
                     `ui-nav-link ${isActive ? "ui-nav-active" : ""}`
                   }

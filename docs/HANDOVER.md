@@ -4,12 +4,14 @@ Facts on disk, not conversation history. Read this before making changes.
 
 ## Current work
 
-- `main` clean. Latest code change: `6ec9c8c` (minimal setup window, visible launch, instant navigation).
-- Version stays **2.2.6**. The release assets were replaced again with this build after installed verification.
-- Task complete: setup is a minimal standalone window, the app opens visibly, and sidebar switching is instant. Tray Show/Quit were confirmed working by the user.
+- Active branch: `fix/sidebar-preload` (local; **not pushed**), based on `main` at `c03eb22`.
+- Version stays **2.2.6**. The currently published installer does not yet contain this branch's hover-preload or `dist\` installer copy.
+- Task: remove the sidebar flash on first navigation (hover/focus route preloading) and make the built installer easy to find (`dist\AI-Media-Renamer-<version>-setup.exe`).
 
 ## Completed
 
+- Sidebar items preload their lazy page chunk on hover/focus, so even a click before the idle preload runs does not flash the route fallback.
+- `scripts/build-desktop.ps1` now copies the installer to `dist\AI-Media-Renamer-<version>-setup.exe` (the bundle folder next to the plain app exe was easy to miss).
 - Moved `/setup` outside the app shell: standalone minimal layout with no sidebar, header, banners or toasts from the main window.
 - Main window is shown immediately on creation (backend is already ready), instead of waiting hidden in the tray for the SPA's `desktop_ready`.
 - Lazy route chunks preload on idle and the route fallback is a skeleton, so sidebar switches measured 52–113 ms in the browser pass with no plain "Loading…" flash.
@@ -38,16 +40,18 @@ Facts on disk, not conversation history. Read this before making changes.
 | Model download | Videos profile through the in-app setup window | Qwen 2 VL 7B (4,683,072,416 bytes) + mmproj (721,032,672 bytes) + Whisper downloaded and checksum-verified; setup success; `/api/environment` reports `llamacpp_running=true`, `model_available=true`, `vision_models=["qwen2.5vl:7b"]` |
 | Installed analysis | Playwright on Analysis with `play_pause_buttons.mp4` | 1 asset analysed and staged, result card shown, 0 console errors |
 | Minimal setup + navigation pass | Playwright against the backend-served build | `/setup` has no sidebar/workspace/banners; sidebar switches measured 52–113 ms; 0 console errors |
+| Early-click navigation pass | Playwright, clicks before idle preload completes | Hover-preloaded switches measured 42–85 ms; 0 console errors |
 | Installed launch + minimal setup | UIA + Playwright over CDP on the installed build | Main window visible immediately on launch (not offscreen); sidebar switches 40–100 ms; `/setup` has no sidebar links or workspace label; 0 console errors |
 
 No E2E suite exists; browser checks were manual Playwright runs. Two blank-window defects were found by installed testing and fixed before the final build: external windows need an explicit navigate after the webview is ready, and the window must be built off the main thread on Windows.
 
 ## Pending / uncommitted
 
-- None. Working tree clean on `main` apart from this handover update.
+- Working tree on `fix/sidebar-preload` at the end of the build stage; commit locally after the verification gate.
 
 ## Waiting on the user
 
+- Approval to push, merge and replace the v2.2.6 assets again with this preload fix.
 - Clean-machine first-run wizard with an empty `%APPDATA%\ai-media-renamer` and no network cache.
 - Any future push, merge or release needs a new explicit yes. Version stays 2.2.6.
 
@@ -62,4 +66,4 @@ No E2E suite exists; browser checks were manual Playwright runs. Two blank-windo
 
 ## Git state to inspect first
 
-`git status -sb` and `git log --oneline -15`. Expect `6ec9c8c` plus this handover commit on `main`.
+`git status -sb` and `git log --oneline -15`. Expect the sidebar-preload commits on top of `c03eb22`.
