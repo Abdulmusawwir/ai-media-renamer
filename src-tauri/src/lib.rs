@@ -51,12 +51,12 @@ pub fn run() {
             commands::get_backend_status,
             commands::restart_app,
             commands::run_setup,
+            commands::close_setup,
             commands::quit_app
         ])
         .on_window_event(|window, event| {
-            // Only the main window honours close-to-tray. The splash is closed
-            // by `desktop_ready` during every startup; intercepting that close
-            // kept the splash alive and looked like a random tray notification.
+            // Only the main window honours close-to-tray; the setup window
+            // closes normally.
             if window.label() != "main" {
                 return;
             }
@@ -127,8 +127,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn Error>> {
     }
 
     // Startup runs off the main thread so the event loop keeps dispatching
-    // while the backend boots and while startup dialogs are shown.
-    create_splash(&handle)?;
+    // while the backend boots. The main window appears as soon as it is ready;
+    // there is no separate splash window to keep in sync.
     start_release(&handle);
     Ok(())
 }
@@ -324,18 +324,41 @@ fn create_main_window(
     Ok(builder.build()?)
 }
 
-fn create_splash(app: &AppHandle) -> Result<WebviewWindow, Box<dyn Error>> {
-    let window = WebviewWindowBuilder::new(app, "splash", WebviewUrl::App("index.html".into()))
-        .title("AI Media Renamer")
-        .inner_size(420.0, 280.0)
-        .resizable(false)
-        .decorations(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
+pub(crate) fn open_setup_window(app: &AppHandle) -> Result<(), Box<dyn Error>> {
+    if let Some(window) = app.get_webview_window("setup") {
+        window.show()?;
+        window.set_focus()?;
+        return Ok(());
+    }
+    let (port, token) = {
+        let state = app.state::<ShellState>();
+        let port = *state
+            .port
+            .lock()
+            .map_err(|_| std::io::Error::other("shell state lock poisoned"))?;
+        let token = state
+            .token
+            .lock()
+            .map_err(|_| std::io::Error::other("shell state lock poisoned"))?
+            .clone()
+            .unwrap_or_default();
+        (
+            port.ok_or_else(|| std::io::Error::other("backend port is not set"))?,
+            token,
+        )
+    };
+    let url = WebviewUrl::External(format!("http://127.0.0.1:{port}/setup").parse()?);
+    let script = desktop_init_script(port, &token);
+    WebviewWindowBuilder::new(app, "setup", url)
+        .title("AI setup")
+        .inner_size(960.0, 720.0)
+        .min_inner_size(760.0, 560.0)
         .center()
+        .resizable(true)
         .visible(true)
+        .initialization_script(script.as_str())
         .build()?;
-    Ok(window)
+    Ok(())
 }
 
 fn desktop_init_script(port: u16, token: &str) -> String {
@@ -370,9 +393,6 @@ fn spawn_ready_fallback(app: AppHandle) {
             let _ = window.show();
             let _ = window.set_focus();
         }
-        if let Some(splash) = app.get_webview_window("splash") {
-            let _ = splash.close();
-        }
     });
 }
 
@@ -384,17 +404,10 @@ fn prompt_failure(app: AppHandle, error: String) {
 }
 
 /// Non-blocking Retry / Open Logs / Quit dialog.
-///
-/// The splash window is hidden rather than closed: closing the last window
-/// would let the event loop request an exit while the dialog is still open.
 fn show_failure_dialog(app: AppHandle, error: String) {
     use tauri_plugin_dialog::{
         DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult,
     };
-
-    if let Some(splash) = app.get_webview_window("splash") {
-        let _ = splash.hide();
-    }
 
     let data_dir = app
         .state::<ShellState>()
@@ -435,10 +448,6 @@ fn show_failure_dialog(app: AppHandle, error: String) {
 }
 
 fn retry_startup(app: AppHandle) {
-    if let Some(splash) = app.get_webview_window("splash") {
-        let _ = splash.show();
-        let _ = splash.set_focus();
-    }
     settings::log("retrying backend startup");
     start_release(&app);
 }

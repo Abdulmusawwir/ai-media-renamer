@@ -56,6 +56,12 @@ class ModelsDownloadRequest(BaseModel):
     model: str = ""
 
 
+class SetupStartRequest(BaseModel):
+    """Use cases selected in the in-app setup wizard."""
+
+    profile: list[str] = Field(default_factory=list)
+
+
 class RollbackRequest(BaseModel):
     """Rollback request — no fields; body is optional."""
 

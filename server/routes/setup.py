@@ -1,0 +1,160 @@
+"""In-app setup: run the Python setup engine and stream progress to the SPA.
+
+The Tk wizard and this API both call ``bootstrap.run_setup_flow``. Only the
+progress reporter differs, so there is one setup engine to maintain.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException
+
+import bootstrap
+import engine
+from server import deps
+from server.schemas import SetupStartRequest
+
+router = APIRouter(prefix="/api/setup", tags=["setup"])
+
+
+_lock = threading.Lock()
+_cancel = threading.Event()
+_state: dict[str, Any] = {
+    "running": False,
+    "success": None,
+    "error": None,
+    "profile": [],
+    "label": "",
+    "info": "",
+    "progress": 0,
+    "events": [],
+}
+
+
+class _Progress:
+    """Adapter from the setup engine's Tk-like progress API to JSON events."""
+
+    def set_step(self, step: int, label: str) -> None:
+        self._event(step=step, label=label)
+
+    def set_progress(self, value: int) -> None:
+        self._event(progress=int(value))
+
+    def set_info(self, info: str) -> None:
+        self._event(info=str(info))
+
+    def update(self) -> None:
+        # Every install step calls update(); that is the cooperative cancel
+        # point. An in-flight download stops at its next progress callback.
+        if _cancel.is_set():
+            raise bootstrap.SetupCancelledError()
+
+    def close(self) -> None:
+        pass
+
+    def show_update(self, info: dict[str, Any]) -> None:
+        self._event(info="Update available (skipped during in-app setup)")
+
+    def wait_for_user(self) -> None:
+        pass
+
+    def _event(self, **fields: Any) -> None:
+        with _lock:
+            event = {"at": time.time(), **fields}
+            _state["events"].append(event)
+            if len(_state["events"]) > 200:
+                _state["events"].pop(0)
+            for key in ("label", "info", "progress"):
+                if key in fields:
+                    _state[key] = fields[key]
+
+
+def _worker(profile: list[str]) -> None:
+    try:
+        result = bootstrap.run_setup_flow(
+            profile,
+            _Progress(),
+            no_launch=True,
+            no_update_check=True,
+            force_setup=True,
+            onboarded=True,
+        )
+        with _lock:
+            _state["success"] = result == 0
+    except bootstrap.SetupCancelledError:
+        with _lock:
+            _state["error"] = "cancelled"
+    except Exception as exc:  # surface real failures to the SPA and debug.log
+        bootstrap._log(f"in-app setup failed: {type(exc).__name__}: {exc}")
+        with _lock:
+            _state["error"] = str(exc)
+    finally:
+        with _lock:
+            _state["running"] = False
+
+
+@router.get("/plan", dependencies=[Depends(deps.require_auth)])
+def setup_plan() -> dict:
+    """Use cases, their needs and the recommended GGUF for each kind."""
+    needs = engine.use_cases_needs(list(engine.SETUP_USE_CASES))
+    return {
+        "use_cases": [
+            {"key": key, **{k: value[k] for k in ("label", "desc") if k in value}}
+            for key, value in engine.SETUP_USE_CASES.items()
+        ],
+        "needs": sorted(needs),
+        "recommendations": engine.recommended_llamacpp_models(list(engine.SETUP_USE_CASES)),
+        "installed": {
+            "llamacpp": bool(engine._resolve_binary_path("llama-server")),
+            "ffmpeg": bool(engine._resolve_binary_path("ffmpeg")),
+            "exiftool": bool(engine._resolve_binary_path("exiftool")),
+        },
+    }
+
+
+@router.post("/start", dependencies=[Depends(deps.require_auth)])
+def start_setup(req: SetupStartRequest) -> dict:
+    """Start setup in a background thread; poll ``/status`` for progress."""
+    profile = list(dict.fromkeys(req.profile))
+    invalid = [key for key in profile if key not in engine.SETUP_USE_CASES]
+    if invalid:
+        raise HTTPException(status_code=400, detail=f"unknown use cases: {invalid}")
+    if not profile:
+        raise HTTPException(status_code=400, detail="select at least one use case")
+    with _lock:
+        if _state["running"]:
+            raise HTTPException(status_code=409, detail="setup is already running")
+        _cancel.clear()
+        _state.update(
+            running=True,
+            success=None,
+            error=None,
+            profile=profile,
+            label="",
+            info="",
+            progress=0,
+            events=[],
+        )
+    threading.Thread(target=_worker, args=(profile,), name="in-app-setup", daemon=True).start()
+    return {"accepted": True, "profile": profile}
+
+
+@router.get("/status", dependencies=[Depends(deps.require_auth)])
+def setup_status() -> dict:
+    """Current setup state, including the latest progress events."""
+    with _lock:
+        return dict(_state)
+
+
+@router.post("/cancel", dependencies=[Depends(deps.require_auth)])
+def cancel_setup() -> dict:
+    """Request cooperative cancellation at the next setup step."""
+    with _lock:
+        if not _state["running"]:
+            return {"accepted": False, "detail": "no setup running"}
+        _cancel.set()
+    return {"accepted": True}
+

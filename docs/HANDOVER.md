@@ -4,42 +4,54 @@ Facts on disk, not conversation history. Read this before making changes.
 
 ## Current work
 
-- `main` at `0fd53c5` (PR #19). Clean working tree.
-- Version stays **2.2.6** by explicit instruction: the release assets were replaced again with this build. Check the GitHub release for the current installer.
-- Task complete: first-run setup now installs the AI model before starting llama-server, logs failures, and the app shows a one-click "Set up AI now" banner when AI is missing.
+- Active branch: `feat/in-app-setup` (local; **not pushed**).
+- Base: `main` at `4c85149`.
+- Task: replace the standalone Tk setup wizard and splash window with the main app's React/Tauri UI, and make cancelling setup return to the app instead of restarting the shell.
+- Version stays **2.2.6**. The published installer still contains the previous build; this branch is not shipped yet.
 
-## What shipped
+## Completed on this branch
 
-- Setup order: model download/configure runs before the server start. A fresh install no longer fails at "Starting llama.cpp server" with no GGUF.
-- Failure logging in `cache\debug.log`: runtime URLs, per-host errors, checksum mismatches, selected model, server result and the tail of `logs\llamacpp_server.log`.
-- App shell banner with "Set up AI now". Desktop invokes the new `run_setup` Tauri command (ACL granted); browser mode links to Models.
-- Earlier in this release: Phase A/B guided Analysis, session restore by filename, per-file status by full path, and removal of the duplicate PyInstaller install.
+- Extracted the setup steps into `bootstrap.run_setup_flow`; the Tk wizard and the new API call the same engine.
+- Added `/api/setup/plan`, `/status`, `/start`, and `/cancel` routes with an in-memory progress reporter and cooperative cancellation.
+- Added a React `/setup` page using the app shell and design tokens: use-case selection, download plan, progress and log events, cancel and back-to-app actions.
+- Desktop opens setup in a dedicated styled Tauri window (`open_setup_window`) with the desktop token injected, instead of stopping the backend and spawning the Tk wizard.
+- Tray "Setup & Dependencies" now opens that same window; cancelling no longer stops the backend or restarts the app.
+- Removed the separate splash window and deleted `src-tauri/splash`; `frontendDist` now points at the real SPA build (`../frontend/dist`), and both capabilities include the `setup` window.
+- Setup cancellation is a shared `bootstrap.SetupCancelledError`, re-raised by installers so mirror fallbacks do not swallow it.
+- Fixed a React effect loop on the Setup page caused by depending on a callback rebuilt from `useToast()` on every render.
+
+## Previously shipped on main (v2.2.6 asset replacement)
+
+- First-run setup ordering fix and failure logging to `cache/debug.log`.
+- Phase A/B guided Analysis, session restore by filename, per-file status by full path.
+- Duplicate `pyinstaller` install removed from CI and the desktop build script.
 
 ## Verification performed
 
 | Check | Command | Result |
 |---|---|---|
 | Python lint | `python -m ruff check .` | passed |
-| Python tests | `python -m pytest -q` | 447 passed, 1 skipped |
-| Version validator | `python scripts/check_versions.py --tag v2.2.6 --latest-json dist/latest.json` | all versions match |
+| Python tests | `python -m pytest -q` | 454 passed, 1 skipped |
+| Version validator | `python scripts/check_versions.py --tag v2.2.6` | all versions match |
 | TypeScript | `npx tsc --noEmit -p tsconfig.json` | exit 0 |
 | Frontend tests | `npm test` | 8 files, 41 tests passed |
 | Frontend build | `npm run build` | passed |
 | Rust format | `cargo fmt --check` | exit 0 |
 | Rust lint | `cargo clippy --all-targets -- -D warnings` | exit 0 |
 | Rust tests | `cargo test` with GNU harness tweaks | 18 passed |
-| PR #19 checks | CodeQL + 4 Analyze jobs + required `tests` | all green |
-| Installer signature | minisign verification with configured public key | verified |
-| Installed build | Playwright over CDP | banner and button present, 0 console errors; button spawned `AIMediaRenamerBackend.exe --setup` |
-| Setup order | stubbed download/start integration run | model download before server start, setup completed |
-| Model URL check | HTTP HEAD for the selected GGUF | 200, 4.68 GB |
+| Browser pass | Playwright against the backend-served build at `/setup` | heading, all use cases, Review plan and Start setup present; 0 console errors after the effect-loop fix |
 
-No E2E suite exists; browser checks were manual Playwright runs. The full model download was intentionally not performed at the user's request. No GGUF file was left behind and the config is unchanged (`runtime=""`, no `gguf_path`).
+No E2E suite exists; browser checks were manual Playwright runs. The dedicated Tauri setup window and its capability grant need an installed build to verify end to end. The full model download was not performed.
+
+## Pending / uncommitted
+
+- Working tree on `feat/in-app-setup` at the end of the build stage; commit locally after the verification gate.
 
 ## Waiting on the user
 
-- Run setup from the new banner and let the model download finish; it is ~4.7 GB plus a ~0.7 GB projector on this GPU-capable machine.
-- Literal tray menu clicks for Show and Quit. Setup & Dependencies was exercised via the new in-app button.
+- Approval to push, merge and replace the v2.2.6 assets again with this build.
+- Installed-build verification of the setup window (open, select, cancel, and complete).
+- Tray menu clicks for Show and Quit.
 - Clean-machine first-run wizard with an empty `%APPDATA%\ai-media-renamer`.
 
 ## Warnings and hard stops
@@ -49,8 +61,8 @@ No E2E suite exists; browser checks were manual Playwright runs. The full model 
 - `main` is protected by the **Protect main** ruleset: pull request required, `tests` check required.
 - Session restore returns staged assets and an asset count only — not the AI profile or settings.
 - Because the version stays 2.2.6, existing installs do not auto-update; users must reinstall manually.
-- Setup failures are in `cache\debug.log` and `logs\llamacpp_server.log`; the wizard itself shows only a short summary.
+- Setup failures are in `cache\debug.log` and `logs\llamacpp_server.log`; the in-app page shows the streamed progress events.
 
 ## Git state to inspect first
 
-`git status -sb` and `git log --oneline -15`. Expect `0fd53c5` on `main`.
+`git status -sb` and `git log --oneline -15`. Expect the in-app setup commits on top of `4c85149`.

@@ -1,0 +1,284 @@
+import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { motion } from "framer-motion";
+import { Check, Download, FolderOpen, RefreshCw, Sparkles, X } from "lucide-react";
+import { PageHeader } from "../components/PageHeader";
+import { Tooltip } from "../components/Tooltip";
+import { Spinner } from "../components/Skeleton";
+import { useToast } from "../store";
+import { desktop, isDesktop } from "../desktop";
+import {
+  cancelSetup,
+  getSetupPlan,
+  getSetupStatus,
+  startSetup,
+  type SetupStatus,
+} from "../api/client";
+
+const INITIAL_STATUS: SetupStatus = {
+  running: false,
+  success: null,
+  error: null,
+  profile: [],
+  label: "",
+  info: "",
+  progress: 0,
+  events: [],
+};
+
+export default function Setup() {
+  const navigate = useNavigate();
+  const toast = useToast();
+  const [plan, setPlan] = useState<Awaited<ReturnType<typeof getSetupPlan>> | null>(null);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [phase, setPhase] = useState<"select" | "confirm" | "running">("select");
+  const [status, setStatus] = useState<SetupStatus>(INITIAL_STATUS);
+  const [busy, setBusy] = useState(false);
+
+  // Load once. useToast() returns a fresh object on every render, so depending
+  // on a callback built from it would refetch in a loop.
+  useEffect(() => {
+    let cancelled = false;
+    getSetupPlan()
+      .then((data) => {
+        if (cancelled) return;
+        setPlan(data);
+        setSelected((prev) =>
+          prev.length ? prev : data.use_cases.map((u) => u.key)
+        );
+      })
+      .catch((err) => {
+        if (!cancelled) toast.error(`Could not load the setup plan: ${String(err)}`);
+      });
+    void getSetupStatus()
+      .then((next) => {
+        if (!cancelled) setStatus(next);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (phase !== "running") return;
+    const timer = window.setInterval(() => {
+      void getSetupStatus()
+        .then((next) => {
+          setStatus(next);
+          if (!next.running) setPhase("select");
+        })
+        .catch(() => undefined);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [phase]);
+
+  const toggle = (key: string) =>
+    setSelected((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+    );
+
+  const onStart = async () => {
+    if (!selected.length) {
+      toast.error("Select at least one thing you plan to rename.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await startSetup(selected);
+      setStatus(INITIAL_STATUS);
+      setPhase("running");
+      toast.info("Setup started.");
+    } catch (err) {
+      toast.error(`Could not start setup: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onCancel = async () => {
+    setBusy(true);
+    try {
+      await cancelSetup();
+      toast.info("Setup cancelled.");
+    } catch (err) {
+      toast.error(`Could not cancel setup: ${String(err)}`);
+    } finally {
+      setBusy(false);
+      setPhase("select");
+    }
+  };
+
+  const onClose = async () => {
+    if (isDesktop) {
+      try {
+        await desktop.closeSetup();
+        return;
+      } catch (err) {
+        toast.error(`Could not close the setup window: ${String(err)}`);
+      }
+    }
+    navigate("/analysis");
+  };
+
+  const finished = status.success !== null && !status.running;
+
+  return (
+    <div className="space-y-4">
+      <PageHeader
+        icon={Sparkles}
+        title="AI setup"
+        description="Install everything the app needs, once. You can always change this later."
+      />
+
+      {phase === "select" && (
+        <>
+          <div className="ui-surface">
+            <div className="mb-3 text-sm font-medium">What do you plan to rename?</div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {(plan?.use_cases ?? []).map((item) => {
+                const active = selected.includes(item.key);
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => toggle(item.key)}
+                    className={`flex items-start gap-3 rounded-lg border px-3 py-3 text-left transition-colors ${
+                      active
+                        ? "border-accent bg-accent/10"
+                        : "border-border bg-bg hover:border-accent/60"
+                    }`}
+                  >
+                    <span
+                      className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded border ${
+                        active ? "border-accent bg-accent text-white" : "border-border"
+                      }`}
+                    >
+                      {active && <Check size={13} />}
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-sm font-medium text-text">{item.label}</span>
+                      <span className="block text-xs text-text-dim">{item.desc}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs text-text-dim">
+              {selected.length === 0
+                ? "Nothing selected yet."
+                : `${selected.length} selected — we will show the download plan first.`}
+            </div>
+            <div className="flex gap-2">
+              {finished && (
+                <button className="ui-btn ui-btn-secondary" onClick={onClose}>
+                  Back to app
+                </button>
+              )}
+              <button
+                className="ui-btn ui-btn-primary"
+                disabled={!selected.length}
+                onClick={() => setPhase("confirm")}
+              >
+                Review plan
+              </button>
+            </div>
+          </div>
+
+          {finished && (
+            <div
+              className={`rounded-lg border px-4 py-3 text-sm ${
+                status.success
+                  ? "border-ok/30 bg-ok/10 text-text"
+                  : "border-danger/40 bg-danger/10 text-danger"
+              }`}
+            >
+              {status.success
+                ? "Setup completed. Your AI workspace is ready."
+                : `Setup did not complete: ${status.error ?? "unknown error"}`}
+            </div>
+          )}
+        </>
+      )}
+
+      {phase === "confirm" && (
+        <div className="ui-surface space-y-3">
+          <div className="flex items-center gap-2 text-sm font-medium">
+            <Download size={16} className="text-accent" />
+            Download plan
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {(plan?.needs ?? []).map((need) => (
+              <span
+                key={need}
+                className="rounded-full border border-border bg-bg px-2.5 py-1 text-[11px] text-text-dim"
+              >
+                {need.replace(/_/g, " ")}
+              </span>
+            ))}
+          </div>
+          <p className="text-xs text-text-dim">
+            A vision model is about 4.7 GB with a 0.7 GB projector; a text model is about 2.1 GB.
+            Downloads use the local AI server and stay on this machine.
+          </p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <button className="ui-btn ui-btn-secondary" onClick={() => setPhase("select")}>
+              Change selection
+            </button>
+            <button className="ui-btn ui-btn-primary" onClick={onStart} disabled={busy}>
+              {busy ? <Spinner size={14} /> : <Download size={14} />}
+              Start setup
+            </button>
+          </div>
+        </div>
+      )}
+
+      {phase === "running" && (
+        <div className="ui-surface space-y-3">
+          <div className="flex items-center gap-2 text-sm font-medium">
+            {status.running ? <Spinner size={16} /> : <Check size={16} className="text-ok" />}
+            {status.label || "Preparing setup…"}
+          </div>
+          <div className="h-2 w-full overflow-hidden rounded-full bg-bg-elev-2">
+            <motion.div
+              className="h-full bg-accent"
+              animate={{ width: `${status.progress}%` }}
+              transition={{ duration: 0.2 }}
+            />
+          </div>
+          {status.info && <p className="text-xs text-text-dim">{status.info}</p>}
+          <div className="h-44 overflow-auto whitespace-pre-wrap rounded-md border border-border bg-bg p-2 font-mono text-xs leading-relaxed text-text-dim">
+            {status.events
+              .map((event) =>
+                [event.label, event.info].filter(Boolean).join(" — ")
+              )
+              .filter(Boolean)
+              .join("\n")}
+          </div>
+          <div className="flex justify-end gap-2">
+            <Tooltip label="Stop at the next setup step">
+              <button className="ui-btn ui-btn-secondary" onClick={onCancel} disabled={busy || !status.running}>
+                <X size={14} /> Cancel setup
+              </button>
+            </Tooltip>
+            {!status.running && (
+              <button className="ui-btn ui-btn-primary" onClick={onClose}>
+                <FolderOpen size={14} /> Back to app
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div className="flex items-center gap-2 text-xs text-text-dim">
+        <RefreshCw size={13} />
+        Setup details are logged in <code>cache/debug.log</code> if something fails.
+      </div>
+    </div>
+  );
+}

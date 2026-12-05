@@ -20,7 +20,9 @@ Current architectural and UI rules. These are facts for the next session, not su
 - Per-file status is keyed by the full original path; `asset_error` now carries `path` as well as the basename `name`.
 - `frontend/src/utils/relativeTime.ts` and `analysisResults.ts` hold the shared time and result/status helpers.
 - The Tailwind theme uses `ok` for success; `success` is not a defined colour token.
-- The setup wizard installs the AI model before starting llama-server. Starting the server first left a fresh install with no GGUF to load.
+- The setup engine installs the AI model before starting llama-server. Starting the server first left a fresh install with no GGUF to load.
+- Setup UI is a React route (`/setup`) in a dedicated Tauri window, backed by `/api/setup/*` and the shared `bootstrap.run_setup_flow` engine. The Tk wizard is no longer the desktop path; cancelling is cooperative and never stops the backend or restarts the shell.
+- The separate splash window was removed. Tauri's `frontendDist` points at the real SPA build (`../frontend/dist`), and both capability files include the `setup` window.
 - When `/api/environment` says AI is not ready, the app shell shows a prominent banner with a one-click "Set up AI now" action (desktop invokes `run_setup`; browser links to Models).
 - Setup failures are appended to `cache/debug.log`; server crashes are in `logs/llamacpp_server.log`.
 

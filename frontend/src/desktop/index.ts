@@ -25,6 +25,7 @@ export interface Desktop {
   ): Promise<void>;
   relaunch(): Promise<void>;
   runSetup(): Promise<void>;
+  closeSetup(): Promise<void>;
 }
 
 const w = window as unknown as {
@@ -123,5 +124,8 @@ export const desktop: Desktop = {
   },
   async runSetup(): Promise<void> {
     await desktop.invoke("run_setup");
+  },
+  async closeSetup(): Promise<void> {
+    await desktop.invoke("close_setup");
   },
 };

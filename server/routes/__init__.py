@@ -14,6 +14,7 @@ from server.routes import (
     environment,
     models,
     sessions,
+    setup,
     staging,
     updates,
 )
@@ -30,5 +31,6 @@ def register_routes(app: FastAPI) -> None:
     app.include_router(commit.router)
     app.include_router(sessions.router)
     app.include_router(models.router)
+    app.include_router(setup.router)
     app.include_router(updates.router)
     app.include_router(desktop.router)
