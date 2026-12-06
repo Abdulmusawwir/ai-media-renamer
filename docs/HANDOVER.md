@@ -73,4 +73,4 @@ No E2E suite exists; browser checks were manual Playwright runs. Two blank-windo
 
 ## Git state to inspect first
 
-`git status -sb` and `git log --oneline -15`. Expect `17bb627` plus this handover commit on `main`.
+`git status -sb` and `git log --oneline -15`. Expect a clean `main` at the latest docs commit.
