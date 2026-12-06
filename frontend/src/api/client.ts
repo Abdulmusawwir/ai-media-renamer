@@ -87,6 +87,8 @@ export type Json = Record<string, unknown>;
 
 export interface StagedAsset {
   original_path: string;
+  /** Server-assigned row identity for path-less (CSV-imported) assets. */
+  asset_id?: string;
   original_name: string;
   staged_name: string;
   category: string;
@@ -150,6 +152,11 @@ export interface BrowseResponse {
   drives?: string[];
   folders: BrowseEntry[];
   files: BrowseEntry[];
+  /** Matching counts before any server-side `limit` (absent on older APIs). */
+  total_folders?: number;
+  total_files?: number;
+  /** True when `limit` cut the lists short — use `q` to search the rest. */
+  truncated?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -174,9 +181,16 @@ export function putConfig(patch: Json): Promise<Json> {
   return request<Json>("PUT", "/api/config", { patch });
 }
 
-export function browseFolder(path?: string): Promise<BrowseResponse> {
-  const qs = path ? `?path=${encodeURIComponent(path)}` : "";
-  return request<BrowseResponse>("GET", `/api/browse${qs}`);
+export function browseFolder(
+  path?: string,
+  opts?: { limit?: number; q?: string },
+): Promise<BrowseResponse> {
+  const params = new URLSearchParams();
+  if (path) params.set("path", path);
+  if (opts?.limit !== undefined) params.set("limit", String(opts.limit));
+  if (opts?.q) params.set("q", opts.q);
+  const qs = params.toString();
+  return request<BrowseResponse>("GET", qs ? `/api/browse?${qs}` : "/api/browse");
 }
 
 export function getStaging(): Promise<StagingList> {

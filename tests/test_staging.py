@@ -45,6 +45,12 @@ class TestExportStagingCsv:
         assert "aerial_drone" in result
         assert "golden_hour, coastline, aerial" in result
 
+    def test_includes_original_path_column(self):
+        assets = [{**SAMPLE_ASSETS[0], "original_path": "D:\\media\\video_001.mp4"}]
+        result = export_staging_csv(assets)
+        assert "original_path" in result.split("\n")[0]
+        assert "video_001.mp4" in result
+
     def test_empty_list_returns_headers_only(self):
         result = export_staging_csv([])
         lines = result.strip().split("\n")
@@ -117,6 +123,22 @@ class TestImportStagingCsv:
         csv_data = "original_name,proposed_filename,category,tags,summary\nf.mov,clip,,tag1,desc\n"
         assets, warnings = import_staging_csv(csv_data, ALLOWED_CATEGORIES)
         assert assets[0]["category"] == "uncategorized"
+
+    def test_original_path_preserved_when_column_present(self):
+        csv_data = (
+            "original_name,proposed_filename,category,tags,summary,original_path\n"
+            "clip.mp4,desert_sunset,landscapes_broll,t1,desc,D:\\a\\clip.mp4\n"
+        )
+        assets, _ = import_staging_csv(csv_data, ALLOWED_CATEGORIES)
+        assert assets[0]["original_path"] == "D:\\a\\clip.mp4"
+
+    def test_original_path_defaults_empty_for_legacy_csv(self):
+        csv_data = (
+            "original_name,proposed_filename,category,tags,summary\n"
+            "clip.mp4,desert_sunset,landscapes_broll,t1,desc\n"
+        )
+        assets, _ = import_staging_csv(csv_data, ALLOWED_CATEGORIES)
+        assert assets[0]["original_path"] == ""
 
     def test_case_insensitive_category_normalization(self):
         csv_data = "original_name,proposed_filename,category,tags,summary\nf.mov,clip,Aerial_Drone,test,desc\n"
@@ -201,11 +223,11 @@ class TestBulkEditRoute:
         },
     ]
 
-    def _run_bulk(self, selected):
+    def _run_bulk(self, selected, assets=None):
         previous = copy.deepcopy(deps.ACTIVE_STAGING)
         try:
             client = TestClient(app)
-            put = client.put("/api/staging", json=copy.deepcopy(self.ASSETS))
+            put = client.put("/api/staging", json=copy.deepcopy(assets or self.ASSETS))
             assert put.status_code == 200
             resp = client.post(
                 "/api/staging/bulk",
@@ -223,6 +245,39 @@ class TestBulkEditRoute:
         categories = {a["original_path"]: a["category"] for a in staged}
         assert categories["D:\\a\\clip.mp4"] == "landscapes_broll"
         assert categories["D:\\b\\clip.mp4"] == "uncategorized"
+
+    def test_asset_id_selects_one_pathless_duplicate(self):
+        # CSV-imported rows have no path; the import route stamps each with
+        # an asset_id, and bulk must be able to address exactly one of two
+        # same-named rows by it (DESIGN.md rule 10).
+        assets = [
+            {**self.ASSETS[0], "original_path": "", "asset_id": "csv-aaa"},
+            {**self.ASSETS[1], "original_path": "", "asset_id": "csv-bbb"},
+        ]
+        body, staged = self._run_bulk(["csv-aaa"], assets)
+        assert body["applied"] == 1
+        by_id = {a["asset_id"]: a["category"] for a in staged}
+        assert by_id["csv-aaa"] == "landscapes_broll"
+        assert by_id["csv-bbb"] == "uncategorized"
+
+    def test_csv_import_stamps_unique_asset_ids(self):
+        previous = copy.deepcopy(deps.ACTIVE_STAGING)
+        try:
+            client = TestClient(app)
+            csv_text = (
+                "original_name,proposed_filename,category,tags,summary\n"
+                "clip.mp4,one,landscapes_broll,,desc\n"
+                "clip.mp4,two,landscapes_broll,,desc\n"
+            )
+            resp = client.post("/api/staging/import", json={"csv": csv_text})
+            assert resp.status_code == 200
+            staged = client.get("/api/staging").json()["assets"]
+            ids = [a["asset_id"] for a in staged]
+            assert len(ids) == 2
+            assert len(set(ids)) == 2
+            assert all(i.startswith("csv-") for i in ids)
+        finally:
+            deps.set_active_staging(previous)
 
     def test_bare_name_still_matches_for_older_clients(self):
         body, staged = self._run_bulk(["clip.mp4"])

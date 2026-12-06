@@ -22,6 +22,9 @@ const MAX_RECENTS = 8;
 /** Rendering cap per list (DESIGN.md rule 11): a 10,000-entry folder must
  *  not put 10,000 buttons in the DOM. "Show all" expands on demand. */
 const ENTRY_RENDER_CAP = 500;
+/** Server-side first-page cap (see /api/browse limit/q): beyond this the
+ *  API reports `truncated` and the name filter searches server-side. */
+const BROWSE_LIMIT = 2000;
 
 export interface RecentDir {
   path: string;
@@ -84,14 +87,19 @@ export default function DirectoryPicker({ onAddFile }: DirectoryPickerProps) {
     });
   }, []);
 
+  const searchTimer = useRef<number | null>(null);
+
   const doBrowse = useCallback(
-    async (target?: string) => {
+    async (target?: string, opts?: { q?: string; keepFilter?: boolean }) => {
       setBusy(true);
       try {
-        const res = await browseFolder(target);
+        const res = await browseFolder(target, {
+          limit: BROWSE_LIMIT,
+          ...(opts?.q ? { q: opts.q } : {}),
+        });
         setBrowse(res);
         setPath(res.path);
-        setFilter("");
+        if (!opts?.keepFilter) setFilter("");
         setShowAllEntries(false);
         // Record user-initiated navigations (skip the initial empty load).
         if (target) pushRecent(res.path);
@@ -128,6 +136,26 @@ export default function DirectoryPicker({ onAddFile }: DirectoryPickerProps) {
       }
     },
     [toast, pushRecent]
+  );
+
+  // When the server truncated the listing, the client-side filter can only
+  // see the first page — after a short debounce, search the whole folder
+  // server-side instead (keeping the typed filter text intact).
+  const onFilterInput = (value: string) => {
+    setFilter(value);
+    if (!browse?.truncated) return;
+    if (searchTimer.current !== null) window.clearTimeout(searchTimer.current);
+    const q = value.trim();
+    searchTimer.current = window.setTimeout(() => {
+      void doBrowse(path, q ? { q, keepFilter: true } : undefined);
+    }, 300);
+  };
+
+  useEffect(
+    () => () => {
+      if (searchTimer.current !== null) window.clearTimeout(searchTimer.current);
+    },
+    []
   );
 
   const needle = filter.trim().toLowerCase();
@@ -274,7 +302,7 @@ export default function DirectoryPicker({ onAddFile }: DirectoryPickerProps) {
           className="flex-1 rounded-md border border-border bg-bg px-2 py-1.5 text-xs"
           placeholder="Filter this folder by name"
           value={filter}
-          onChange={(e) => setFilter(e.target.value)}
+          onChange={(e) => onFilterInput(e.target.value)}
         />
       </div>
       <div className="mb-3 flex gap-2">
@@ -290,6 +318,14 @@ export default function DirectoryPicker({ onAddFile }: DirectoryPickerProps) {
           }}
         />
       </div>
+
+      {browse?.truncated && (
+        <p className="mb-2 text-xs text-warn">
+          This folder is too large to list fully ({browse.total_folders ?? browse.folders.length}{" "}
+          folders, {browse.total_files ?? browse.files.length} files — showing the first{" "}
+          {BROWSE_LIMIT} of each). Type in the filter to search the whole folder.
+        </p>
+      )}
 
       <div className="max-h-72 overflow-auto rounded-md border border-border bg-bg p-1">
         {busy && <div className="p-3 text-xs text-text-dim">Loading…</div>}

@@ -47,7 +47,13 @@ def _is_media(name: str) -> str | None:
 
 
 @router.get("/browse", dependencies=[Depends(deps.require_auth)])
-def browse(path: str = Query(default="", description="Folder path to list")) -> dict:
+def browse(
+    path: str = Query(default="", description="Folder path to list"),
+    limit: int | None = Query(
+        default=None, ge=1, le=20000, description="Max entries returned per list (default: all)"
+    ),
+    q: str = Query(default="", description="Only entries whose name contains this text"),
+) -> dict:
     """List files and subfolders of ``path`` (default: the user's home dir).
 
     This endpoint can enumerate any folder the backend process can read, so it
@@ -58,6 +64,11 @@ def browse(path: str = Query(default="", description="Folder path to list")) -> 
     The path is resolved and validated to exist; listings are not restricted to a
     server root (the directory picker is expected to choose arbitrary local
     folders). Returns media-kind flags per entry.
+
+    ``limit``/``q`` exist so huge folders can be paged/searched server-side
+    instead of shipping (and rendering) every entry: with no ``limit`` the
+    response is the full listing exactly as before, plus ``total_folders`` /
+    ``total_files`` (matching counts before limiting) and ``truncated``.
     """
     root = Path.home()
     target = Path(path) if path else root
@@ -69,23 +80,32 @@ def browse(path: str = Query(default="", description="Folder path to list")) -> 
     if not target.exists() or not target.is_dir():
         raise HTTPException(status_code=404, detail="path does not exist or is not a directory")
 
+    needle = q.strip().lower()
     folders: list[dict] = []
     files: list[dict] = []
+    total_folders = 0
+    total_files = 0
     try:
         for entry in sorted(target.iterdir(), key=lambda e: e.name.lower()):
+            if needle and needle not in entry.name.lower():
+                continue
             if entry.is_dir():
-                folders.append({"name": entry.name, "path": str(entry), "kind": "folder"})
+                total_folders += 1
+                if limit is None or len(folders) < limit:
+                    folders.append({"name": entry.name, "path": str(entry), "kind": "folder"})
             elif entry.is_file():
-                kind = _is_media(entry.name)
-                files.append(
-                    {
-                        "name": entry.name,
-                        "path": str(entry),
-                        "kind": kind or "other",
-                        "is_media": kind is not None,
-                        "size": entry.stat().st_size,
-                    }
-                )
+                total_files += 1
+                if limit is None or len(files) < limit:
+                    kind = _is_media(entry.name)
+                    files.append(
+                        {
+                            "name": entry.name,
+                            "path": str(entry),
+                            "kind": kind or "other",
+                            "is_media": kind is not None,
+                            "size": entry.stat().st_size,
+                        }
+                    )
     except PermissionError:
         raise HTTPException(status_code=403, detail="permission denied")
 
@@ -95,4 +115,7 @@ def browse(path: str = Query(default="", description="Folder path to list")) -> 
         "drives": logical_drives(),
         "folders": folders,
         "files": files,
+        "total_folders": total_folders,
+        "total_files": total_files,
+        "truncated": total_folders > len(folders) or total_files > len(files),
     }

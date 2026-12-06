@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import uuid
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import PlainTextResponse
 
@@ -33,7 +35,8 @@ def bulk_edit(req: StagingBulkRequest) -> dict:
     """Apply ``updates`` to the staged assets identified by ``selected``.
 
     Entries are full original paths when the client has them (so same-named
-    files in different folders stay distinct — DESIGN.md rule 10); bare
+    files in different folders stay distinct — DESIGN.md rule 10), or the
+    server-assigned ``asset_id`` for path-less CSV-imported rows; bare
     ``original_name`` entries still match for older clients.
     """
     if not req.selected:
@@ -41,7 +44,7 @@ def bulk_edit(req: StagingBulkRequest) -> dict:
     selected = set(req.selected)
     applied = 0
     for asset in deps.ACTIVE_STAGING:
-        key = asset.get("original_path") or asset.get("original_name")
+        key = asset.get("original_path") or asset.get("asset_id") or asset.get("original_name")
         if key in selected or asset.get("original_name") in selected:
             for key, value in req.updates.items():
                 if key in asset:
@@ -68,7 +71,13 @@ def import_staging(req: StagingImportRequest) -> dict:
     for a in imported:
         staged.append(
             {
-                "original_path": "",
+                # Preserve the CSV's original_path when present (newer
+                # exports); legacy CSVs have none. asset_id gives every
+                # imported row a unique identity while staged, so
+                # duplicate basenames stay distinct for selection/bulk
+                # (DESIGN.md rule 10) even without a path.
+                "original_path": a.get("original_path", ""),
+                "asset_id": f"csv-{uuid.uuid4().hex}",
                 "original_name": a["original_name"],
                 "staged_name": a["staged_name"],
                 "category": a["category"],

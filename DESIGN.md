@@ -37,10 +37,12 @@ stricter than the skills' gentler-opacity approach. Do not regress it.
    Framer Motion is wrapped in `<MotionConfig reducedMotion="user">`
    (`main.tsx`) — keep it that way.
 8. **Toasts keep the current behaviour:** one root `<Toaster/>`, polite
-   `aria-live`, click-dismiss X always available, stack capped at 5,
-   success/info auto-dismiss after 5s (errors stay until dismissed — they
-   often carry diagnostics), exits faster than entrances. Z-order:
-   tooltip (50) < staging hover preview (60) < toaster (70).
+   `aria-live`, click-dismiss X always available, stack capped at 5
+   (the oldest *non-error* is dropped first, so unread errors survive a
+   burst), success/info auto-dismiss after 5s (errors stay until
+   dismissed — they often carry diagnostics), exits faster than
+   entrances. Z-order: tooltip (50) < staging hover preview (60) <
+   toaster (70).
 
 ## Robustness rules (worst-case data first)
 
@@ -49,7 +51,10 @@ stricter than the skills' gentler-opacity approach. Do not regress it.
    distinguishable; flex children need `min-w-0`.
 10. **Selection and bulk actions key on full path, never bare filename.**
     Same-named files in different folders are different rows
-    (`Staging.tsx`, `POST /api/staging/bulk`).
+    (`Staging.tsx`, `POST /api/staging/bulk`). Path-less rows (CSV imports)
+    get a server-assigned `asset_id` at import and key on that; CSV
+    export/import also carries `original_path` so analysed assets keep
+    their path identity across a round-trip.
 11. **Cap or virtualize long lists.** Folder/result pickers must not render
     10,000 rows into the DOM; reuse the TanStack Virtual pattern from
     Staging, or render a first slice with an explicit "show more".

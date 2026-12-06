@@ -56,11 +56,12 @@ const columnHelper = createColumnHelper<StagedAsset>();
 /**
  * Identity for selection/bulk/delete: the full original path when the asset
  * has one, so two files that share a basename in different folders are
- * distinct rows (DESIGN.md rule 10). CSV imports carry no path — they fall
- * back to the filename, exactly as before.
+ * distinct rows (DESIGN.md rule 10). Path-less CSV-imported rows carry a
+ * server-assigned `asset_id` instead; the filename is only a last-resort
+ * fallback for rows that have neither.
  */
 function assetKey(asset: StagedAsset): string {
-  return asset.original_path || asset.original_name;
+  return asset.original_path || asset.asset_id || asset.original_name;
 }
 
 // Case-insensitive match across the most relevant text columns.
