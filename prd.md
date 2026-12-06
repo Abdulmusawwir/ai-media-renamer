@@ -110,7 +110,7 @@ Processes bulk deliveries from multiple shooters. Needs to enforce consistent na
 ### Configuration
 - [x] Single `config.json` as source of truth for all tunable parameters
 - [x] Configurable: 9 AI prompt profiles, 54 categories, model/ provider settings, extensions (video/image/document/audio), preview params, naming templates, logging limits
-- [x] No hardcoded constants in Python code
+- [x] Config saves are atomic (temp file in the same folder + `os.replace`), so a crash mid-save cannot truncate `config.json`
 - [x] Settings page edits `config.json` as validated JSON (`GET`/`PUT /api/config`)
 - [x] Category, extension, and prompt-profile changes are made in that config document
 
@@ -135,12 +135,12 @@ Processes bulk deliveries from multiple shooters. Needs to enforce consistent na
 ### Stack
 | Layer | Technology | Rationale |
 |---|---|---|
-| **Frontend / UI** | React 19 + Vite + TypeScript + Tailwind | Editable staging matrix, live WebSocket progress, SPA routing |
+| **Frontend / UI** | React 18 + Vite + TypeScript + Tailwind | Editable staging matrix, live WebSocket progress, SPA routing |
 | **Backend** | FastAPI + uvicorn (Python 3.10+) | REST routes + WebSocket analysis streaming; no engine logic duplicated |
 | **AI Model / Runtime** | llama.cpp only (`llama-server`, OpenAI-compatible API) | Fully local vision/text models; vision requires the `mmproj` projector. Multiple prompt profiles with per-type auto-routing |
 | **Metadata Engine** | ExifTool 12+ | Industry standard for cross-format metadata; `-stay_open` mode for persistent subprocess performance |
 | **Media Decoding** | FFmpeg 6+ | Hardware-accelerated single-frame extraction and in-memory image downscaling |
-| **Desktop packaging** | Tauri v2 shell + PyInstaller 6+ (`build_desktop.spec`) | Signed NSIS installer bundling the backend, built SPA and llama.cpp runtime; native picker/tray/updater; `_resolve_binary_path()` |
+| **Desktop packaging** | Tauri v2 shell + PyInstaller 6+ (`build_desktop.spec`) | Signed NSIS installer bundling the backend and built SPA (the llama.cpp runtime and GGUF models are downloaded by in-app setup into the user data folder); native picker/tray/updater; `_resolve_binary_path()` |
 | **Config** | JSON (`config.json`) | Human-editable, no parser needed beyond stdlib `json` |
 | **Logging** | JSON Lines | Append-only, redacted paths by default |
 | **OS** | Windows 10/11 | Primary target (NLE ecosystem). Linux/macOS secondary (compatible but untested) |

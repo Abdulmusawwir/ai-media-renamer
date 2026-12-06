@@ -12,7 +12,7 @@ Pre-built installers are available on the [Releases page](https://github.com/Abd
 
 ### Building from Source
 
-Node.js 24+ is required for the SPA and Rust + Tauri v2 for the installer.
+Node.js is required for the SPA (CI uses Node 24 for tests and Node 20 for the release build, so 20+ works) and Rust + Tauri v2 for the installer.
 
 ```bash
 # Browser mode (FastAPI + React SPA)

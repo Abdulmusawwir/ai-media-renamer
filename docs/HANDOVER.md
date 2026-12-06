@@ -27,6 +27,7 @@ Facts on disk, not conversation history. Read this before making changes.
 - Confirmation plan derives dependencies and recommended models from the selected use cases; nothing is preselected.
 - Removed the splash window and `src-tauri/splash`; `frontendDist` points at the SPA build and both capabilities include `setup`.
 - Documentation brought to the shipped state: `docs/README.md` now indexes live vs historical docs, and the files under `docs/superpowers/` carry "current implementation" banners (splash removed, in-app `/setup`, visible-on-launch main window, startup-error page) instead of being rewritten. Their bodies remain the v2.2.0 audit trail.
+- Documentation-vs-code audit (2026-12-06): living docs verified against the code (versions, routes, window behaviour, categories/profiles, installer paths) and three factual errors corrected — React version in `prd.md` (18, not 19), the installer bundles the backend/SPA only (llama.cpp is downloaded by setup), and the Node.js requirement in `README_TECH.md` (20+ works; CI tests use 24). No code changed since the keep-alive suite, so the verification table below still describes HEAD.
 - Earlier in this release line: setup-before-server ordering fix, failure logging to `cache/debug.log`, Phase A/B guided Analysis, session restore by filename, per-file status by full path, and removal of the duplicate PyInstaller install.
 
 ## Verification performed
