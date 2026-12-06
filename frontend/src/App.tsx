@@ -1,7 +1,6 @@
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { Suspense, lazy, useEffect, useRef, useState, type ComponentType } from "react";
 import { motion } from "framer-motion";
-import { X } from "lucide-react";
 import {
   Film,
   Layers,
@@ -10,6 +9,8 @@ import {
   Settings as SettingsIcon,
   Boxes,
   Cpu,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from "lucide-react";
 import { useEnvironment, useConfig, useSaveSession } from "./hooks/api";
 import { useStore, useToast } from "./store";
@@ -165,16 +166,24 @@ export default function App() {
     }
   };
 
-  // Responsive floor: 1024px is the supported minimum width. Below that, show
-  // a dismissible banner (the app is not laid out for narrow viewports).
-  const [showNarrow, setShowNarrow] = useState(false);
+  // Sidebar collapses to an icon rail below 1100px so the 960px window
+  // minimum stays usable. A manual toggle overrides the auto state for
+  // this session only.
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const sidebarManual = useRef(false);
   useEffect(() => {
-    const mq = window.matchMedia("(min-width: 1024px)");
-    const update = () => setShowNarrow(!mq.matches);
+    const mq = window.matchMedia("(min-width: 1100px)");
+    const update = () => {
+      if (!sidebarManual.current) setSidebarCollapsed(!mq.matches);
+    };
     update();
     mq.addEventListener("change", update);
     return () => mq.removeEventListener("change", update);
   }, []);
+  const toggleSidebar = () => {
+    sidebarManual.current = true;
+    setSidebarCollapsed((prev) => !prev);
+  };
 
   const location = useLocation();
   const segment = location.pathname.split("/")[1] || "analysis";
@@ -272,16 +281,28 @@ export default function App() {
     <>
       <DesktopBridge />
       <div className="app-shell flex min-h-screen text-text">
-      <aside className="flex w-56 shrink-0 flex-col border-r border-border bg-bg-elev p-3">
-        <div className="mb-5 flex items-center gap-2 px-2 py-1">
+      <aside
+        className={`flex shrink-0 flex-col border-r border-border bg-bg-elev p-3 transition-[width] duration-200 ${
+          sidebarCollapsed ? "w-16" : "w-56"
+        }`}
+      >
+        <div
+          className={`mb-5 flex items-center gap-2 px-2 py-1 ${
+            sidebarCollapsed ? "justify-center px-0" : ""
+          }`}
+        >
           <span className="rounded-md bg-accent-2 px-2 py-1 text-xs font-bold text-white">
             AMR
           </span>
-          <span className="text-[13px] font-semibold">AI Media Renamer</span>
+          {!sidebarCollapsed && (
+            <span className="text-[13px] font-semibold">AI Media Renamer</span>
+          )}
         </div>
-        <div className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-wider text-text-dim/70">
-          Workspace
-        </div>
+        {!sidebarCollapsed && (
+          <div className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-wider text-text-dim/70">
+            Workspace
+          </div>
+        )}
         <nav className="flex flex-col gap-1">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
@@ -292,42 +313,46 @@ export default function App() {
                   onMouseEnter={() => routePreloaders[item.to]?.()}
                   onFocus={() => routePreloaders[item.to]?.()}
                   className={({ isActive }) =>
-                    `ui-nav-link ${isActive ? "ui-nav-active" : ""}`
+                    `ui-nav-link ${isActive ? "ui-nav-active" : ""} ${
+                      sidebarCollapsed ? "justify-center" : ""
+                    }`
                   }
                 >
                   <Icon size={16} />
-                  {item.label}
+                  <span className={sidebarCollapsed ? "sr-only" : undefined}>
+                    {item.label}
+                  </span>
                 </NavLink>
               </Tooltip>
             );
           })}
         </nav>
-        <div className="mt-auto flex items-center gap-2 px-2 pt-3 text-[11px] text-text-dim">
-          <span
-            className={`h-2 w-2 rounded-full ${engineStatus.ok ? "bg-ok" : "bg-warn"}`}
-            title={engineStatus.title}
-          />
-          {engineStatus.label}
+        <div className={`mt-3 flex ${sidebarCollapsed ? "justify-center" : "px-2"}`}>
+          <Tooltip label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}>
+            <button
+              type="button"
+              aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+              aria-expanded={!sidebarCollapsed}
+              onClick={toggleSidebar}
+              className="ui-btn-icon flex items-center gap-2 text-text-dim"
+            >
+              {sidebarCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+              {!sidebarCollapsed && <span className="text-xs">Collapse</span>}
+            </button>
+          </Tooltip>
         </div>
+        {!sidebarCollapsed && (
+          <div className="mt-auto flex items-center gap-2 px-2 pt-3 text-[11px] text-text-dim">
+            <span
+              className={`h-2 w-2 rounded-full ${engineStatus.ok ? "bg-ok" : "bg-warn"}`}
+              title={engineStatus.title}
+            />
+            {engineStatus.label}
+          </div>
+        )}
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        {showNarrow && (
-          <div className="flex items-center gap-2 border-b border-warn/40 bg-warn/10 px-5 py-2 text-sm text-warn">
-            <span className="flex-1">
-              Best viewed at 1024px or wider.
-            </span>
-            <Tooltip label="Dismiss layout warning">
-              <button
-                className="ui-btn-icon shrink-0 rounded p-1 hover:bg-warn/20"
-                onClick={() => setShowNarrow(false)}
-                aria-label="Dismiss"
-              >
-                <X size={14} />
-              </button>
-            </Tooltip>
-          </div>
-        )}
         <header className="flex h-14 items-center justify-between border-b border-border bg-bg-elev px-5">
           <div className="flex items-center gap-2 text-sm">
             <span className="text-text-dim">Workspace</span>
