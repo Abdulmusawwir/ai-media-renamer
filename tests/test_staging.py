@@ -1,6 +1,11 @@
+import copy
 import json
 
+from fastapi.testclient import TestClient
+
 from engine import ALLOWED_CATEGORIES, export_staging_csv, export_staging_json, import_staging_csv
+from server import deps
+from server.main import app
 
 SAMPLE_ASSETS = [
     {
@@ -169,3 +174,57 @@ class TestCsvFormulaInjection:
         assert "plain.mp4" in result
         assert "normal_name" in result
         assert "'plain.mp4" not in result
+
+
+class TestBulkEditRoute:
+    """POST /api/staging/bulk keys on full path (DESIGN.md rule 10).
+
+    Two staged files can share a basename in different folders; selecting
+    one by path must not bulk-edit the other. Bare names remain accepted
+    for older clients.
+    """
+
+    ASSETS = [
+        {
+            "original_path": "D:\\a\\clip.mp4",
+            "original_name": "clip.mp4",
+            "staged_name": "one",
+            "category": "uncategorized",
+            "tags": [],
+        },
+        {
+            "original_path": "D:\\b\\clip.mp4",
+            "original_name": "clip.mp4",
+            "staged_name": "two",
+            "category": "uncategorized",
+            "tags": [],
+        },
+    ]
+
+    def _run_bulk(self, selected):
+        previous = copy.deepcopy(deps.ACTIVE_STAGING)
+        try:
+            client = TestClient(app)
+            put = client.put("/api/staging", json=copy.deepcopy(self.ASSETS))
+            assert put.status_code == 200
+            resp = client.post(
+                "/api/staging/bulk",
+                json={"selected": selected, "updates": {"category": "landscapes_broll"}},
+            )
+            assert resp.status_code == 200
+            staged = client.get("/api/staging").json()["assets"]
+            return resp.json(), staged
+        finally:
+            deps.set_active_staging(previous)
+
+    def test_path_selection_edits_only_that_file(self):
+        body, staged = self._run_bulk(["D:\\a\\clip.mp4"])
+        assert body["applied"] == 1
+        categories = {a["original_path"]: a["category"] for a in staged}
+        assert categories["D:\\a\\clip.mp4"] == "landscapes_broll"
+        assert categories["D:\\b\\clip.mp4"] == "uncategorized"
+
+    def test_bare_name_still_matches_for_older_clients(self):
+        body, staged = self._run_bulk(["clip.mp4"])
+        assert body["applied"] == 2
+        assert all(a["category"] == "landscapes_broll" for a in staged)

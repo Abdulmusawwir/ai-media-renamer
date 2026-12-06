@@ -30,13 +30,19 @@ def put_staging(assets: list[dict]) -> dict:
 
 @router.post("/staging/bulk", dependencies=[Depends(deps.require_auth)])
 def bulk_edit(req: StagingBulkRequest) -> dict:
-    """Apply ``updates`` to every staged asset whose name is in ``selected``."""
+    """Apply ``updates`` to the staged assets identified by ``selected``.
+
+    Entries are full original paths when the client has them (so same-named
+    files in different folders stay distinct — DESIGN.md rule 10); bare
+    ``original_name`` entries still match for older clients.
+    """
     if not req.selected:
         raise HTTPException(status_code=400, detail="no rows selected")
     selected = set(req.selected)
     applied = 0
     for asset in deps.ACTIVE_STAGING:
-        if asset.get("original_name") in selected:
+        key = asset.get("original_path") or asset.get("original_name")
+        if key in selected or asset.get("original_name") in selected:
             for key, value in req.updates.items():
                 if key in asset:
                     asset[key] = value
