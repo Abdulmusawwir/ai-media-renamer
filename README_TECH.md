@@ -2,6 +2,8 @@
 
 Automatically organize, rename, and tag video, image, document, and audio assets using AI. 9 prompt profiles for different use cases. Comes with both a **CLI** and a **web app** (FastAPI backend + React SPA).
 
+[![Tests](https://img.shields.io/github/actions/workflow/status/Abdulmusawwir/ai-media-renamer/tests.yml?branch=main&label=tests&style=flat-square)](https://github.com/Abdulmusawwir/ai-media-renamer/actions/workflows/tests.yml)
+
 > This is the deep-dive reference: full feature list, CLI flags, config reference, module map, metadata tables, and system requirements.
 >
 > For the plain-language pitch, screenshots, and quick start, see [README.md](README.md).
@@ -168,6 +170,27 @@ Interactive mode per-asset options: `[A]ccept`, `[S]kip`, `[R]e-analyze`, `[E]di
 ---
 
 ## Modules
+
+How the pieces fit together (the same architecture in text form is in `High Level Diagrammatic View.txt`):
+
+```mermaid
+flowchart LR
+    subgraph Desktop["Windows desktop app (Tauri)"]
+        Shell["Desktop shell<br/>window, tray, updater"]
+    end
+    subgraph YourMachine["Your machine"]
+        SPA["React SPA<br/>Analysis, Staging, Commit"]
+        API["FastAPI backend<br/>bundled, loopback only"]
+        Engine["engine.py<br/>extraction, naming, metadata"]
+        Llama["llama-server<br/>local AI model"]
+    end
+    Shell -->|"starts and serves"| API
+    API -->|"serves the page"| SPA
+    SPA -->|"REST + WebSocket"| API
+    API --> Engine
+    Engine -->|"frames, text, transcripts"| Llama
+    Engine -->|"renames and tags files on Commit"| Files[("Your media files")]
+```
 
 | File | Purpose |
 |---|---|

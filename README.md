@@ -11,6 +11,7 @@ AI Media Renamer looks at every video, photo, document, and audio file you throw
 [![Latest release](https://img.shields.io/github/v/release/Abdulmusawwir/ai-media-renamer?label=latest%20release&style=flat-square)](https://github.com/Abdulmusawwir/ai-media-renamer/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Abdulmusawwir/ai-media-renamer/total?label=downloads&style=flat-square)](https://github.com/Abdulmusawwir/ai-media-renamer/releases/latest)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-blue?style=flat-square)
+[![License](https://img.shields.io/badge/license-Community%20(noncommercial%20redistribution)-blue?style=flat-square)](LICENSE)
 
 **[⬇ Download for Windows](https://github.com/Abdulmusawwir/ai-media-renamer/releases/latest)** — free installer, one-click in-app setup, no accounts.
 
@@ -25,7 +26,9 @@ AI Media Renamer looks at every video, photo, document, and audio file you throw
 - [Download and install](#download-and-install)
 - [Run from source](#run-from-source)
 - [Who it's for](#who-its-for)
-- [What's new](#whats-new)
+- [Highlights](#highlights)
+- [FAQ](#faq)
+- [License](#license)
 - [Support the project](#support-the-project)
 
 </details>
@@ -49,6 +52,10 @@ This is the tool that fixes it.
 ## What it looks like
 
 <div align="center">
+
+![Guided Analysis page: add media from Files, Folder, or Recent, then run the AI](assets/screenshot-analysis.png)
+
+*Start here: add files or a folder, then one click runs the AI.*
 
 ![AI picks a name, category, and tags for every file](assets/screenshot-staging.png)
 
@@ -76,12 +83,13 @@ This is the tool that fixes it.
 
 ## Download and install
 
-1. Download the `AI Media Renamer_*_x64-setup.exe` installer from the [Releases page](https://github.com/Abdulmusawwir/ai-media-renamer/releases/latest) — per-user, no admin, no accounts.
+1. Download the `AI.Media.Renamer_*_x64-setup.exe` installer from the [official Releases page](https://github.com/Abdulmusawwir/ai-media-renamer/releases/latest) — per-user, no admin, no accounts. **Only download from there** — unofficial copies may be tampered with.
 2. Run it and launch the app. If AI isn't set up yet, a banner offers one-click setup in a dedicated window: it downloads the llama.cpp runtime and a model that fits what you organize (videos, photos, docs, audio). This happens **once**; afterwards everything runs locally.
 3. Add files by drag-and-drop, the native picker, or the folder browser → **Run AI Analysis** → review in the staging table → **Commit** (one-click Rollback reverses the batch).
 
 **Good to know before you install:**
 
+- **Windows may warn about an "unknown publisher" on first run.** The installer is signed for secure in-app updates, but it is not code-signed by a certificate authority Microsoft trusts, so SmartScreen may show a warning. If you're unsure, compare the download's SHA-256 digest with the one shown for that file on the release page.
 - **First setup needs internet** to download the runtime and model — a few hundred MB for the light choices, several GB for the highest-quality vision model. Analysis itself never uploads anything.
 - **Your files stay put until you Commit.** Closing the app window hides it to the tray instead of quitting — click the tray icon (or choose **Show**) to bring it back, **Quit** to exit.
 - **Your data lives in `%APPDATA%\ai-media-renamer`** (config, models, sessions, logs), overridable with `AMR_DATA_DIR`. Uninstalling the app leaves that folder in place, so a reinstall finds your models and sessions.
@@ -91,7 +99,7 @@ This is the tool that fixes it.
 
 ## Run from source
 
-Prefer the command line, or want the full feature list, CLI flags, and system requirements? See [README_TECH.md](README_TECH.md).
+Prefer the command line, or want the full feature list, CLI flags, and system requirements? See [README_TECH.md](README_TECH.md). Browser mode needs Python 3.10+; analysis also needs FFmpeg 6+ and ExifTool 12+ installed (the desktop setup installs its own copies automatically).
 
 ```bash
 # Browser mode (FastAPI backend + React SPA)
@@ -99,7 +107,7 @@ pip install -r requirements.txt
 python launch.py
 ```
 
-For a desktop release build, use the single supported command — `npm run build:desktop` (needs Node 20+ and Rust; see README_TECH.md). Docker, the Windows `start.bat` launcher, manual dev servers, and LAN access options are collected in README_TECH.md under *Other ways to run it*.
+For a desktop release build, use the single supported command — `npm run build:desktop` (needs Node 20+ and Rust; see README_TECH.md). Docker, the Windows `start.bat` launcher, manual dev servers, and LAN access options are collected in [README_TECH.md](README_TECH.md#other-ways-to-run-it) under *Other ways to run it*.
 
 ---
 
@@ -112,11 +120,53 @@ For a desktop release build, use the single supported command — `npm run build
 
 ---
 
-## What's new
+## Highlights
 
-The current v2.2.6 build is the interface polish release: a guided Analysis flow (Files / Folder / Recent switcher, live result cards, per-file status), a minimal in-app setup window with the main window visible on launch and instant sidebar navigation, resumable downloads, and an in-app startup-error page instead of a native dialog.
+- **Guided Analysis flow** — Files / Folder / Recent source switcher, live result cards, and per-file status while the AI works.
+- **One-click in-app setup** in a minimal window, with the main window visible on launch, instant sidebar navigation that keeps pages alive, and resumable downloads if the connection drops.
+- **Friendly failure handling** — setup and startup problems show in-app pages with logs and retry options instead of native dialogs.
 
-Full history, going back to the v2.0 rewrite, is in [CHANGELOG.md](CHANGELOG.md).
+Full release history, going back to the v2.0 rewrite, is in [CHANGELOG.md](CHANGELOG.md).
+
+---
+
+## FAQ
+
+<details>
+<summary><strong>Does it work without internet after setup?</strong></summary>
+
+Yes. Once setup has downloaded the runtime and model, analysis is 100% local and works fully offline. Internet is only used when you run setup again or check for updates.
+
+</details>
+
+<details>
+<summary><strong>Can I use it for client or commercial work?</strong></summary>
+
+Yes — use is free for personal and commercial projects alike. The license restricts *selling copies*, not using the software in your work. See [License](#license) below.
+
+</details>
+
+<details>
+<summary><strong>How do I completely remove my data?</strong></summary>
+
+Uninstalling the app leaves your data folder in place on purpose (so a reinstall keeps your models and sessions). To remove everything, delete `%APPDATA%\ai-media-renamer` after uninstalling — config, models, sessions, and logs all live there. A reinstall would then download models again during setup.
+
+</details>
+
+<details>
+<summary><strong>Something failed — where are the logs?</strong></summary>
+
+In the installed app, logs live in `%APPDATA%\ai-media-renamer\logs`, and setup failures are recorded in `%APPDATA%\ai-media-renamer\cache\debug.log`. The in-app startup-error page also has an **Open Logs** button. Please remove private file names and paths before sharing logs publicly.
+
+</details>
+
+---
+
+## License
+
+AI Media Renamer is free to use and modify, including for commercial work. Redistribution is **non-commercial only**: copies (original or modified) may only be shared free of charge, the copyright and license notices must stay in place, redistributions must credit the original author, and modified redistributions stay under the same license. Selling copies of the software itself is not allowed under this license.
+
+The full terms are in [LICENSE](LICENSE). AI models downloaded by setup and third-party components (such as llama.cpp, FFmpeg, and ExifTool) remain under their own licenses.
 
 ---
 
