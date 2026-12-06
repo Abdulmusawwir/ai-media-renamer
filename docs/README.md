@@ -27,6 +27,28 @@ changes:
   shown on launch). The bodies are kept unchanged as the audit
   trail; use the banners plus HANDOVER/DECISIONS for live behaviour.
 
+## Elsewhere in the repo
+
+| Document | Status |
+|---|---|
+| [../README.md](../README.md) | Live — project pitch, screenshots, install (the GitHub front page) |
+| [../README_TECH.md](../README_TECH.md) | Live — technical reference: features, CLI flags, config, metadata, requirements |
+| [../AGENTS.md](../AGENTS.md) | Live — session/contributor rules: module boundaries, commands, verification gate |
+| [../prd.md](../prd.md) | Live — product requirements and scope boundary |
+| [../audit.md](../audit.md) | Live log — known bugs, orphaned code, PRD divergences (resolved entries kept struck-through as history) |
+| [../CHANGELOG.md](../CHANGELOG.md) | History — release notes by version |
+| [../PRIVACY.md](../PRIVACY.md) | Live — what leaves your machine (nothing, for analysis) |
+| [../SECURITY.md](../SECURITY.md) | Live — supported versions and private vulnerability reporting |
+| [../THIRD-PARTY.md](../THIRD-PARTY.md) | Live notices — component/model licences (regenerate at each release) |
+| [../CONTRIBUTING.md](../CONTRIBUTING.md) | Live — how to contribute; GitHub surfaces it automatically |
+| [../LICENSE](../LICENSE) | Terms — Community License (free use; non-commercial redistribution) |
+| [../implementation_plan.md](../implementation_plan.md) | Historical — v1/v2 milestone plan (bannered) |
+| [../REMEDIATION.md](../REMEDIATION.md) | Historical — v1.x Streamlit-era remediation record (bannered) |
+| [../PROMOTION.md](../PROMOTION.md) | Drafts — announcement copy, tweak names/numbers before posting |
+| [../High Level Diagrammatic View.txt](<../High Level Diagrammatic View.txt>) | Live — text architecture diagram |
+
+Gitignored local working papers (`task.md`, `.opencode/pipeline/`, `.superpowers/sdd/`) also carry short index notes; they are scratch/historical by design and are not shipped.
+
 ## Rule of thumb
 
 If a detail in a historical record disagrees with HANDOVER.md or

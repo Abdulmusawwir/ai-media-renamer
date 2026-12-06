@@ -17,7 +17,7 @@ My downloads folder was a graveyard. `IMG_5821.jpg`. `final_v3_really.mp4`. `voi
 So I made a free desktop app that does it for me. You drop in a folder of videos, photos, docs, and audio. It runs a local AI model (llama.cpp, so nothing is uploaded anywhere), looks at each file, and renames it something you'd actually search for. `IMG_5821.jpg` becomes `quran_carving_ornate_detail.jpg`. It also writes real metadata tags into the file itself, so Resolve and Premiere can search it.
 
 - Runs fully offline
-- Free, open source, Windows desktop app (per-user installer, no admin) — no account
+- Free, source-available, Windows desktop app (per-user installer, no admin) — no account
 - You review every change in a table before anything is touched; one-click undo
 - Also catches duplicate photos/videos/audio before they clutter your drive
 
@@ -75,7 +75,7 @@ So I built AI Media Renamer — a free desktop app that:
 - Runs 100% offline — your footage and client work never touch a server
 - Lets you review everything before committing, with one-click undo
 
-Built it from Tanzania, open-sourced it, and it's free forever.
+Built it from Tanzania, made the source available, and it's free forever.
 
 For anyone drowning in a messy media folder — this is for you. And for people who invest in tools people actually use daily, I'd love to talk.
 
@@ -95,7 +95,7 @@ What it does:
 - Writes searchable metadata into the file itself
 - Runs locally — no cloud, no uploads, no subscription
 
-Free, open source, Windows desktop app. Your downloads folder will thank you.
+Free, source-available, Windows desktop app. Your downloads folder will thank you.
 
 https://github.com/Abdulmusawwir/ai-media-renamer
 
@@ -112,7 +112,7 @@ Why I think this is interesting as a business, not just a side project:
 1. **Clear pain, existing users.** Everyone who's ever edited video knows this pain personally. No education needed.
 2. **Local-first = privacy selling point.** No one wants client footage uploaded to a cloud AI. On-device processing is the differentiator and the moat.
 3. **Room to grow.** Media libraries only get bigger. Bulk cloud-import, team features, studio editions are all natural next steps.
-4. **Already shipping.** Working app, real users, open source, and a roadmap.
+4. **Already shipping.** Working app, real users, source-available code, and a roadmap.
 
 I'm building in public and would genuinely love feedback — from creators AND from anyone who's invested in creator tools. If you want to see it: https://github.com/Abdulmusawwir/ai-media-renamer
 

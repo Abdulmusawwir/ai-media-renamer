@@ -10,7 +10,7 @@ Before any code generation, read ALL of the following files in this exact order:
 
 1. **@AGENTS.md** — Master rules: module boundaries, naming conventions, Windows constraints, and session workflow. Every line of generated code MUST comply.
 2. **@prd.md** — Absolute scope boundary. Never implement anything outside this document. Never strip features the PRD guarantees.
-3. **@implementation_plan.md** — The full milestone backlog. Mark tasks with `[x]` as they are completed. Never skip phases or reorder them.
+3. **@implementation_plan.md** — The full milestone backlog. Mark tasks with `[x]` as they are completed. Never skip phases or reorder them. (Today this file is a historical v1/v2 record — see its banner; only follow it if a current plan has replaced it.)
 4. **@task.md** — Active session scratchpad. Read this for immediate micro-tasks. Update it before finishing every session.
 5. **@audit.md** — Known bugs, orphaned code, and PRD divergences. Must be consulted before marking ANY task as complete.
 
@@ -20,12 +20,12 @@ Before any code generation, read ALL of the following files in this exact order:
 
 ### 1. Start
 ```
-Read @task.md → Read @AGENTS.md → Read @implementation_plan.md → Read @audit.md
+Read @AGENTS.md → Read @prd.md → Read @implementation_plan.md → Read @task.md → Read @audit.md
 ```
 
 ### 2. Execute
-- Pick one checkbox from `@implementation_plan.md` or one line from `@task.md`.
-- Generate code that strictly follows `@system_prompt.md` rules.
+- Pick the next item from `@task.md` (or `docs/HANDOVER.md`). Use `@implementation_plan.md` checkboxes only when a current plan has replaced the historical one.
+- Generate code that strictly follows the rules in this file (`@AGENTS.md`).
 - Never exceed the scope defined in `@prd.md`.
 
 ### 3. Verify (before marking done)
@@ -53,13 +53,13 @@ python cli.py "path/to/dir" --export-csv staging.csv                # export aft
 python cli.py "path/to/dir" --import-csv staging.csv                # skip analysis, load from CSV
 ruff check .                      # lint
 pytest                            # unit tests
-# Desktop (Tauri v2 shell, branch feat/tauri-desktop, v2.2.0)
+# Desktop (Tauri v2 shell)
 npm run tauri dev                 # Vite HMR + backend on 8000 (run `npm run dev:backend` first)
 npm run dev:backend               # windowed backend on 127.0.0.1:8000 (no launch)
-npm run tauri build               # NSIS installer + updater artifacts
-pwsh scripts/build-desktop.ps1    # full pipeline: SPA, PyInstaller backend, installer
+pwsh scripts/build-desktop.ps1    # supported release build: SPA, PyInstaller backend, NSIS installer + updater artifacts
+npm run tauri build               # packaging only — can ship a stale UI if the SPA/backend were not just rebuilt
 pwsh scripts/dev-all.ps1          # start llama-server + backend + Vite with one command
-python scripts/check_versions.py --tag v2.2.0   # version consistency gate
+python scripts/check_versions.py --tag v2.2.6   # version consistency gate (use the current release tag)
 pwsh scripts/cargo-test-gnu.ps1                # Rust tests on the local MinGW toolchain
 ```
 
@@ -109,7 +109,7 @@ pwsh scripts/cargo-test-gnu.ps1                # Rust tests on the local MinGW t
 ### Session state (v2 backend)
 - The "current" staging set lives in `server/deps.py` as module-level `ACTIVE_STAGING` (`get_active_staging()` / `set_active_staging()`), not in a UI framework's session dict.
 - Cancellation is a single shared `threading.Event` (`get_cancel_event()` / `reset_cancel_event()`); one analysis job runs at a time.
-- Client-side state (selected files, staging rows) is React state in `frontend/src/pages/` — never persisted in the server beyond `ACTIVE_STAGING`.
+- Client-side state (selected files, staging rows) is React state in `frontend/src/pages/`. The server keeps only the in-memory staging set; saving a session (Sessions page) explicitly writes it to a session file.
 
 ### AI profile selection & auto-routing
 - Selected in `frontend/src/pages/Analysis.tsx` (`profile` state, options from `config.prompt_profiles`) and sent per run in the WS payload.

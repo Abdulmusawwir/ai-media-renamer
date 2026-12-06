@@ -108,10 +108,10 @@ The check runs Python lint/tests, the frontend typecheck/build and Vitest tests,
 
 There is **no telemetry**. The app never collects or transmits usage data — no analytics SDK, no PostHog, no tracking events. Privacy is documented in [PRIVACY.md](PRIVACY.md).
 
-### Security (v1.6.3)
+### Security
 
 - **Checksum-verified downloads** — every binary setup fetches (FFmpeg, ExifTool, llama.cpp runtime, GGUF models) is verified against its published SHA-256 digest before use; plain-HTTP URLs are rejected.
-- **Secret redaction** — sensitive values are masked in exception messages, JSONL logs, and the Configuration-tab JSON view.
+- **Secret redaction** — sensitive values are masked in exception messages, JSONL logs, and the Settings page JSON view.
 - **No secrets stored** — the app is entirely local (llama.cpp) and stores no API keys; the OS-keychain layer was removed in v1.7.0 along with all cloud providers.
 - **Loopback-only by default** — `launch.py` binds both `127.0.0.1` and `::1` and picks a free port in 8000–8010. Set `config.server.lan_expose` (or `AMR_AUTH_ENABLED=1`) for LAN use; all `/api/*` routes then require a bearer token issued at `/api/auth/token` (including reads such as config, browse, sessions and staging), and the analysis WebSocket takes it as `?token=`. `/health` and the token issuer stay public. The desktop shell adds its own per-process token boundary on top.
 - **CORS and rate limiting** — `server.cors_origins` overrides the default allow-list; `AMR_RATE_LIMIT` (requests/minute, per IP) enables the optional limiter in `server/security.py`.
@@ -195,7 +195,7 @@ flowchart LR
 | File | Purpose |
 |---|---|
 | `engine.py` | Core importable functions — config, ExifTool sessions, FFmpeg frame extraction, AI analysis, environment checks, file commits, duplicate detection, audio transcription |
-| `launch.py` | Desktop entrypoint — picks a free loopback port, spawns uvicorn, opens the browser |
+| `launch.py` | Browser-mode entrypoint — picks a free loopback port, spawns uvicorn, opens the browser |
 | `server/` | FastAPI backend — REST routes, WebSocket analysis streaming, auth, in-memory staging |
 | `frontend/` | React (Vite + TypeScript) SPA — Analysis, Staging, Commit & Export, Sessions, Settings, Models |
 | `cli.py` | CLI workflow — scan, extract, analyze, stage, commit |
@@ -222,7 +222,7 @@ flowchart LR
 
 ### Pages
 
-`Analysis` · `Staging` · `Commit & Export` · `Sessions` · `Settings` · `Models`
+`Analysis` · `Staging` · `Commit & Export` · `Sessions` · `Settings` · `Models` (plus the standalone `/setup` route, outside the app shell)
 
 ### Output Directory
 
@@ -305,4 +305,4 @@ Events logged as JSON Lines to `logs/renamer_YYYY-MM-DD.jsonl`. Each line: times
 
 ## Support
 
-If this tool saves you time, consider supporting further development. Donation links coming soon.
+If this tool saves you time, consider [sponsoring the project on GitHub](https://github.com/sponsors/Abdulmusawwir) — it funds development and testing. See also [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
