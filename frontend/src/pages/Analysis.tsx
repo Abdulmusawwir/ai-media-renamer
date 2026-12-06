@@ -1158,6 +1158,13 @@ export default function Analysis() {
           </button>
         )}
       </div>
+      {!progress.running && !runBlockReason && (
+        <p className="text-xs text-text-dim">
+          Profile: {options.find((o) => o.value === activeProfile)?.label ?? activeProfile} ·
+          Auto-routing by type{" "}
+          {autoRouteEnabled(config as Record<string, unknown> | null) ? "on" : "off"}
+        </p>
+      )}
       {runBlockReason && !progress.running && (
         <div className="flex flex-wrap items-center gap-2 text-sm text-warn" role="status">
           <span>{runBlockReason}</span>
