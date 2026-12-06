@@ -81,6 +81,7 @@ No automated E2E suite exists; browser checks are manual/scripted Playwright run
 - `.doc` files now skip as unsupported by design (removed 2026-12-06; there is no `.doc` extractor). Do not re-add the extension without adding extraction.
 - Sidebar collapse is session-only: the manual toggle does not persist across restarts, and auto-collapse re-applies below 1100px on each launch.
 - The published v2.2.6 release assets still contain the pre-ship-run build; the ship run merged to `main` only (no asset replacement), so existing installs receive these changes only at the next release/replacement decision.
+- Deferred optional UI work from the ship audit (not done): in-app confirmation dialog (Settings still uses `window.confirm` for the one busy-update warning), shortcuts help popover, persisted window geometry, and splitting the `Analysis.tsx`/`Staging.tsx` monoliths. A lawyer review of the Community License is likewise optional before enforcement reliance.
 
 ## Release checklist (docs)
 
