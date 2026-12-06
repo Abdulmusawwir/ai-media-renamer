@@ -93,9 +93,13 @@ const CELL_INPUT_CLASS =
 function TagsCell({
   tags,
   onCommit,
+  ariaLabel,
+  tabIndex,
 }: {
   tags: string[];
   onCommit: (tags: string[]) => void;
+  ariaLabel?: string;
+  tabIndex?: number;
 }) {
   const [draft, setDraft] = useState(tags.join(", "));
   const focusedRef = useRef(false);
@@ -105,6 +109,8 @@ function TagsCell({
   }, [joined]);
   return (
     <input
+      aria-label={ariaLabel}
+      tabIndex={tabIndex}
       className={CELL_INPUT_CLASS}
       value={draft}
       onFocus={() => {
@@ -139,10 +145,14 @@ function CategoryCell({
   value,
   options,
   onCommit,
+  labelName,
+  tabIndex,
 }: {
   value: string;
   options: string[];
   onCommit: (category: string) => void;
+  labelName?: string;
+  tabIndex?: number;
 }) {
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState("");
@@ -150,6 +160,8 @@ function CategoryCell({
     return (
       <input
         autoFocus
+        tabIndex={tabIndex}
+        aria-label={labelName ? `New category for ${labelName}` : "New category name"}
         className={CELL_INPUT_CLASS}
         value={draft}
         placeholder="New category"
@@ -172,6 +184,8 @@ function CategoryCell({
   const opts = value && !options.includes(value) ? [value, ...options] : options;
   return (
     <select
+      aria-label={labelName ? `Category for ${labelName}` : undefined}
+      tabIndex={tabIndex}
       className={CELL_INPUT_CLASS}
       value={value}
       onChange={(e) => {
@@ -231,6 +245,8 @@ export default function Staging() {
   const [pendingHiddenAction, setPendingHiddenAction] = useState<
     { type: "delete" } | { type: "bulk"; category: string } | null
   >(null);
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const shortcutsButtonRef = useRef<HTMLButtonElement>(null);
   // Mirror of `rows` for the unmount flush (refs survive past render scope).
   const latestRows = useRef<StagedAsset[]>(rows);
   latestRows.current = rows;
@@ -241,6 +257,23 @@ export default function Staging() {
   const [hoverThumbSrc, setHoverThumbSrc] = useState<string | null>(null);
   const hoverThumbRef = useRef<HTMLDivElement>(null);
   const hoverPosRef = useRef({ x: 0, y: 0 });
+  // Keyboard grid state (row-level roving tabindex; see focusVisibleRow).
+  // The ref mirrors the state so memoized column cells read the CURRENT
+  // active row at render time without recreating column definitions.
+  const [activeVisibleIndex, setActiveVisibleIndexState] = useState<number | null>(null);
+  const activeVisibleIndexRef = useRef<number | null>(null);
+  const anchorIdRef = useRef<string | null>(null);
+  const visibleIdsRef = useRef<string[]>([]);
+  const pendingFocusIdRef = useRef<string | null>(null);
+  const setActiveVisibleIndex = (index: number | null) => {
+    activeVisibleIndexRef.current = index;
+    setActiveVisibleIndexState(index);
+  };
+  const controlTabIndex = (rowId: string): number => {
+    const active = activeVisibleIndexRef.current;
+    if (active === null) return 0;
+    return visibleIdsRef.current[active] === rowId ? 0 : -1;
+  };
 
   // Sync server rows into local editable state when the query resolves.
   const [syncedKey, setSyncedKey] = useState<string>("");
@@ -359,6 +392,7 @@ export default function Staging() {
           return (
             <input
               type="checkbox"
+              aria-label="Select all visible rows"
               checked={allVisible}
               ref={(el) => {
                 if (el) el.indeterminate = someVisible;
@@ -380,6 +414,8 @@ export default function Staging() {
         cell: ({ row }) => (
           <input
             type="checkbox"
+            aria-label={`Select ${row.original.original_name}`}
+            tabIndex={controlTabIndex(row.id)}
             checked={row.getIsSelected()}
             onChange={row.getToggleSelectedHandler()}
           />
@@ -409,6 +445,8 @@ export default function Staging() {
         cell: (info) => (
           <input
             dir="auto"
+            aria-label={`Proposed filename for ${info.row.original.original_name}`}
+            tabIndex={controlTabIndex(info.row.id)}
             className="w-full rounded border border-transparent bg-transparent px-1 py-0.5 text-sm hover:border-border focus:border-accent focus:bg-bg"
             value={info.getValue() ?? ""}
             onChange={(e) =>
@@ -423,6 +461,8 @@ export default function Staging() {
           <CategoryCell
             value={info.getValue() ?? ""}
             options={categoryOptions}
+            labelName={info.row.original.original_name}
+            tabIndex={controlTabIndex(info.row.id)}
             onCommit={(category) => updateRow(info.row.index, { category })}
           />
         ),
@@ -432,6 +472,8 @@ export default function Staging() {
         cell: (info) => (
           <TagsCell
             tags={info.getValue() ?? []}
+            ariaLabel={`Tags for ${info.row.original.original_name}`}
+            tabIndex={controlTabIndex(info.row.id)}
             onCommit={(tags) => updateRow(info.row.index, { tags })}
           />
         ),
@@ -440,6 +482,8 @@ export default function Staging() {
         header: "Description",
         cell: (info) => (
           <input
+            aria-label={`Description for ${info.row.original.original_name}`}
+            tabIndex={controlTabIndex(info.row.id)}
             className="w-full rounded border border-transparent bg-transparent px-1 py-0.5 text-sm hover:border-border focus:border-accent focus:bg-bg"
             value={info.getValue() ?? ""}
             onChange={(e) =>
@@ -468,6 +512,7 @@ export default function Staging() {
   });
 
   const visibleRows = table.getRowModel().rows;
+  visibleIdsRef.current = visibleRows.map((r) => r.id);
 
   const rowVirtualizer = useVirtualizer({
     count: visibleRows.length,
@@ -497,6 +542,7 @@ export default function Staging() {
     const clicked = visibleRows[visibleIndex];
     if (!clicked) return;
     const clickedId = clicked.id;
+    setActiveVisibleIndex(visibleIndex);
     const meta = e.metaKey || e.ctrlKey;
     const shift = e.shiftKey;
     setRowSelection((prev) => {
@@ -526,8 +572,106 @@ export default function Staging() {
       }
       return next;
     });
-    if (!shift) lastClicked.current = clickedId;
+    if (!shift) {
+      lastClicked.current = clickedId;
+      anchorIdRef.current = clickedId;
+    }
   };
+
+  // Move keyboard focus to a visible row (scrolling the virtual window if
+  // needed) and optionally extend selection from the anchor over the
+  // visible slice. Focus lands via pendingFocusIdRef once the row renders.
+  const focusVisibleRow = (visibleIndex: number, extend = false) => {
+    const row = visibleRows[visibleIndex];
+    if (!row) return;
+    setActiveVisibleIndex(visibleIndex);
+    if (extend && anchorIdRef.current) {
+      const range = rangeIdsBetween(
+        visibleRows.map((r) => r.id),
+        anchorIdRef.current,
+        row.id,
+      );
+      if (range) {
+        const next: RowSelectionState = {};
+        range.forEach((id) => {
+          next[id] = true;
+        });
+        setRowSelection(next);
+      }
+    } else {
+      anchorIdRef.current = row.id;
+    }
+    rowVirtualizer.scrollToIndex(visibleIndex, { align: "auto" });
+    pendingFocusIdRef.current = row.id;
+  };
+
+  const handleRowKeyDown = (e: React.KeyboardEvent<HTMLElement>, visibleIndex: number) => {
+    const currentTarget = e.currentTarget;
+    const target = e.target as HTMLElement;
+    if (
+      e.key === "Escape" &&
+      target !== currentTarget &&
+      (target.tagName === "INPUT" || target.tagName === "SELECT" || target.tagName === "TEXTAREA")
+    ) {
+      target.blur();
+      currentTarget.focus({ preventScroll: true });
+      return;
+    }
+    if (target !== currentTarget) return;
+    const lastIndex = visibleRows.length - 1;
+    if (lastIndex < 0) return;
+    const current = activeVisibleIndexRef.current ?? visibleIndex;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      focusVisibleRow(
+        Math.min(lastIndex, Math.max(0, current + (e.key === "ArrowDown" ? 1 : -1))),
+        e.shiftKey,
+      );
+    } else if (e.key === "PageDown") {
+      e.preventDefault();
+      focusVisibleRow(Math.min(lastIndex, current + 10), e.shiftKey);
+    } else if (e.key === "PageUp") {
+      e.preventDefault();
+      focusVisibleRow(Math.max(0, current - 10), e.shiftKey);
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      focusVisibleRow(0, e.shiftKey);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      focusVisibleRow(lastIndex, e.shiftKey);
+    } else if (e.key === " ") {
+      e.preventDefault();
+      const id = visibleRows[visibleIndex]?.id;
+      if (id) {
+        anchorIdRef.current = id;
+        setRowSelection((prev) => ({ ...prev, [id]: !prev[id] }));
+      }
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const input = Array.from(currentTarget.querySelectorAll("input")).find(
+        (el) => (el as HTMLInputElement).type !== "checkbox",
+      );
+      input?.focus();
+    }
+  };
+
+  useEffect(() => {
+    const pendingId = pendingFocusIdRef.current;
+    if (!pendingId) return;
+    const target = Array.from(
+      parentRef.current?.querySelectorAll<HTMLElement>("tr[data-row-id]") ?? [],
+    ).find((el) => el.dataset.rowId === pendingId);
+    if (target) {
+      pendingFocusIdRef.current = null;
+      const idx = visibleRows.findIndex((r) => r.id === pendingId);
+      if (idx >= 0) setActiveVisibleIndex(idx);
+      target.focus({ preventScroll: true });
+    } else if (!visibleRows.some((r) => r.id === pendingId)) {
+      // Pending row is filtered out / gone: land on the scroll region.
+      pendingFocusIdRef.current = null;
+      parentRef.current?.focus({ preventScroll: true });
+    }
+  }, [visibleRows, activeVisibleIndex]);
 
   const handleRowEnter = (
     e: React.MouseEvent,
@@ -548,7 +692,17 @@ export default function Staging() {
         .map((row, index) => ({ index, row }))
         .filter(({ row, index }) => keySet.has(rowIdFor(row, index)));
       deletedRowsRef.current = removed;
-      setRows((prev) => prev.filter((r, idx) => !keySet.has(rowIdFor(r, idx))));
+      const remaining = rows.filter((r, idx) => !keySet.has(rowIdFor(r, idx)));
+      setRows(remaining);
+      if (remaining.length && removed.length) {
+        const targetIdx = Math.max(
+          0,
+          Math.min(removed[0].index, remaining.length - 1),
+        );
+        pendingFocusIdRef.current = rowIdFor(remaining[targetIdx], targetIdx);
+      } else if (!remaining.length) {
+        pendingFocusIdRef.current = "__container__";
+      }
       setRowSelection((prev) => {
         const next = { ...prev };
         keys.forEach((k) => {
@@ -602,6 +756,11 @@ export default function Staging() {
       setRowSelection(
         Object.fromEntries(removed.map(({ index, row }) => [rowIdFor(row, index), true])),
       );
+      const firstRestored = [...removed].sort((a, b) => a.index - b.index)[0];
+      if (firstRestored) {
+        pendingFocusIdRef.current = rowIdFor(firstRestored.row, firstRestored.index);
+        anchorIdRef.current = pendingFocusIdRef.current;
+      }
       toast.success(`Restored ${removed.length} row(s).`);
     };
     const onEscape = () => {
@@ -948,25 +1107,103 @@ export default function Staging() {
               onChange={onImport}
             />
           </label>
+          <button
+            ref={shortcutsButtonRef}
+            type="button"
+            className="ui-btn ui-btn-secondary"
+            aria-haspopup="dialog"
+            aria-expanded={showShortcuts}
+            onClick={() => setShowShortcuts((v) => !v)}
+          >
+            Keyboard shortcuts
+          </button>
         </div>
       </div>
+
+      {showShortcuts && (
+        <div
+          role="dialog"
+          aria-label="Keyboard shortcuts"
+          className="rounded-lg border border-border bg-bg-elev p-4 text-sm"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.stopPropagation();
+              setShowShortcuts(false);
+              shortcutsButtonRef.current?.focus();
+            }
+          }}
+        >
+          <div className="mb-2 flex items-center justify-between">
+            <h3 className="font-medium">Keyboard shortcuts</h3>
+            <button
+              type="button"
+              className="ui-btn ui-btn-secondary"
+              style={{ padding: "4px 10px" }}
+              autoFocus
+              onClick={() => {
+                setShowShortcuts(false);
+                shortcutsButtonRef.current?.focus();
+              }}
+            >
+              Close
+            </button>
+          </div>
+          <ul className="grid grid-cols-1 gap-1 text-text-dim sm:grid-cols-2">
+            <li><kbd>↑</kbd>/<kbd>↓</kbd> Move between rows</li>
+            <li><kbd>Shift</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> Select a range</li>
+            <li><kbd>Space</kbd> Select focused row</li>
+            <li><kbd>Page Up</kbd>/<kbd>Page Down</kbd> Move 10 rows</li>
+            <li><kbd>Home</kbd>/<kbd>End</kbd> First/last visible row</li>
+            <li><kbd>Enter</kbd> Edit proposed filename</li>
+            <li><kbd>Esc</kbd> Back to the row</li>
+            <li><kbd>Delete</kbd> Remove selected rows</li>
+            <li><kbd>Ctrl</kbd>+<kbd>Z</kbd> Restore removed rows</li>
+            <li><kbd>Ctrl</kbd>+<kbd>Enter</kbd> Run analysis (Analysis page)</li>
+            <li><kbd>Ctrl</kbd>+<kbd>S</kbd> Save session (not staging edits - those autosave)</li>
+          </ul>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-4">
         {/* Table */}
         <div
           ref={parentRef}
+          tabIndex={activeVisibleIndex === null ? 0 : -1}
+          role="region"
+          aria-label="Staged assets table"
+          onKeyDown={(e) => {
+            if (
+              e.target === e.currentTarget &&
+              (e.key === "ArrowDown" || e.key === "ArrowRight")
+            ) {
+              e.preventDefault();
+              focusVisibleRow(0);
+            }
+          }}
           className="ui-scroll max-h-[600px] max-w-full rounded-lg border border-border bg-bg-elev lg:col-span-3"
         >
-          <table className="ui-table w-full border-collapse text-sm">
+          <table
+            className="ui-table w-full border-collapse text-sm"
+            role="grid"
+            aria-rowcount={visibleRows.length}
+            aria-colcount={columns.length}
+          >
             <thead>
               {table.getHeaderGroups().map((hg) => (
-                <tr key={hg.id} className="border-b border-border">
+                <tr key={hg.id} role="row" className="border-b border-border">
                   {hg.headers.map((h) => {
                     const canSort = h.column.getCanSort();
                     const sorted = h.column.getIsSorted();
                     return (
                       <th
                         key={h.id}
+                        aria-sort={
+                          sorted === "asc"
+                            ? "ascending"
+                            : sorted === "desc"
+                              ? "descending"
+                              : undefined
+                        }
                         className="sticky top-0 z-10 bg-bg-elev px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-text-dim"
                       >
                         <button
@@ -978,9 +1215,11 @@ export default function Staging() {
                           }`}
                         >
                           {flexRender(h.column.columnDef.header, h.getContext())}
-                          {sorted === "asc" && <span>▲</span>}
-                          {sorted === "desc" && <span>▼</span>}
-                          {canSort && !sorted && <span className="opacity-40">↕</span>}
+                          {sorted === "asc" && <span aria-hidden="true">▲</span>}
+                          {sorted === "desc" && <span aria-hidden="true">▼</span>}
+                          {canSort && !sorted && (
+                            <span className="opacity-40" aria-hidden="true">↕</span>
+                          )}
                         </button>
                       </th>
                     );
@@ -999,6 +1238,14 @@ export default function Staging() {
                 return (
                   <tr
                     key={row.id}
+                    role="row"
+                    aria-rowindex={vi.index + 1}
+                    aria-selected={row.getIsSelected()}
+                    data-visible-index={vi.index}
+                    data-row-id={row.id}
+                    tabIndex={vi.index === activeVisibleIndex ? 0 : -1}
+                    onFocus={() => setActiveVisibleIndex(vi.index)}
+                    onKeyDown={(e) => handleRowKeyDown(e, vi.index)}
                     className={`border-b border-border/60 hover:bg-bg-elev-2 ${
                       row.getIsSelected() ? "bg-accent/10" : ""
                     }`}

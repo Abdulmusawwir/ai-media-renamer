@@ -17,7 +17,9 @@ export function PageHeader({ icon: Icon, title, description, action }: PageHeade
           <Icon size={18} />
         </span>
         <div>
-          <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
+          <h2 className="text-lg font-semibold tracking-tight" tabIndex={-1}>
+            {title}
+          </h2>
           {description && <p className="text-sm text-text-dim">{description}</p>}
         </div>
       </div>

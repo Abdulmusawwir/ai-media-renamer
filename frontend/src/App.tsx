@@ -193,6 +193,7 @@ export default function App() {
   const mainRef = useRef<HTMLElement | null>(null);
   const scrollBySegment = useRef<Record<string, number>>({});
 
+  const prevSegmentRef = useRef<string | null>(null);
   useEffect(() => {
     if (!PAGE_COMPONENTS[segment]) return;
     setVisited((prev) =>
@@ -201,7 +202,15 @@ export default function App() {
     const raf = requestAnimationFrame(() => {
       if (mainRef.current) {
         mainRef.current.scrollTop = scrollBySegment.current[segment] ?? 0;
+        // On user-initiated navigation (not first mount), move focus to the
+        // new page heading so keyboard users don't restart from the sidebar.
+        if (prevSegmentRef.current !== null && prevSegmentRef.current !== segment) {
+          const headings = mainRef.current.querySelectorAll<HTMLElement>('h2[tabindex="-1"]');
+          const visible = Array.from(headings).find((el) => el.getClientRects().length > 0);
+          visible?.focus({ preventScroll: true });
+        }
       }
+      prevSegmentRef.current = segment;
     });
     return () => cancelAnimationFrame(raf);
   }, [segment]);
@@ -229,7 +238,11 @@ export default function App() {
 
       if (e.key === "Escape") {
         if (editable) {
-          (e.target as HTMLElement).blur();
+          // Inside the staging grid the row handler (React, fires first)
+          // already returned focus to the row - do not blur it to <body>.
+          const target = e.target as HTMLElement;
+          if (target.closest?.("tr[data-visible-index]")) return;
+          target.blur();
           return;
         }
         window.dispatchEvent(new CustomEvent("amr:escape"));
@@ -281,6 +294,12 @@ export default function App() {
     <>
       <DesktopBridge />
       <div className="app-shell flex min-h-screen text-text">
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[80] focus:rounded-md focus:bg-accent focus:px-3 focus:py-2 focus:text-white"
+      >
+        Skip to main content
+      </a>
       {/* Width animation is a documented exception to DESIGN.md rule 4:
           the sidebar has no transform equivalent (labels reflow). */}
       <aside
@@ -365,13 +384,13 @@ export default function App() {
           </div>
           <div className="flex items-center gap-3">
             <Tooltip label={engineStatus.title} side="left">
-              <span className="ui-status-pill">
+              <button type="button" className="ui-status-pill">
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${engineStatus.ok ? "bg-ok" : "bg-warn"}`}
                   aria-hidden="true"
                 />
                 {engineStatus.label}
-              </span>
+              </button>
             </Tooltip>
             {Boolean(healthVersion || (config && config.version)) && (
               <div className="flex items-center gap-2 text-xs text-text-dim">
@@ -404,6 +423,8 @@ export default function App() {
         )}
 
         <main
+          id="main"
+          tabIndex={-1}
           ref={mainRef}
           className="flex-1 overflow-auto p-5"
           onScroll={(event) => {

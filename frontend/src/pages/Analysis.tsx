@@ -964,7 +964,7 @@ export default function Analysis() {
                     <button
                       className="ui-btn-icon shrink-0 text-text-dim hover:text-danger"
                       onClick={() => removeFile(f)}
-                      aria-label="Remove"
+                      aria-label={`Remove ${basename(f)}`}
                     >
                       <X size={13} />
                     </button>
@@ -1025,10 +1025,11 @@ export default function Analysis() {
         <div className="mt-3">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block text-xs font-medium text-text-dim">
+            <label htmlFor="analysis-profile" className="mb-1 block text-xs font-medium text-text-dim">
               AI profile
             </label>
             <select
+              id="analysis-profile"
               className="w-full rounded-md border border-border bg-bg px-3 py-2 text-sm"
               value={activeProfile}
               onChange={(e) => setProfile(e.target.value)}
@@ -1041,10 +1042,11 @@ export default function Analysis() {
             </select>
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-text-dim">
+            <label htmlFor="analysis-language" className="mb-1 block text-xs font-medium text-text-dim">
               Language
             </label>
             <select
+              id="analysis-language"
               className="w-full rounded-md border border-border bg-bg px-3 py-2 text-sm"
               value={analysisSettings.language}
               onChange={(e) => patch({ language: e.target.value })}
@@ -1069,10 +1071,11 @@ export default function Analysis() {
         {showSettings && (
           <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-medium text-text-dim">
+              <label htmlFor="analysis-case-style" className="mb-1 block text-xs font-medium text-text-dim">
                 Case style
               </label>
               <select
+                id="analysis-case-style"
                 className="w-full rounded-md border border-border bg-bg px-3 py-2 text-sm"
                 value={analysisSettings.case_style}
                 onChange={(e) => patch({ case_style: e.target.value })}
@@ -1085,10 +1088,11 @@ export default function Analysis() {
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-text-dim">
+              <label htmlFor="analysis-max-chars" className="mb-1 block text-xs font-medium text-text-dim">
                 Max filename chars (0 = no limit)
               </label>
               <input
+                id="analysis-max-chars"
                 type="number"
                 min={0}
                 className="w-full rounded-md border border-border bg-bg px-3 py-2 text-sm"
@@ -1137,6 +1141,11 @@ export default function Analysis() {
         >
           <Play size={16} />
           {progress.running ? "Running…" : "Run AI Analysis"}
+          {!progress.running && (
+            <kbd className="ml-1 rounded border border-white/30 px-1 text-[10px] opacity-80">
+              Ctrl+Enter
+            </kbd>
+          )}
         </button>
         {progress.running && (
           <button

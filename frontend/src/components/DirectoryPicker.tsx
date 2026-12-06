@@ -312,6 +312,7 @@ export default function DirectoryPicker({ onAddFile, onAddFiles }: DirectoryPick
       <div className="mb-3 flex gap-2">
         <input
           type="text"
+          aria-label="Filter this folder by name"
           className="flex-1 rounded-md border border-border bg-bg px-2 py-1.5 text-xs"
           placeholder="Filter this folder by name"
           value={filter}
@@ -321,6 +322,7 @@ export default function DirectoryPicker({ onAddFile, onAddFiles }: DirectoryPick
       <div className="mb-3 flex gap-2">
         <input
           type="text"
+          aria-label="Paste a folder path"
           className="flex-1 rounded-md border border-border bg-bg px-2 py-1.5 text-xs"
           placeholder="Paste a folder path and press Enter"
           onKeyDown={(e) => {
@@ -341,7 +343,11 @@ export default function DirectoryPicker({ onAddFile, onAddFiles }: DirectoryPick
       )}
 
       <div className="max-h-72 overflow-auto rounded-md border border-border bg-bg p-1">
-        {busy && <div className="p-3 text-xs text-text-dim">Loading…</div>}
+        {busy && (
+          <div className="p-3 text-xs text-text-dim" role="status">
+            Loading…
+          </div>
+        )}
         {!busy && browse && (
           <ul>
             {renderedFolders.map((f) => (
