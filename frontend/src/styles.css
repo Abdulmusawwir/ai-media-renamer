@@ -11,9 +11,11 @@
   --text-dim: #9aa3b2;
   --accent: #3b82f6;
   --accent-2: #2563eb;
+  --accent-strong: #1d4ed8;
   --ok: #22c55e;
   --warn: #f59e0b;
   --danger: #ef4444;
+  --danger-strong: #dc2626;
   --accent-soft: rgba(59, 130, 246, 0.14);
   --bg-hover: #252b36;
   --radius: 8px;
@@ -481,11 +483,11 @@ tbody tr:hover {
 }
 
 .ui-btn-primary {
-  background: var(--accent);
+  background: var(--accent-2);
   color: #fff;
 }
 .ui-btn-primary:hover:not(:disabled) {
-  background: var(--accent-2);
+  background: var(--accent-strong);
 }
 
 .ui-btn-secondary {
@@ -498,7 +500,7 @@ tbody tr:hover {
 }
 
 .ui-btn-danger {
-  background: var(--danger);
+  background: var(--danger-strong);
   color: #fff;
 }
 .ui-btn-danger:hover:not(:disabled) {

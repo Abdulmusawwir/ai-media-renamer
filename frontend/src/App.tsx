@@ -198,7 +198,8 @@ export default function App() {
   }, [segment]);
 
   // Global keyboard shortcuts. Modals/dialogs close on Escape; Delete removes
-  // staged rows; Ctrl/Cmd+Enter runs analysis; Ctrl/Cmd+S saves; Ctrl/Cmd+Z undo.
+  // staged rows; Ctrl/Cmd+Enter runs analysis; Ctrl/Cmd+S saves; Ctrl/Cmd+Z
+  // restores deleted staging rows (native text undo wins while typing).
   useEffect(() => {
     const isEditable = (el: EventTarget | null) => {
       const node = el as HTMLElement | null;
@@ -231,7 +232,6 @@ export default function App() {
         if (path.startsWith("/staging")) {
           e.preventDefault();
           window.dispatchEvent(new CustomEvent("amr:delete-selected"));
-          toast.info("Deleted selected rows.");
         }
         return;
       }
@@ -254,8 +254,11 @@ export default function App() {
           return;
         }
         if (e.key.toLowerCase() === "z") {
-          e.preventDefault();
-          toast.info("Undo not available.");
+          if (editable) return; // let native text undo work in fields
+          if (path.startsWith("/staging")) {
+            e.preventDefault();
+            window.dispatchEvent(new CustomEvent("amr:undo-delete"));
+          }
           return;
         }
       }
@@ -271,7 +274,7 @@ export default function App() {
       <div className="app-shell flex min-h-screen text-text">
       <aside className="flex w-56 shrink-0 flex-col border-r border-border bg-bg-elev p-3">
         <div className="mb-5 flex items-center gap-2 px-2 py-1">
-          <span className="rounded-md bg-accent px-2 py-1 text-xs font-bold text-white">
+          <span className="rounded-md bg-accent-2 px-2 py-1 text-xs font-bold text-white">
             AMR
           </span>
           <span className="text-[13px] font-semibold">AI Media Renamer</span>

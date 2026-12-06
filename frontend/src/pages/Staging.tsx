@@ -85,6 +85,7 @@ export default function Staging() {
   const [globalFilter, setGlobalFilter] = useState("");
   const [bulkCategory, setBulkCategory] = useState<string>("");
   const lastClicked = useRef<number | null>(null);
+  const deletedRowsRef = useRef<Array<{ index: number; row: StagedAsset }>>([]);
   const parentRef = useRef<HTMLDivElement>(null);
   // Tracks unsaved local edits and debounces a server write so the backend
   // stays the source of truth (edits are never lost when navigating away).
@@ -332,13 +333,16 @@ export default function Staging() {
     }
   };
 
-  // Global keyboard hooks: delete selected rows / escape (dismiss hover).
+  // Global keyboard hooks: delete selected rows / undo delete / escape.
   useEffect(() => {
     const onDelete = () => {
       if (selectedNames.length === 0) {
         toast.info("No rows selected.");
         return;
       }
+      deletedRowsRef.current = rows
+        .map((row, index) => ({ index, row }))
+        .filter(({ row }) => selectedNames.includes(row.original_name));
       setRows((prev) =>
         prev.filter((r) => !selectedNames.includes(r.original_name))
       );
@@ -346,15 +350,35 @@ export default function Staging() {
       lastClicked.current = null;
       toast.success(`Removed ${selectedNames.length} row(s).`);
     };
+    const onUndoDelete = () => {
+      const removed = deletedRowsRef.current;
+      if (removed.length === 0) {
+        toast.info("Nothing to undo.");
+        return;
+      }
+      deletedRowsRef.current = [];
+      setRows((prev) => {
+        const next = [...prev];
+        for (const { index, row } of [...removed].sort((a, b) => a.index - b.index)) {
+          next.splice(Math.min(index, next.length), 0, row);
+        }
+        return next;
+      });
+      setRowSelection(
+        Object.fromEntries(removed.map(({ index }) => [String(index), true])),
+      );
+      toast.success(`Restored ${removed.length} row(s).`);
+    };
     const onEscape = () => setHoverThumb(null);
     window.addEventListener("amr:delete-selected", onDelete);
+    window.addEventListener("amr:undo-delete", onUndoDelete);
     window.addEventListener("amr:escape", onEscape);
     return () => {
       window.removeEventListener("amr:delete-selected", onDelete);
+      window.removeEventListener("amr:undo-delete", onUndoDelete);
       window.removeEventListener("amr:escape", onEscape);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedNames, toast]);
+  }, [rows, selectedNames, toast]);
 
   const applyBulk = async () => {
     if (selectedNames.length === 0 || !bulkCategory) {

@@ -294,8 +294,10 @@ export default function DirectoryPicker({ onAddFile }: DirectoryPickerProps) {
             ))}
             {visibleFiles.map((f) => (
               <li key={f.path}>
-                <div
-                  className={`flex items-center gap-2 rounded px-2 py-1.5 text-sm ${
+                <button
+                  type="button"
+                  disabled={!f.is_media}
+                  className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm ${
                     f.is_media
                       ? "cursor-pointer hover:bg-bg-elev-2"
                       : "opacity-50"
@@ -326,7 +328,7 @@ export default function DirectoryPicker({ onAddFile }: DirectoryPickerProps) {
                       </span>
                     </Tooltip>
                   )}
-                </div>
+                </button>
               </li>
             ))}
             {visibleFolders.length === 0 && visibleFiles.length === 0 && (

@@ -992,7 +992,14 @@ export default function Analysis() {
               {progress.status}
             </span>
           </div>
-          <div className="h-2 w-full overflow-hidden rounded-full bg-bg-elev-2">
+          <div
+            className="h-2 w-full overflow-hidden rounded-full bg-bg-elev-2"
+            role="progressbar"
+            aria-label="Analysis progress"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={pct}
+          >
             <motion.div
               className="h-full bg-accent"
               animate={{ width: `${pct}%` }}
