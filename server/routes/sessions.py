@@ -62,6 +62,7 @@ def load_session_by_id(session_id: str) -> dict:
         raise HTTPException(status_code=404, detail=f"session not found: {exc}")
     staged = data.get("staged_assets", [])
     deps.set_active_staging(staged)
+    deps.write_staging_draft()
     return {"loaded": session_id, "asset_count": len(staged)}
 
 

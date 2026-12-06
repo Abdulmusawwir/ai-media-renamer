@@ -206,6 +206,8 @@ def commit(req: CommitRequest) -> dict:
                     row["commit_error"] = result["error"]
                 break
 
+    deps.write_staging_draft()
+
     committed = sum(1 for r in structured if r and r["status"] == "committed")
     moved_metadata_failed = sum(1 for r in structured if r and r["status"] == "moved_metadata_failed")
     failed = sum(1 for r in structured if r and r["status"] == "failed")

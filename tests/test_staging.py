@@ -213,6 +213,55 @@ class TestCsvFormulaInjection:
         assert "'plain.mp4" not in result
 
 
+class TestStagingDraftAndPayload:
+    """PUT /api/staging merge-preserves thumbnails; draft file persists
+    staging (without base64) across a backend restart."""
+
+    ROW = {
+        "original_path": "D:\\a\\clip.mp4",
+        "original_name": "clip.mp4",
+        "staged_name": "one",
+        "category": "clips",
+        "tags": [],
+        "base64_data": "AAAA",
+    }
+
+    def test_put_preserves_thumbnails_when_client_strips_them(self, tmp_path, monkeypatch):
+        import copy as _copy
+
+        from server import deps as _deps
+
+        monkeypatch.setattr(_deps, "DRAFT_FILE", tmp_path / "staging-draft.json")
+        previous = _copy.deepcopy(_deps.ACTIVE_STAGING)
+        try:
+            client = TestClient(app)
+            assert client.put("/api/staging", json=[self.ROW]).status_code == 200
+            stripped = {k: v for k, v in self.ROW.items() if k != "base64_data"}
+            assert client.put("/api/staging", json=[stripped]).status_code == 200
+            staged = client.get("/api/staging").json()["assets"]
+            assert staged[0]["base64_data"] == "AAAA"
+        finally:
+            _deps.set_active_staging(previous)
+
+    def test_draft_roundtrip_excludes_base64(self, tmp_path, monkeypatch):
+        import copy as _copy
+
+        from server import deps as _deps
+
+        monkeypatch.setattr(_deps, "DRAFT_FILE", tmp_path / "staging-draft.json")
+        previous = _copy.deepcopy(_deps.ACTIVE_STAGING)
+        try:
+            _deps.set_active_staging([dict(self.ROW)])
+            _deps.write_staging_draft()
+            _deps.set_active_staging([])
+            assert _deps.load_staging_draft() == 1
+            loaded = _deps.get_active_staging()
+            assert loaded[0]["original_name"] == "clip.mp4"
+            assert "base64_data" not in loaded[0]
+        finally:
+            _deps.set_active_staging(previous)
+
+
 class TestBulkEditRoute:
     """POST /api/staging/bulk keys on full path (DESIGN.md rule 10).
 

@@ -7,6 +7,9 @@ local/LAN app and will be replaced by a persistence layer in a later phase.
 
 from __future__ import annotations
 
+import json
+import logging
+import os
 import threading
 
 from fastapi import HTTPException, Request
@@ -83,6 +86,64 @@ def set_active_staging(assets: list[dict]) -> None:
     """Replace the in-memory staging list."""
     ACTIVE_STAGING.clear()
     ACTIVE_STAGING.extend(assets)
+
+
+# Staging draft persistence: autosave PUTs were memory-only, so a backend
+# restart silently lost even "saved" edits. The draft mirrors ACTIVE_STAGING
+# to disk (without base64 thumbnails) on explicit save points and is
+# restored at startup when memory is empty. Writes are atomic (temp+replace).
+DRAFT_FILE = engine.USER_DATA_DIR / "staging-draft.json"
+_draft_lock = threading.Lock()
+
+
+def write_staging_draft(rows: list[dict] | None = None) -> None:
+    """Atomically persist the staging draft (thumbnails excluded)."""
+    source = ACTIVE_STAGING if rows is None else rows
+    snapshot = [
+        {k: v for k, v in row.items() if k != "base64_data"} for row in source
+    ]
+    try:
+        with _draft_lock:
+            DRAFT_FILE.parent.mkdir(parents=True, exist_ok=True)
+            tmp = DRAFT_FILE.with_name(DRAFT_FILE.name + ".tmp")
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(snapshot, f, default=str)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, DRAFT_FILE)
+    except Exception:
+        logging.getLogger(__name__).warning("staging draft write failed", exc_info=True)
+
+
+def load_staging_draft() -> int:
+    """Restore ACTIVE_STAGING from the draft file when memory is empty.
+
+    Returns the number of rows restored (0 when no usable draft). A corrupt
+    draft degrades to empty staging with a warning, never blocks startup.
+    """
+    with _draft_lock:
+        if ACTIVE_STAGING:
+            return 0
+        try:
+            if not DRAFT_FILE.exists():
+                return 0
+            data = json.loads(DRAFT_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            logging.getLogger(__name__).warning("staging draft unreadable; starting empty", exc_info=True)
+            return 0
+    if not isinstance(data, list) or not data:
+        return 0
+    rows = [r for r in data if isinstance(r, dict)]
+    set_active_staging(rows)
+    return len(rows)
+
+
+def clear_staging_draft() -> None:
+    """Remove the staging draft file if present."""
+    try:
+        DRAFT_FILE.unlink(missing_ok=True)
+    except Exception:
+        logging.getLogger(__name__).warning("staging draft clear failed", exc_info=True)
 
 
 def sanitize_config(cfg: dict) -> dict:

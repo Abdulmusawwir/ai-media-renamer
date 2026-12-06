@@ -1,5 +1,5 @@
 import { PageHeader } from "../components/PageHeader";
-import { useMemo, useRef, useState, useEffect } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   createColumnHelper,
@@ -39,6 +39,7 @@ import {
 import { useStore, useToast } from "../store";
 import { Skeleton, SkeletonRows, Spinner } from "../components/Skeleton";
 import { middleTruncate } from "../utils/middleTruncate";
+import { hiddenSelectedCount, rangeIdsBetween, rowIdFor } from "../utils/stagingSelection";
 
 const PIE_COLORS = [
   "#3b82f6",
@@ -81,6 +82,118 @@ const globalFilterFn: FilterFn<StagedAsset> = (row, _columnId, value) => {
   return hay.includes(q);
 };
 
+const CELL_INPUT_CLASS =
+  "w-full rounded border border-transparent bg-transparent px-1 py-0.5 text-sm hover:border-border focus:border-accent focus:bg-bg";
+
+/**
+ * Tags cell with local draft text while focused: parsing on every keystroke
+ * used to swallow typed commas, making a second tag impossible to type.
+ * Parses into the tag list on blur/Enter; re-syncs from the row otherwise.
+ */
+function TagsCell({
+  tags,
+  onCommit,
+}: {
+  tags: string[];
+  onCommit: (tags: string[]) => void;
+}) {
+  const [draft, setDraft] = useState(tags.join(", "));
+  const focusedRef = useRef(false);
+  const joined = tags.join(", ");
+  useEffect(() => {
+    if (!focusedRef.current) setDraft(joined);
+  }, [joined]);
+  return (
+    <input
+      className={CELL_INPUT_CLASS}
+      value={draft}
+      onFocus={() => {
+        focusedRef.current = true;
+      }}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={(e) => {
+        focusedRef.current = false;
+        const parsed = e.target.value
+          .split(",")
+          .map((t) => t.trim())
+          .filter(Boolean);
+        setDraft(parsed.join(", "));
+        onCommit(parsed);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          (e.target as HTMLInputElement).blur();
+        }
+      }}
+    />
+  );
+}
+
+/**
+ * Category cell with inline custom entry ("+ New category..."). Typed values
+ * reject path separators because the category becomes a folder name at
+ * commit time (engine uses it raw).
+ */
+function CategoryCell({
+  value,
+  options,
+  onCommit,
+}: {
+  value: string;
+  options: string[];
+  onCommit: (category: string) => void;
+}) {
+  const [adding, setAdding] = useState(false);
+  const [draft, setDraft] = useState("");
+  if (adding) {
+    return (
+      <input
+        autoFocus
+        className={CELL_INPUT_CLASS}
+        value={draft}
+        placeholder="New category"
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            const v = draft.trim();
+            if (v && !/[/\\:*?"<>|]/.test(v)) {
+              onCommit(v);
+              setAdding(false);
+            }
+          } else if (e.key === "Escape") {
+            setAdding(false);
+          }
+        }}
+        onBlur={() => setAdding(false)}
+      />
+    );
+  }
+  const opts = value && !options.includes(value) ? [value, ...options] : options;
+  return (
+    <select
+      className={CELL_INPUT_CLASS}
+      value={value}
+      onChange={(e) => {
+        if (e.target.value === "__new__") {
+          setDraft("");
+          setAdding(true);
+        } else {
+          onCommit(e.target.value);
+        }
+      }}
+    >
+      <option value="">—</option>
+      {opts.map((c) => (
+        <option key={c} value={c}>
+          {c}
+        </option>
+      ))}
+      <option value="__new__">+ New category…</option>
+    </select>
+  );
+}
+
 export default function Staging() {
   const navigate = useNavigate();
   const toast = useToast();
@@ -96,13 +209,25 @@ export default function Staging() {
   const [sorting, setSorting] = useState<SortingState>([]);
   const [globalFilter, setGlobalFilter] = useState("");
   const [bulkCategory, setBulkCategory] = useState<string>("");
-  const lastClicked = useRef<number | null>(null);
+  const [bulkNewCategory, setBulkNewCategory] = useState<string>("");
+  const lastClicked = useRef<string | null>(null);
   const deletedRowsRef = useRef<Array<{ index: number; row: StagedAsset }>>([]);
   const parentRef = useRef<HTMLDivElement>(null);
   // Tracks unsaved local edits and debounces a server write so the backend
   // stays the source of truth (edits are never lost when navigating away).
   const dirtyRef = useRef(false);
   const saveTimer = useRef<number | null>(null);
+  // Single-flight autosave state machine (see flushSave below): edits made
+  // during a flight bump the generation and are re-saved by the same loop,
+  // so a refetch can never overwrite in-flight typing.
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "unsaved" | "saved" | "failed">("idle");
+  const [savedAt, setSavedAt] = useState("");
+  const [showGoAnyway, setShowGoAnyway] = useState(false);
+  const savePromiseRef = useRef<Promise<boolean> | null>(null);
+  const saveGenRef = useRef(0);
+  const [pendingHiddenAction, setPendingHiddenAction] = useState<
+    { type: "delete" } | { type: "bulk"; category: string } | null
+  >(null);
   // Mirror of `rows` for the unmount flush (refs survive past render scope).
   const latestRows = useRef<StagedAsset[]>(rows);
   latestRows.current = rows;
@@ -118,8 +243,14 @@ export default function Staging() {
   const [syncedKey, setSyncedKey] = useState<string>("");
   const key = String(query.dataUpdatedAt);
   if (key !== syncedKey && serverRows.length > 0) {
-    setRows(serverRows.map((a) => ({ ...a, tags: a.tags ?? [] })));
-    setSyncedKey(key);
+    // Never let a refetch (e.g. the one our own save triggers) overwrite
+    // local edits that are dirty or still being saved. While guarded, the
+    // key stays unsynced and this re-checks on the next render; once the
+    // save loop finishes, the server content equals the saved local rows.
+    if (!dirtyRef.current && !savePromiseRef.current) {
+      setRows(serverRows.map((a) => ({ ...a, tags: a.tags ?? [] })));
+      setSyncedKey(key);
+    }
   }
 
   const categoryOptions = useMemo(() => {
@@ -133,55 +264,80 @@ export default function Staging() {
     setRows((prev) => prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
   };
 
-  // Debounced auto-save: flush local edits to the server so the staging set is
-  // authoritative. A short timer coalesces rapid keystrokes; success is silent
-  // (the manual Save button remains for explicit feedback). Only runs when the
-  // user actually changed something (dirtyRef), so server-driven syncs are
-  // ignored and no save-loop forms.
+  // Save payloads strip the client-only selection flag and base64
+  // thumbnails: the server merge-preserves thumbnails by stable identity,
+  // so autosaves stay small even with hundreds of rows.
+  const cleanRowsForSave = (source: StagedAsset[]): StagedAsset[] =>
+    source.map(({ selected: _s, base64_data: _b, ...rest }) => rest) as StagedAsset[];
+
+  // Single-flight saver: one PUT at a time, always the newest snapshot.
+  // Edits made during a flight bump saveGenRef (in the schedule effect);
+  // the loop re-saves immediately instead of letting the refetch overwrite
+  // them. dirty clears only when the saved generation is still current.
+  const flushSave = useCallback(async (): Promise<boolean> => {
+    if (savePromiseRef.current) return savePromiseRef.current;
+    const run = async (): Promise<boolean> => {
+      setShowGoAnyway(false);
+      setSaveStatus("saving");
+      try {
+        for (;;) {
+          const genAtStart = saveGenRef.current;
+          await save.mutateAsync(cleanRowsForSave(latestRows.current));
+          if (saveGenRef.current === genAtStart) {
+            dirtyRef.current = false;
+            setSavedAt(new Date().toLocaleTimeString());
+            setSaveStatus("saved");
+            return true;
+          }
+        }
+      } catch (err) {
+        setSaveStatus("failed");
+        setShowGoAnyway(true);
+        toast.error(`Could not save staging: ${String(err)}`);
+        return false;
+      }
+    };
+    const promise = run();
+    savePromiseRef.current = promise;
+    try {
+      return await promise;
+    } finally {
+      if (savePromiseRef.current === promise) savePromiseRef.current = null;
+    }
+  }, [save, toast]);
+
+  // Debounced autosave scheduling: server-driven syncs never set dirtyRef,
+  // so they cannot form a save loop.
   useEffect(() => {
     if (!dirtyRef.current) return;
+    saveGenRef.current += 1;
+    if (!savePromiseRef.current) setSaveStatus("unsaved");
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => {
-      const clean = rows.map(({ selected: _s, ...rest }) => rest) as StagedAsset[];
-      save
-        .mutateAsync(clean)
-        .then(() => {
-          dirtyRef.current = false;
-        })
-        .catch((err) => {
-          toast.error(String(err));
-        });
+      void flushSave();
     }, 600);
     return () => {
       if (saveTimer.current) window.clearTimeout(saveTimer.current);
     };
-  }, [rows, save, toast]);
+  }, [rows, flushSave]);
 
-  // If the user navigates away (e.g. to Commit) with an in-flight debounce,
-  // flush the pending edit immediately so the next screen reads the latest
-  // staging from the server instead of stale cached data.
+  // Backstop flush if the page ever truly unmounts (keep-alive normally
+  // prevents this). Errors are swallowed here only: the page is gone, so
+  // there is no UI left to report to - the status slot covers live failures.
   useEffect(() => {
     return () => {
-      if (dirtyRef.current && saveTimer.current) {
-        window.clearTimeout(saveTimer.current);
-        const clean = latestRows.current.map(
-          ({ selected: _s, ...rest }) => rest
-        ) as StagedAsset[];
-        save.mutateAsync(clean).catch(() => {});
+      if (dirtyRef.current) {
+        save.mutateAsync(cleanRowsForSave(latestRows.current)).catch(() => {});
       }
     };
-  }, [save]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
+  // Row-selection keys ARE row ids (see getRowId below: assetKey-based), so
+  // selection survives sorting/filtering by identity, not by position.
   const selectedKeys = useMemo(
-    () =>
-      Object.keys(rowSelection)
-        .filter((k) => rowSelection[k])
-        .map((k) => {
-          const row = rows[Number(k)];
-          return row ? assetKey(row) : undefined;
-        })
-        .filter(Boolean) as string[],
-    [rowSelection, rows]
+    () => Object.keys(rowSelection).filter((k) => rowSelection[k]),
+    [rowSelection]
   );
 
   const columns = useMemo(
@@ -189,16 +345,35 @@ export default function Staging() {
       columnHelper.display({
         id: "select",
         enableSorting: false,
-        header: ({ table }) => (
-          <input
-            type="checkbox"
-            checked={table.getIsAllRowsSelected()}
-            ref={(el) => {
-              if (el) el.indeterminate = table.getIsSomeRowsSelected();
-            }}
-            onChange={table.getToggleAllRowsSelectedHandler()}
-          />
-        ),
+        header: ({ table }) => {
+          // Header checkbox operates on VISIBLE rows only and preserves any
+          // hidden selection (surfaced separately in the toolbar count).
+          const visibleIds = table.getRowModel().rows.map((r) => r.id);
+          const sel = table.getState().rowSelection;
+          const visibleSelected = visibleIds.filter((id) => sel[id]);
+          const allVisible = visibleIds.length > 0 && visibleSelected.length === visibleIds.length;
+          const someVisible = visibleSelected.length > 0 && !allVisible;
+          return (
+            <input
+              type="checkbox"
+              checked={allVisible}
+              ref={(el) => {
+                if (el) el.indeterminate = someVisible;
+              }}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                setRowSelection((prev) => {
+                  const next = { ...prev };
+                  visibleIds.forEach((id) => {
+                    if (checked) next[id] = true;
+                    else delete next[id];
+                  });
+                  return next;
+                });
+              }}
+            />
+          );
+        },
         cell: ({ row }) => (
           <input
             type="checkbox"
@@ -240,36 +415,19 @@ export default function Staging() {
       columnHelper.accessor("category", {
         header: "Category",
         cell: (info) => (
-          <select
-            className="w-full rounded border border-transparent bg-transparent px-1 py-0.5 text-sm hover:border-border focus:border-accent focus:bg-bg"
+          <CategoryCell
             value={info.getValue() ?? ""}
-            onChange={(e) =>
-              updateRow(info.row.index, { category: e.target.value })
-            }
-          >
-            <option value="">—</option>
-            {categoryOptions.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
+            options={categoryOptions}
+            onCommit={(category) => updateRow(info.row.index, { category })}
+          />
         ),
       }),
       columnHelper.accessor("tags", {
         header: "Tags",
         cell: (info) => (
-          <input
-            className="w-full rounded border border-transparent bg-transparent px-1 py-0.5 text-sm hover:border-border focus:border-accent focus:bg-bg"
-            value={(info.getValue() ?? []).join(", ")}
-            onChange={(e) =>
-              updateRow(info.row.index, {
-                tags: e.target.value
-                  .split(",")
-                  .map((t) => t.trim())
-                  .filter(Boolean),
-              })
-            }
+          <TagsCell
+            tags={info.getValue() ?? []}
+            onCommit={(tags) => updateRow(info.row.index, { tags })}
           />
         ),
       }),
@@ -301,7 +459,7 @@ export default function Staging() {
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
     getFilteredRowModel: getFilteredRowModel(),
-    getRowId: (_, index) => String(index),
+    getRowId: (row, index) => rowIdFor(row, index),
   });
 
   const visibleRows = table.getRowModel().rows;
@@ -321,10 +479,7 @@ export default function Staging() {
         virtualItems[virtualItems.length - 1].end
       : 0;
 
-  const handleRowClick = (
-    e: React.MouseEvent,
-    index: number
-  ) => {
+  const handleRowClick = (e: React.MouseEvent, visibleIndex: number) => {
     const tag = (e.target as HTMLElement).tagName;
     if (
       tag === "INPUT" ||
@@ -334,22 +489,39 @@ export default function Staging() {
     ) {
       return;
     }
+    const clicked = visibleRows[visibleIndex];
+    if (!clicked) return;
+    const clickedId = clicked.id;
     const meta = e.metaKey || e.ctrlKey;
     const shift = e.shiftKey;
     setRowSelection((prev) => {
       const next: RowSelectionState = { ...prev };
       if (shift && lastClicked.current !== null) {
-        const [a, b] = [lastClicked.current, index].sort((x, y) => x - y);
-        for (let i = a; i <= b; i++) next[String(i)] = true;
-      } else if (meta) {
-        next[String(index)] = !prev[String(index)];
+        // Range over the CURRENT visible (sorted/filtered) order; if the
+        // anchor was filtered out, fall through to a plain click.
+        const range = rangeIdsBetween(
+          visibleRows.map((r) => r.id),
+          lastClicked.current,
+          clickedId,
+        );
+        if (range) {
+          range.forEach((id) => {
+            next[id] = true;
+          });
+          return next;
+        }
+      }
+      if (meta) {
+        next[clickedId] = !prev[clickedId];
       } else {
-        Object.keys(next).forEach((k) => (next[k] = false));
-        next[String(index)] = true;
+        Object.keys(next).forEach((k) => {
+          next[k] = false;
+        });
+        next[clickedId] = true;
       }
       return next;
     });
-    if (!shift) lastClicked.current = index;
+    if (!shift) lastClicked.current = clickedId;
   };
 
   const handleRowEnter = (
@@ -363,6 +535,37 @@ export default function Staging() {
     }
   };
 
+  const performDelete = useCallback(
+    (keys: string[]) => {
+      if (keys.length === 0) return;
+      const keySet = new Set(keys);
+      const removed = rows
+        .map((row, index) => ({ index, row }))
+        .filter(({ row, index }) => keySet.has(rowIdFor(row, index)));
+      deletedRowsRef.current = removed;
+      setRows((prev) => prev.filter((r, idx) => !keySet.has(rowIdFor(r, idx))));
+      setRowSelection((prev) => {
+        const next = { ...prev };
+        keys.forEach((k) => {
+          delete next[k];
+        });
+        return next;
+      });
+      dirtyRef.current = true;
+      lastClicked.current = null;
+      toast.success(`Removed ${removed.length} row(s).`);
+    },
+    [rows, toast],
+  );
+
+  const visibleHiddenCount = useCallback(
+    (keys: string[]) => {
+      const visibleIds = new Set(visibleRows.map((r) => r.id));
+      return keys.filter((k) => !visibleIds.has(k)).length;
+    },
+    [visibleRows],
+  );
+
   // Global keyboard hooks: delete selected rows / undo delete / escape.
   useEffect(() => {
     const onDelete = () => {
@@ -370,15 +573,11 @@ export default function Staging() {
         toast.info("No rows selected.");
         return;
       }
-      deletedRowsRef.current = rows
-        .map((row, index) => ({ index, row }))
-        .filter(({ row }) => selectedKeys.includes(assetKey(row)));
-      setRows((prev) =>
-        prev.filter((r) => !selectedKeys.includes(assetKey(r)))
-      );
-      setRowSelection({});
-      lastClicked.current = null;
-      toast.success(`Removed ${selectedKeys.length} row(s).`);
+      if (visibleHiddenCount(selectedKeys) > 0) {
+        setPendingHiddenAction({ type: "delete" });
+        return;
+      }
+      performDelete(selectedKeys);
     };
     const onUndoDelete = () => {
       const removed = deletedRowsRef.current;
@@ -394,12 +593,16 @@ export default function Staging() {
         }
         return next;
       });
+      dirtyRef.current = true;
       setRowSelection(
-        Object.fromEntries(removed.map(({ index }) => [String(index), true])),
+        Object.fromEntries(removed.map(({ index, row }) => [rowIdFor(row, index), true])),
       );
       toast.success(`Restored ${removed.length} row(s).`);
     };
-    const onEscape = () => setHoverThumbSrc(null);
+    const onEscape = () => {
+      setHoverThumbSrc(null);
+      setPendingHiddenAction(null);
+    };
     window.addEventListener("amr:delete-selected", onDelete);
     window.addEventListener("amr:undo-delete", onUndoDelete);
     window.addEventListener("amr:escape", onEscape);
@@ -408,38 +611,96 @@ export default function Staging() {
       window.removeEventListener("amr:undo-delete", onUndoDelete);
       window.removeEventListener("amr:escape", onEscape);
     };
-  }, [rows, selectedKeys, toast]);
+  }, [performDelete, selectedKeys, toast, visibleHiddenCount]);
 
-  const applyBulk = async () => {
-    if (selectedKeys.length === 0 || !bulkCategory) {
-      toast.error("Select rows and choose a category first.");
-      return;
-    }
+  const effectiveBulkCategory = () => bulkNewCategory.trim() || bulkCategory;
+
+  const performBulk = async (keys: string[], category: string) => {
+    const keySet = new Set(keys);
     try {
+      // Server keys are path/asset_id identities; row ids may carry the
+      // legacy positional fallback, which the server cannot match - map
+      // selected rows to their assetKey for the payload.
+      const payloadKeys = rows
+        .map((row, index) => ({ row, index }))
+        .filter(({ row, index }) => keySet.has(rowIdFor(row, index)))
+        .map(({ row }) => assetKey(row));
       const res = await bulk.mutateAsync({
-        selected: selectedKeys,
-        updates: { category: bulkCategory },
+        selected: payloadKeys,
+        updates: { category },
       });
-      toast.success(`Applied category to ${res.applied} asset(s).`);
       setRows((prev) =>
-        prev.map((r) =>
-          selectedKeys.includes(assetKey(r))
-            ? { ...r, category: bulkCategory }
-            : r
+        prev.map((r, idx) =>
+          keySet.has(rowIdFor(r, idx)) ? { ...r, category } : r
         )
       );
+      dirtyRef.current = true;
+      if (res.applied === 0) {
+        toast.error("Category was not applied to any rows - the selection may have changed.");
+      } else if (res.applied < keys.length) {
+        toast.info(`Applied category to ${res.applied} of ${keys.length} selected rows.`);
+      } else {
+        toast.success(`Applied category to ${res.applied} asset(s).`);
+      }
     } catch (err) {
       toast.error(String(err));
     }
   };
 
+  const applyBulk = async () => {
+    const category = effectiveBulkCategory();
+    if (selectedKeys.length === 0 || !category) {
+      toast.error("Select rows and choose a category first.");
+      return;
+    }
+    if (/[/\\:*?"<>|]/.test(category)) {
+      toast.error("Category names cannot contain / \\ : * ? \" < > |");
+      return;
+    }
+    if (visibleHiddenCount(selectedKeys) > 0) {
+      setPendingHiddenAction({ type: "bulk", category });
+      return;
+    }
+    await performBulk(selectedKeys, category);
+  };
+
+  const confirmHiddenAction = (mode: "all" | "visible") => {
+    if (!pendingHiddenAction) return;
+    const visibleIds = new Set(visibleRows.map((r) => r.id));
+    const keys =
+      mode === "all" ? selectedKeys : selectedKeys.filter((k) => visibleIds.has(k));
+    const pending = pendingHiddenAction;
+    setPendingHiddenAction(null);
+    if (pending.type === "delete") {
+      performDelete(keys);
+    } else {
+      void performBulk(keys, pending.category);
+    }
+  };
+
   const onSave = async () => {
-    try {
-      const clean = rows.map(({ selected: _s, ...rest }) => rest) as StagedAsset[];
-      await save.mutateAsync(clean);
+    if (await flushSave()) {
       toast.success("Staging saved.");
+    }
+  };
+
+  const goToCommit = async () => {
+    if (dirtyRef.current || saveStatus === "saving" || saveStatus === "unsaved" || saveStatus === "failed") {
+      const ok = await flushSave();
+      if (!ok) return;
+    }
+    navigate("/commit");
+  };
+
+  const exportCsv = async () => {
+    if (dirtyRef.current) {
+      const ok = await flushSave();
+      if (!ok) return;
+    }
+    try {
+      await downloadStagingCsv();
     } catch (err) {
-      toast.error(String(err));
+      toast.error(`Export failed: ${String(err)}`);
     }
   };
 
@@ -450,7 +711,13 @@ export default function Staging() {
       const csv = await file.text();
       const res = await importCsv.mutateAsync(csv);
       toast.success(`Imported ${res.imported} asset(s).`);
+      if (res.warnings?.length) {
+        toast.info(
+          `Import warnings: ${res.warnings[0]}${res.warnings.length > 1 ? ` (+${res.warnings.length - 1} more)` : ""}`,
+        );
+      }
       setRowSelection({});
+      lastClicked.current = null;
     } catch (err) {
       toast.error(String(err));
     }
@@ -503,7 +770,12 @@ export default function Staging() {
         title="Staging"
         description="Review and edit AI suggestions before committing to disk."
         action={
-          <button className="ui-btn ui-btn-primary" onClick={() => navigate("/commit")}>
+          <button
+            className="ui-btn ui-btn-primary"
+            onClick={() => {
+              void goToCommit();
+            }}
+          >
             Go to Commit <ArrowRight size={16} />
           </button>
         }
@@ -512,6 +784,41 @@ export default function Staging() {
       {query.isError && (
         <div className="ui-inline-error">
           Failed to load staging: {String(query.error)}
+        </div>
+      )}
+
+      {pendingHiddenAction && (
+        <div
+          className="flex flex-wrap items-center gap-2 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm"
+          role="alert"
+        >
+          <span>
+            {pendingHiddenAction.type === "delete" ? "Delete" : "Apply category to"}{" "}
+            {selectedKeys.length} selected rows, including{" "}
+            {hiddenSelectedCount(selectedKeys, visibleRows.map((r) => r.id))} hidden by the
+            filter?
+          </span>
+          <button
+            className="ui-btn ui-btn-danger"
+            style={{ padding: "4px 10px" }}
+            onClick={() => confirmHiddenAction("all")}
+          >
+            {pendingHiddenAction.type === "delete" ? "Delete all" : "Apply to all"}
+          </button>
+          <button
+            className="ui-btn ui-btn-secondary"
+            style={{ padding: "4px 10px" }}
+            onClick={() => confirmHiddenAction("visible")}
+          >
+            Visible rows only
+          </button>
+          <button
+            className="ui-btn ui-btn-secondary"
+            style={{ padding: "4px 10px" }}
+            onClick={() => setPendingHiddenAction(null)}
+          >
+            Cancel
+          </button>
         </div>
       )}
 
@@ -529,6 +836,13 @@ export default function Staging() {
             </option>
           ))}
         </select>
+        <input
+          type="text"
+          value={bulkNewCategory}
+          onChange={(e) => setBulkNewCategory(e.target.value)}
+          placeholder="or new category"
+          className="w-36 rounded-md border border-border bg-bg px-3 py-1.5 text-sm placeholder:text-text-dim"
+        />
         <button
           className="ui-btn ui-btn-secondary"
           onClick={applyBulk}
@@ -536,8 +850,43 @@ export default function Staging() {
         >
           <Tag size={14} /> Apply to selected
         </button>
+        <span className="text-xs text-text-dim" role="status">
+          {saveStatus === "saving"
+            ? "Saving…"
+            : saveStatus === "saved" && savedAt
+              ? `Saved ${savedAt}`
+              : saveStatus === "failed"
+                ? "Save failed"
+                : dirtyRef.current
+                  ? "Unsaved changes"
+                  : ""}
+        </span>
+        {saveStatus === "failed" && (
+          <>
+            <button
+              className="ui-btn ui-btn-secondary"
+              style={{ padding: "4px 10px" }}
+              onClick={() => {
+                void flushSave();
+              }}
+            >
+              Retry save
+            </button>
+            {showGoAnyway && (
+              <button
+                className="ui-btn ui-btn-secondary"
+                style={{ padding: "4px 10px" }}
+                onClick={() => navigate("/commit")}
+              >
+                Go anyway
+              </button>
+            )}
+          </>
+        )}
         <span className="text-xs text-text-dim">
-          {save.isPending ? "Saving…" : `${selectedKeys.length} selected`}
+          {selectedKeys.length} selected
+          {hiddenSelectedCount(selectedKeys, visibleRows.map((r) => r.id)) > 0 &&
+            ` · ${hiddenSelectedCount(selectedKeys, visibleRows.map((r) => r.id))} hidden by filter`}
         </span>
 
         <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -557,7 +906,9 @@ export default function Staging() {
           </button>
           <button
             className="ui-btn ui-btn-secondary"
-            onClick={downloadStagingCsv}
+            onClick={() => {
+              void exportCsv();
+            }}
           >
             <Download size={14} /> Export CSV
           </button>
@@ -624,7 +975,7 @@ export default function Staging() {
                     className={`border-b border-border/60 hover:bg-bg-elev-2 ${
                       row.getIsSelected() ? "bg-accent/10" : ""
                     }`}
-                    onClick={(e) => handleRowClick(e, row.index)}
+                    onClick={(e) => handleRowClick(e, vi.index)}
                     onMouseEnter={(e) => handleRowEnter(e, row.original)}
                     onMouseMove={(e) => {
                       hoverPosRef.current = { x: e.clientX, y: e.clientY };

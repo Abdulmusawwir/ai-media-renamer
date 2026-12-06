@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -22,11 +23,35 @@ def get_staging() -> dict:
 
 @router.put("/staging", dependencies=[Depends(deps.require_auth)])
 def put_staging(assets: list[dict]) -> dict:
-    """Replace the entire staging list."""
+    """Replace the entire staging list.
+
+    Clients strip ``base64_data`` thumbnails from autosave payloads (they can
+    be hundreds of KB per row); merge-preserve them here by stable identity
+    (asset_id, else case-insensitive original_path) so saves stay small
+    without losing hover previews. The saved set is also written to the
+    staging draft so it survives a backend restart.
+    """
     if not isinstance(assets, list):
         raise HTTPException(status_code=400, detail="assets must be a list")
+    by_id = {r.get("asset_id"): r for r in deps.ACTIVE_STAGING if r.get("asset_id")}
+    by_path = {
+        os.path.normcase(str(r.get("original_path"))): r
+        for r in deps.ACTIVE_STAGING
+        if r.get("original_path")
+    }
+    for asset in assets:
+        if asset.get("base64_data"):
+            continue
+        match = None
+        if asset.get("asset_id") and asset["asset_id"] in by_id:
+            match = by_id[asset["asset_id"]]
+        elif asset.get("original_path"):
+            match = by_path.get(os.path.normcase(str(asset["original_path"])))
+        if match and match.get("base64_data"):
+            asset["base64_data"] = match["base64_data"]
     # Ensure original_path strings are preserved as-is (engine expects str/Path).
     deps.set_active_staging(assets)
+    deps.write_staging_draft()
     return {"count": len(deps.ACTIVE_STAGING)}
 
 
@@ -44,8 +69,6 @@ def bulk_edit(req: StagingBulkRequest) -> dict:
     """
     if not req.selected:
         raise HTTPException(status_code=400, detail="no rows selected")
-    import os
-
     selected = set(req.selected)
     selected_paths = {os.path.normcase(s) for s in selected}
     applied = 0
@@ -108,4 +131,5 @@ def import_staging(req: StagingImportRequest) -> dict:
             }
         )
     deps.set_active_staging(staged)
+    deps.write_staging_draft()
     return {"imported": len(staged), "warnings": warnings}

@@ -23,6 +23,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 import engine
 from server import auth as amr_auth
+from server import deps
 from server import desktop as amr_desktop
 from server import security as amr_security
 from server.routes import register_routes
@@ -246,6 +247,14 @@ def create_app() -> FastAPI:
             env = engine.check_environment() or {}
         except Exception:
             pass
+        # Restore the staging draft left by autosaves so a backend restart
+        # does not silently lose reviewed work (manual sessions unaffected).
+        try:
+            restored = deps.load_staging_draft()
+            if restored:
+                logging.getLogger(__name__).info("restored %d staged asset(s) from draft", restored)
+        except Exception:
+            logging.getLogger(__name__).warning("staging draft restore failed", exc_info=True)
         # One line that answers "is it actually ready?" without guessing from
         # /health (which only proves FastAPI is alive).
         logging.getLogger(__name__).info(
