@@ -35,6 +35,10 @@ Current architectural and UI rules. These are facts for the next session, not su
 - When `/api/environment` says AI is not ready, the app shell shows a prominent banner with a one-click "Set up AI now" action (desktop invokes `run_setup`; browser links to Models).
 - Setup failures are appended to `cache/debug.log`; server crashes are in `logs/llamacpp_server.log`.
 
+- Filled primary/danger buttons use strong colour tokens (`--accent-2` resting / `--accent-strong` hover, `--danger-strong`) so white button text passes AA contrast (5.17:1 / 4.83:1); base `--accent`/`--danger` stay unchanged for text and icons on dark backgrounds, where they pass as text. The same hex values are duplicated in `frontend/tailwind.config.js` — keep the two token systems in sync when changing colours.
+- The sidebar auto-collapses to an icon rail below 1100px (manual toggle overrides for the session only and is not persisted). The supported minimum width is the Tauri window `minWidth` of 960px; there is no narrow-viewport warning banner. Collapsed nav labels stay available to screen readers via `sr-only`.
+- Ctrl+Z never hijacks editable fields (native text undo wins). On the Staging page it restores the last deleted batch (single-level undo, rows re-inserted at captured indexes); elsewhere it does nothing.
+
 ## Repository and release
 
 - `main` is protected by the GitHub ruleset **Protect main**: changes arrive by pull request and the `tests` check must pass.

@@ -4,12 +4,16 @@ Facts on disk, not conversation history. Read this before making changes.
 
 ## Current work
 
-- `main` is the v2.2.6 release line. The latest functional code change is the keep-alive suite; commits since then (including this documentation pass) are docs only. Start navigation at `docs/README.md`.
+- `main` is the v2.2.6 release line. Latest functional changes are the 2026-12-06 ship run: CI documentation checker, `.doc` removal, UI accessibility essentials, and the collapsible sidebar. Start navigation at `docs/README.md`.
 - Version stays **2.2.6**. The release assets were replaced again with this build after installed verification.
-- Task complete: minimal setup window, visible launch, instant sidebar navigation, keep-alive pages, resumable downloads, custom setup title bar, and an in-app startup-error page. Tray Show/Quit confirmed working by the user.
+- Task complete: minimal setup window, visible launch, instant sidebar navigation, keep-alive pages, resumable downloads, custom setup title bar, an in-app startup-error page, the CI documentation checker, `.doc` removal, UI accessibility essentials, and the collapsible sidebar. Tray Show/Quit confirmed working by the user.
 
 ## Completed
 
+- Sidebar collapses to an icon rail below 1100px (manual toggle overrides for the session only, not persisted); the old 1024px narrow-width banner is gone and the 960px Tauri minimum width is supported.
+- Accessibility essentials: filled primary/danger buttons use strong colour tokens (`--accent-2`/`--accent-strong`, `--danger-strong`) so white button text passes AA contrast while base `--accent`/`--danger` remain for text on dark; toasts announce through a polite live region; Setup/Analysis progress tracks carry progressbar semantics; folder-picker file rows are real buttons (disabled when not media); Ctrl+Z never hijacks typing in editable fields and restores the last deleted staging batch (single-level undo with captured indexes).
+- CI documentation checker (`scripts/check_doc_links.py`, Tests workflow step): hard-fails on broken relative links/anchors in tracked docs, undocumented `cli.py` flags, and undocumented `config.json` keys.
+- `.doc` removed from `config.json` and all engine fallback extension lists: legacy Word files now skip as unsupported instead of failing mid-analysis (there is no `.doc` text extractor; `.docx` is unaffected). Recorded as resolved in `audit.md`.
 - Pages are keep-alive: visited pages stay mounted (hidden) with per-page scroll restoration, so switching back preserves state instead of remounting.
 - AI readiness refetches on window focus/visibility, so the banner clears after setup finishes in the other window without a reload.
 - Downloads resume: the `.part` file survives transport failures and continues with a Range request; only checksum failures discard it.
@@ -27,7 +31,7 @@ Facts on disk, not conversation history. Read this before making changes.
 - Confirmation plan derives dependencies and recommended models from the selected use cases; nothing is preselected.
 - Removed the splash window and `src-tauri/splash`; `frontendDist` points at the SPA build and both capabilities include `setup`.
 - Documentation brought to the shipped state: `docs/README.md` now indexes live vs historical docs, and the files under `docs/superpowers/` carry "current implementation" banners (splash removed, in-app `/setup`, visible-on-launch main window, startup-error page) instead of being rewritten. Their bodies remain the v2.2.0 audit trail.
-- Documentation-vs-code audit (2026-12-06): living docs verified against the code (versions, routes, window behaviour, categories/profiles, installer paths) and three factual errors corrected — React version in `prd.md` (18, not 19), the installer bundles the backend/SPA only (llama.cpp is downloaded by setup), and the Node.js requirement in `README_TECH.md` (20+ works; CI tests use 24). No code changed since the keep-alive suite, so the verification table below still describes HEAD.
+- Documentation-vs-code audit (2026-12-06): living docs verified against the code (versions, routes, window behaviour, categories/profiles, installer paths) and three factual errors corrected — React version in `prd.md` (18, not 19), the installer bundles the backend/SPA only (llama.cpp is downloaded by setup), and the Node.js requirement in `README_TECH.md` (20+ works; CI tests use 24). At that time no code had changed since the keep-alive suite (superseded by the ship-run changes above).
 - Earlier in this release line: setup-before-server ordering fix, failure logging to `cache/debug.log`, Phase A/B guided Analysis, session restore by filename, per-file status by full path, and removal of the duplicate PyInstaller install.
 
 ## Verification performed
@@ -38,7 +42,7 @@ Facts on disk, not conversation history. Read this before making changes.
 | Python tests | `python -m pytest -q` | 457 passed, 1 skipped |
 | Version validator | `python scripts/check_versions.py --tag v2.2.6 --latest-json dist/latest.json` | all versions match |
 | TypeScript | `npx tsc --noEmit -p tsconfig.json` | exit 0 |
-| Frontend tests | `npm test` | 8 files, 41 tests passed |
+| Frontend tests | `npm test` | 9 files, 43 tests passed |
 | Frontend build | `npm run build` | passed |
 | Rust format/lint/tests | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (GNU tweaks) | clean / clean / 18 passed |
 | PR checks | every merged PR for this release line (code and docs) | all green, including required `tests` |
@@ -52,7 +56,10 @@ Facts on disk, not conversation history. Read this before making changes.
 | Download resume tests | `pytest tests/test_llamacpp_setup.py` | Range resume and keep-`.part`-on-failure covered |
 | Installed launch + minimal setup | UIA + Playwright over CDP on the installed build | Main window visible immediately on launch (not offscreen); sidebar switches 40–100 ms; `/setup` has no sidebar links or workspace label; 0 console errors |
 
-No E2E suite exists; browser checks were manual Playwright runs. Two blank-window defects were found by installed testing and fixed before the final build: external windows need an explicit navigate after the webview is ready, and the window must be built off the main thread on Windows.
+| Documentation checker | `python scripts/check_doc_links.py` | passed (23 files, 55 links, 23 CLI flags, 44 config keys); broken-link negative case exits 1 |
+| Browser break-it (ship run) | Playwright scripted checks against the backend-served build with AI ready | 14/14 passed including picker keyboard add, staging Delete/Ctrl+Z restore, and Settings typing undo; screenshots reviewed at 1440px and 960px widths |
+
+No automated E2E suite exists; browser checks are manual/scripted Playwright runs (the ship-run script was a throwaway, not committed). Two blank-window defects were found by installed testing and fixed before the final build: external windows need an explicit navigate after the webview is ready, and the window must be built off the main thread on Windows.
 
 ## Pending / uncommitted
 
@@ -71,6 +78,10 @@ No E2E suite exists; browser checks were manual Playwright runs. Two blank-windo
 - Session restore returns staged assets and an asset count only — not the AI profile or settings.
 - Because the version stays 2.2.6, existing installs do not auto-update; users must reinstall manually.
 - Setup failures are in `cache\debug.log` and `logs\llamacpp_server.log`; the in-app page shows streamed progress events.
+- `.doc` files now skip as unsupported by design (removed 2026-12-06; there is no `.doc` extractor). Do not re-add the extension without adding extraction.
+- Sidebar collapse is session-only: the manual toggle does not persist across restarts, and auto-collapse re-applies below 1100px on each launch.
+- The published v2.2.6 release assets still contain the pre-ship-run build; the ship run merged to `main` only (no asset replacement), so existing installs receive these changes only at the next release/replacement decision.
+- Deferred optional UI work from the ship audit (not done): in-app confirmation dialog (Settings still uses `window.confirm` for the one busy-update warning), shortcuts help popover, persisted window geometry, and splitting the `Analysis.tsx`/`Staging.tsx` monoliths. A lawyer review of the Community License is likewise optional before enforcement reliance.
 
 ## Release checklist (docs)
 

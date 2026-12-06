@@ -20,7 +20,7 @@ export default function Toaster() {
   const dismiss = useStore((s) => s.dismissToast);
 
   return (
-    <div className="fixed top-4 right-4 z-50 flex flex-col gap-2 w-80 max-w-[90vw]">
+    <div aria-live="polite" className="fixed top-4 right-4 z-50 flex flex-col gap-2 w-80 max-w-[90vw]">
       <AnimatePresence initial={false}>
         {toasts.map((t) => {
           const Icon = ICONS[t.kind];

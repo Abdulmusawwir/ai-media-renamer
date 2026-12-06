@@ -280,7 +280,7 @@ Compatible with **DaVinci Resolve** and **Adobe Premiere Pro**.
 - **`preview`** — `image_max_edge` (1024), `video_grid_scale` (300), `extraction_workers` (0 = CPU count)
 - **`naming`** — `case_style` (`title_case`), `max_filename_chars` (0 = unlimited), `sort_folders` (`true`)
 - **`naming_templates`** — `default`/`short` = `{topic}_{description}`, `editorial` = `{date}_{topic}`; supports `{category}`, `{topic}`, `{description}`, `{date}`
-- **`video_extensions`** / `image_extensions` / `document_extensions` / `audio_extensions` — Configurable file type lists (10 / 10 / 9 / 12)
+- **`video_extensions`** / `image_extensions` / `document_extensions` / `audio_extensions` — Configurable file type lists (10 / 10 / 8 / 12)
 - **`server`** — `lan_expose` (default `false`); optional `cors_origins` (list) overrides the default CORS allow-list. Setting `AMR_AUTH_ENABLED=1` requires a bearer token from `/api/auth/token` on all `/api/*` routes (reads and writes), and `AMR_RATE_LIMIT` enables per-IP rate limiting.
 - **`logging`** — Log directory, file rotation (5 MB × 3 backups), max upload size (10 GB), `redact_paths` (default `true`)
 

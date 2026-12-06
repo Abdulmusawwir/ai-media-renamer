@@ -319,7 +319,14 @@ export default function Setup() {
             {status.running ? <Spinner size={16} /> : <Check size={16} className="text-ok" />}
             {status.label || "Preparing setup…"}
           </div>
-          <div className="h-2 w-full overflow-hidden rounded-full bg-bg-elev-2">
+          <div
+            className="h-2 w-full overflow-hidden rounded-full bg-bg-elev-2"
+            role="progressbar"
+            aria-label="Setup progress"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.min(100, Math.max(0, Math.round(status.progress)))}
+          >
             <motion.div
               className="h-full bg-accent"
               animate={{ width: `${status.progress}%` }}
