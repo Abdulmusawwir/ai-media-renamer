@@ -4,9 +4,9 @@ Facts on disk, not conversation history. Read this before making changes.
 
 ## Current work
 
-- Active branch: `fix/keepalive-resume-suite` (local; **not pushed**), based on `main` at `6ec9c8c` plus handover docs.
-- Version stays **2.2.6**. The currently published installer does not yet contain this branch's keep-alive pages, resumable downloads, custom setup title bar, or startup-error page.
-- Task: the five follow-up improvements — keep-alive pages, AI status refresh on focus, resumable downloads, custom setup title bar, and an in-app startup-error page.
+- `main` clean. Latest code change: `17bb627` (keep-alive suite).
+- Version stays **2.2.6**. The release assets were replaced again with this build after installed verification.
+- Task complete: minimal setup window, visible launch, instant sidebar navigation, keep-alive pages, resumable downloads, custom setup title bar, and an in-app startup-error page. Tray Show/Quit confirmed working by the user.
 
 ## Completed
 
@@ -54,11 +54,10 @@ No E2E suite exists; browser checks were manual Playwright runs. Two blank-windo
 
 ## Pending / uncommitted
 
-- Working tree on `fix/keepalive-resume-suite` at the end of the build stage; commit locally after the verification gate.
+- None. Working tree clean on `main` apart from this handover update.
 
 ## Waiting on the user
 
-- Approval to push, merge and replace the v2.2.6 assets again with this suite.
 - Clean-machine first-run wizard with an empty `%APPDATA%\ai-media-renamer` and no network cache.
 - Any future push, merge or release needs a new explicit yes. Version stays 2.2.6.
 
@@ -73,4 +72,4 @@ No E2E suite exists; browser checks were manual Playwright runs. Two blank-windo
 
 ## Git state to inspect first
 
-`git status -sb` and `git log --oneline -15`. Expect the sidebar-preload commits on top of `c03eb22`.
+`git status -sb` and `git log --oneline -15`. Expect `17bb627` plus this handover commit on `main`.
