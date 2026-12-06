@@ -190,6 +190,8 @@ export interface BrowseResponse {
   total_files?: number;
   /** True when `limit` cut the lists short — use `q` to search the rest. */
   truncated?: boolean;
+  /** True when a recursive search hit the scanned-entries cap. */
+  scanned_capped?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -216,14 +218,34 @@ export function putConfig(patch: Json): Promise<Json> {
 
 export function browseFolder(
   path?: string,
-  opts?: { limit?: number; q?: string },
+  opts?: { limit?: number; q?: string; offset?: number; recursive?: boolean },
 ): Promise<BrowseResponse> {
   const params = new URLSearchParams();
   if (path) params.set("path", path);
   if (opts?.limit !== undefined) params.set("limit", String(opts.limit));
   if (opts?.q) params.set("q", opts.q);
+  if (opts?.offset !== undefined) params.set("offset", String(opts.offset));
+  if (opts?.recursive) params.set("recursive", "true");
   const qs = params.toString();
   return request<BrowseResponse>("GET", qs ? `/api/browse?${qs}` : "/api/browse");
+}
+
+export interface DiagnosticsResponse {
+  version: string;
+  environment: EnvironmentResponse & Record<string, unknown>;
+  config: Json;
+  disk_free_bytes: number | null;
+  recent_logs: { file: string; lines: string[] }[];
+}
+
+export function getDiagnostics(): Promise<DiagnosticsResponse> {
+  return request<DiagnosticsResponse>("GET", "/api/diagnostics");
+}
+
+export function getThumbnail(path: string): Promise<{ path: string; base64_data: string }> {
+  return request<{ path: string; base64_data: string }>("POST", "/api/assets/thumbnail", {
+    path,
+  });
 }
 
 export function getStaging(includeThumbs = false): Promise<StagingList> {
@@ -403,6 +425,7 @@ export interface SetupPlan {
   needs: string[];
   recommendations: Record<string, string>;
   installed: Record<string, boolean>;
+  disk_free_bytes?: number | null;
 }
 
 export interface SetupEvent {

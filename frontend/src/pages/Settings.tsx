@@ -4,7 +4,7 @@ import { Save, RefreshCw, Cpu, Sparkles, FolderOpen, FileText, Download, Externa
 import { useConfig, usePutConfig } from "../hooks/api";
 import { useStore, useToast } from "../store";
 import { Skeleton } from "../components/Skeleton";
-import type { Json } from "../api/client";
+import { getDiagnostics, type Json } from "../api/client";
 import { desktop, isDesktop } from "../desktop";
 import { formatUpdateError } from "../desktop/updateErrors";
 import { Tooltip } from "../components/Tooltip";
@@ -419,6 +419,20 @@ export default function Settings() {
             </button>
             <button className="ui-btn ui-btn-secondary" onClick={reload}>
               <RefreshCw size={14} /> Reload
+            </button>
+            <button
+              className="ui-btn ui-btn-secondary"
+              onClick={async () => {
+                try {
+                  const data = await getDiagnostics();
+                  await navigator.clipboard.writeText(JSON.stringify(data, null, 2));
+                  toast.success("Diagnostics copied - paste it into your bug report.");
+                } catch (err) {
+                  toast.error(`Could not copy diagnostics: ${String(err)}`);
+                }
+              }}
+            >
+              Copy diagnostics
             </button>
             {dirty && (
               <span className="text-xs text-warn">Unsaved changes</span>

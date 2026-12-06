@@ -28,7 +28,7 @@ import {
   ArrowRight,
   Layers,
 } from "lucide-react";
-import { type StagedAsset } from "../api/client";
+import { getThumbnail, type StagedAsset } from "../api/client";
 import {
   useStaging,
   useBulkUpdateStaging,
@@ -258,6 +258,8 @@ export default function Staging() {
   const [hoverThumbSrc, setHoverThumbSrc] = useState<string | null>(null);
   const hoverThumbRef = useRef<HTMLDivElement>(null);
   const hoverPosRef = useRef({ x: 0, y: 0 });
+  const thumbCacheRef = useRef(new Map<string, string>());
+  const hoverPathRef = useRef<string | null>(null);
   // Keyboard grid state (row-level roving tabindex; see focusVisibleRow).
   // The ref mirrors the state so memoized column cells read the CURRENT
   // active row at render time without recreating column definitions.
@@ -674,15 +676,32 @@ export default function Staging() {
     }
   }, [visibleRows, activeVisibleIndex]);
 
-  const handleRowEnter = (
-    e: React.MouseEvent,
-    asset: StagedAsset
-  ) => {
+  const handleRowEnter = (e: React.MouseEvent, asset: StagedAsset) => {
+    hoverPosRef.current = { x: e.clientX, y: e.clientY };
+    hoverPathRef.current = asset.original_path || null;
     const src = asset.base64_data ?? (asset as { thumbnail?: string }).thumbnail;
     if (typeof src === "string" && src.startsWith("data:image")) {
-      hoverPosRef.current = { x: e.clientX, y: e.clientY };
       setHoverThumbSrc(src);
+      return;
     }
+    // Thumb-less rows (draft-restored, CSV imports): regenerate on demand.
+    const path = asset.original_path;
+    if (!path) return;
+    if (thumbCacheRef.current.has(path)) {
+      const cached = thumbCacheRef.current.get(path) ?? "";
+      if (cached) setHoverThumbSrc(cached);
+      return;
+    }
+    void getThumbnail(path)
+      .then((res) => {
+        thumbCacheRef.current.set(path, res.base64_data);
+        if (res.base64_data && hoverPathRef.current === path) {
+          setHoverThumbSrc(res.base64_data);
+        }
+      })
+      .catch(() => {
+        /* no preview available for this file - hover simply shows nothing */
+      });
   };
 
   const performDelete = useCallback(
@@ -1228,7 +1247,10 @@ export default function Staging() {
                         el.style.top = `${Math.min(e.clientY + 12, window.innerHeight - 200)}px`;
                       }
                     }}
-                    onMouseLeave={() => setHoverThumbSrc(null)}
+                    onMouseLeave={() => {
+                      hoverPathRef.current = null;
+                      setHoverThumbSrc(null);
+                    }}
                   >
                     {row.getVisibleCells().map((cell) => (
                       <td key={cell.id} className="px-3 py-1.5 align-top">

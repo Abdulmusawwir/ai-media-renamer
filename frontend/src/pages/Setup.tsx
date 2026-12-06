@@ -324,6 +324,26 @@ export default function Setup() {
               "A text model is about 2.1 GB. "}
             Downloads use the local AI server and stay on this machine.
           </p>
+          {plan?.disk_free_bytes != null &&
+            plan.disk_free_bytes <
+              selectedNeeds.reduce(
+                (sum, need) =>
+                  sum +
+                  (need === "vision_model"
+                    ? 5.4e9
+                    : need === "text_model"
+                      ? 2.1e9
+                      : need === "llamacpp"
+                        ? 0.3e9
+                        : 0),
+                0,
+              ) && (
+              <p className="text-sm text-warn" role="alert">
+                Only {(plan.disk_free_bytes / 1e9).toFixed(1)} GB free on this drive - this
+                download needs more than that. Free up space first, or downloads will fail
+                part-way (they can resume).
+              </p>
+            )}
           <div className="flex flex-wrap justify-end gap-2">
             <button className="ui-btn ui-btn-secondary" onClick={() => setPhase("select")}>
               Change selection

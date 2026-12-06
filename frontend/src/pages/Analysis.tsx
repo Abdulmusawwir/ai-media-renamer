@@ -1,5 +1,5 @@
 import { PageHeader } from "../components/PageHeader";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useDropzone } from "react-dropzone";
 import { motion } from "framer-motion";
@@ -237,6 +237,18 @@ export default function Analysis() {
       });
   }, [setStaged]);
   const envQuery = useEnvironment();
+  // File-kind classification from the SAME config extension lists the
+  // engine uses (no duplicated hard-coded lists).
+  const classifyFile = (path: string): "visual" | "audio" | "spreadsheet" | "document" => {
+    const m = path.toLowerCase().match(/(\.[a-z0-9]+)$/);
+    const ext = m ? m[1] : "";
+    const setOf = (key: string) =>
+      new Set(((config?.[key] as string[]) ?? []).map((e) => String(e).toLowerCase()));
+    if (setOf("video_extensions").has(ext) || setOf("image_extensions").has(ext)) return "visual";
+    if (setOf("audio_extensions").has(ext)) return "audio";
+    if (ext === ".xlsx" || ext === ".csv") return "spreadsheet";
+    return "document";
+  };
   const [profile, setProfile] = useState<string>(() => {
     try {
       return localStorage.getItem("amr:analysis-profile") ?? "";
@@ -601,7 +613,12 @@ export default function Analysis() {
     if (envQuery.isLoading || !env) return "Checking that AI is ready…";
     if (!env.ffmpeg || !env.exiftool) return "Missing media tools (FFmpeg / ExifTool).";
     if (!env.llamacpp_running) return "AI server isn't running.";
-    if (!env.model_available) return "No AI model downloaded yet.";
+    // Profile-aware model gate: visual files need a vision model; a
+    // text-only run (documents/spreadsheets/audio) can use a text model.
+    const needsVision = runFiles.some((f) => classifyFile(f) === "visual");
+    if (needsVision && !env.model_available) return "No AI model downloaded yet.";
+    if (!needsVision && runFiles.length > 0 && !env.model_available && !env.text_model_available)
+      return "No AI model downloaded yet.";
     if (runFiles.length === 0) return "Add files to run analysis.";
     return null;
   };
@@ -694,6 +711,28 @@ export default function Analysis() {
     window.addEventListener("amr:run-analysis", handler);
     return () => window.removeEventListener("amr:run-analysis", handler);
   }, [runAnalysis]);
+
+  const profileSummary = useMemo(() => {
+    if (!files.length) return null;
+    const auto = autoRouteEnabled(config as Record<string, unknown> | null);
+    const counts = new Map<string, number>();
+    for (const f of files) {
+      const kind = classifyFile(f);
+      const key = !auto
+        ? activeProfile
+        : kind === "visual"
+          ? activeProfile
+          : kind === "audio"
+            ? "audio_naming"
+            : kind === "spreadsheet"
+              ? "spreadsheet_naming"
+              : "document_naming";
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .map(([key, n]) => `${options.find((o) => o.value === key)?.label ?? key} (${n})`)
+      .join(" · ");
+  }, [files, config, activeProfile, options]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pct =
     progress.total > 0
@@ -1164,9 +1203,15 @@ export default function Analysis() {
       </div>
       {!progress.running && !runBlockReason && (
         <p className="text-xs text-text-dim">
-          Profile: {options.find((o) => o.value === activeProfile)?.label ?? activeProfile} ·
-          Auto-routing by type{" "}
-          {autoRouteEnabled(config as Record<string, unknown> | null) ? "on" : "off"}
+          {profileSummary ? (
+            <>Profiles: {profileSummary}</>
+          ) : (
+            <>
+              Profile: {options.find((o) => o.value === activeProfile)?.label ?? activeProfile} ·
+              Auto-routing by type{" "}
+              {autoRouteEnabled(config as Record<string, unknown> | null) ? "on" : "off"}
+            </>
+          )}
         </p>
       )}
       {runBlockReason && !progress.running && (

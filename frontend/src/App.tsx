@@ -172,6 +172,24 @@ export default function App() {
   // minimum stays usable. A manual toggle overrides the auto state for
   // this session only.
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+
+  // Silent one-shot update check shortly after launch (desktop only).
+  // Failures stay silent - Settings remains the place for detailed errors.
+  useEffect(() => {
+    if (!isDesktop) return;
+    const timer = window.setTimeout(() => {
+      desktop
+        .checkForUpdate()
+        .then((u) => {
+          if (u) {
+            toast.info(`Update ${u.version} is available - open Settings to install it.`);
+          }
+        })
+        .catch(() => undefined);
+    }, 4000);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const shortcutsButtonRef = useRef<HTMLButtonElement>(null);
   const sidebarManual = useRef(false);
