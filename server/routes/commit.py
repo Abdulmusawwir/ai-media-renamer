@@ -26,22 +26,6 @@ _VIDEO_TAGS = [
 _OTHER_TAGS = ["EXIF:XPTitle", "EXIF:XPKeywords", "Description", "Comment", "Keywords"]
 
 
-def _prepare_assets(assets: list[dict]) -> list[dict]:
-    """Return staging assets with ``original_path`` coerced to a Path.
-
-    The in-memory staging keeps ``original_path`` as a string for JSON
-    safety; the engine commit functions require a ``Path`` with ``.suffix``.
-    """
-    prepared = []
-    for a in assets:
-        asset = dict(a)
-        op = a.get("original_path")
-        if op:
-            asset["original_path"] = Path(op)
-        prepared.append(asset)
-    return prepared
-
-
 def _injected_tags(original_path: Path) -> list[str]:
     """Return the metadata keys the commit pipeline writes for this file type."""
     tags = list(_XMP_TAGS)
@@ -70,30 +54,74 @@ def _destination_groups(
     return groups
 
 
+def _row_matches(asset: dict, row: dict) -> bool:
+    """Match a request asset to an active-staging row by stable identity."""
+    asset_id = asset.get("asset_id")
+    if asset_id and row.get("asset_id") == asset_id:
+        return True
+    op = asset.get("original_path")
+    row_op = row.get("original_path")
+    if op and row_op:
+        import os
+
+        return os.path.normcase(str(op)) == os.path.normcase(str(row_op))
+    # Legacy fallback only when neither row carries path or id.
+    if not op and not asset_id and not row_op and not row.get("asset_id"):
+        return asset.get("original_name") == row.get("original_name")
+    return False
+
+
 @router.post("/commit", dependencies=[Depends(deps.require_auth)])
 def commit(req: CommitRequest) -> dict:
     """Commit the provided (or active) staging set.
 
     With ``target_dir`` the files are moved into that directory; without
     one they are renamed in place inside their original folders.
+
+    Response keeps the legacy ``results`` strings for compatibility and adds
+    structured per-asset ``assets`` entries (status committed /
+    moved_metadata_failed / failed, new_path, error), counts, and batch_id.
+    Every file actually moved - including metadata failures - is written to
+    the undo log so rollback can restore it.
     """
+    if deps.commit_running():
+        raise HTTPException(status_code=409, detail="commit already running")
     assets = req.assets if req.assets else deps.ACTIVE_STAGING
     if not assets:
         raise HTTPException(status_code=400, detail="no assets to commit")
 
-    prepared = _prepare_assets(assets)
-    groups = _destination_groups(prepared, req.target_dir)
-    ordered_results: list[str | Path | None] = [None] * len(prepared)
-    undo_records: list[dict] = []
+    # Validate paths up front: a path-less row is a per-row failure, not a
+    # whole-request 500 from the grouping step.
+    structured: list[dict | None] = [None] * len(assets)
+    valid_positions: dict[int, int] = {}  # original index -> valid-list index
+    valid_assets: list[dict] = []
+    for i, a in enumerate(assets):
+        op = a.get("original_path")
+        if not op:
+            structured[i] = {
+                "status": "failed",
+                "new_path": None,
+                "error": "missing original_path (path-less staging row cannot be committed)",
+            }
+            continue
+        prepared = dict(a)
+        prepared["original_path"] = Path(op)
+        valid_positions[i] = len(valid_assets)
+        valid_assets.append(prepared)
 
-    exif = engine.ExifToolSession()
+    undo_records: list[dict] = []
+    group_target_by_valid: dict[int, Path] = {}
+    exif = None
     deps.set_commit_running(True)
     try:
+        if valid_assets:
+            exif = engine.ExifToolSession()
+        groups = _destination_groups(valid_assets, req.target_dir)
         for group_target, indexes in groups.items():
             target = group_target.resolve()
             target.mkdir(parents=True, exist_ok=True)
-            batch = [prepared[i] for i in indexes]
-            results = engine.execute_commit_batch(
+            batch = [valid_assets[j] for j in indexes]
+            results = engine._execute_commit_batch_structured(
                 batch,
                 target,
                 req.sort_folders,
@@ -101,61 +129,108 @@ def commit(req: CommitRequest) -> dict:
                 skip_rename=req.skip_rename,
                 skip_metadata=req.skip_metadata,
             )
-            for index, result in zip(indexes, results):
-                ordered_results[index] = result
-                result_text = str(result)
-                if result_text.startswith("ERROR:"):
+            for vi, result in zip(indexes, results):
+                structured_valid = dict(result)
+                structured_valid.pop("moved", None)
+                new_path = result.get("new_path")
+                if new_path is not None:
+                    new_path = Path(new_path)
+                    if not new_path.is_absolute():
+                        new_path = target / new_path
+                    structured_valid["new_path"] = new_path
+                    group_target_by_valid[vi] = target
+                # Map back to the original asset index.
+                orig_index = next(i for i, v in valid_positions.items() if v == vi)
+                structured[orig_index] = structured_valid
+                if result["status"] == "failed":
                     continue
-                new_path = Path(result_text)
-                if not new_path.is_absolute():
-                    new_path = target / new_path
-                asset = prepared[index]
+                asset = valid_assets[vi]
                 undo_records.append(
                     {
                         "original_path": str(asset["original_path"]),
-                        "new_path": str(new_path.resolve()),
+                        "new_path": str(Path(result["new_path"]).resolve()),
                         "original_name": asset.get("original_name") or asset["original_path"].name,
                         "new_name": asset.get("staged_name", ""),
                         "category": asset.get("category", ""),
                         "tags": asset.get("tags", []),
                         "injected_tags": [] if req.skip_metadata else _injected_tags(asset["original_path"]),
+                        "completed": False,
                     }
                 )
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"commit failed: {exc}")
     finally:
         deps.set_commit_running(False)
-        try:
-            exif.close()
-        except Exception:
-            pass
+        if exif is not None:
+            try:
+                exif.close()
+            except Exception:
+                pass
 
+    batch_id = None
     if undo_records:
-        engine.log_commit_batch(str(uuid.uuid4())[:12], str(req.target_dir or ""), undo_records)
+        batch_id = str(uuid.uuid4())[:12]
+        engine.log_commit_batch(batch_id, str(req.target_dir or ""), undo_records)
 
-    result_strings = [
-        str(r) if r is not None else "ERROR:asset was not committed"
-        for r in ordered_results
-    ]
-
-    # Reflect commit results back into the active staging set.
-    for asset, res in zip(assets, result_strings):
-        if res.startswith("ERROR:"):
-            asset["commit_status"] = "failed"
-            asset["commit_error"] = res[len("ERROR:") :]
+    # Legacy result strings, aligned with the request order.
+    result_strings: list[str] = []
+    for i, result in enumerate(structured):
+        assert result is not None
+        if result["status"] == "committed":
+            new_path = Path(result["new_path"])
+            if req.skip_rename:
+                result_strings.append(str(new_path))
+            else:
+                vi = valid_positions.get(i)
+                result_strings.append(str(new_path.relative_to(group_target_by_valid[vi])))
         else:
-            asset["commit_status"] = "committed"
-            asset["committed_path"] = res
+            result_strings.append(f"ERROR:{result['error']}")
 
-    committed = sum(1 for res in result_strings if not res.startswith("ERROR:"))
-    return {"committed": committed, "results": result_strings}
+    # Reflect results onto the real active staging rows (matched by stable
+    # identity), not onto the request copies - otherwise the UI refetch
+    # loses every status this commit just produced.
+    for asset, result in zip(assets, structured):
+        assert result is not None
+        for row in deps.ACTIVE_STAGING:
+            if _row_matches(asset, row):
+                row["commit_status"] = result["status"]
+                if result["status"] == "committed":
+                    row.pop("commit_error", None)
+                    row["committed_path"] = str(result["new_path"])
+                elif result["status"] == "moved_metadata_failed":
+                    row["commit_error"] = result["error"]
+                    row["committed_path"] = str(result["new_path"])
+                else:
+                    row["commit_error"] = result["error"]
+                break
+
+    committed = sum(1 for r in structured if r and r["status"] == "committed")
+    moved_metadata_failed = sum(1 for r in structured if r and r["status"] == "moved_metadata_failed")
+    failed = sum(1 for r in structured if r and r["status"] == "failed")
+    return {
+        "committed": committed,
+        "moved_metadata_failed": moved_metadata_failed,
+        "failed": failed,
+        "batch_id": batch_id,
+        "results": result_strings,
+        "assets": [
+            {
+                "status": r["status"],
+                "new_path": str(r["new_path"]) if r.get("new_path") is not None else None,
+                "error": r.get("error"),
+            }
+            for r in structured
+        ],
+    }
 
 
 @router.post("/rollback", dependencies=[Depends(deps.require_auth)])
 def rollback(req: RollbackRequest | None = None) -> dict:
-    """Roll back the most recent commit batch."""
+    """Roll back a commit batch (the most recent, or ``batch_id`` if given)."""
     try:
-        result = engine.rollback_last_batch()
+        result = engine.rollback_last_batch(batch_id=req.batch_id if req else None)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"rollback failed: {exc}")
     return result

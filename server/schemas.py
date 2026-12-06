@@ -63,7 +63,9 @@ class SetupStartRequest(BaseModel):
 
 
 class RollbackRequest(BaseModel):
-    """Rollback request — no fields; body is optional."""
+    """Rollback request — body is optional; batch_id targets a specific batch."""
+
+    batch_id: str | None = None
 
 
 class SessionCreateRequest(BaseModel):

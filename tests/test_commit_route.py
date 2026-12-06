@@ -116,6 +116,160 @@ def test_rollback_restores_in_place_commit(client, tmp_path: Path):
     assert not (a_dir / "clip_two.mp4").exists()
 
 
+class _FailBadExifToolSession:
+    """ExifTool fake failing only the batch entry for Bad.mp4 (by new name)."""
+
+    def execute(self, _args):
+        return ""
+
+    def execute_batch(self, args_list):
+        out = []
+        for args in args_list:
+            path = str(args[-1]) if args else ""
+            out.append("Error: simulated metadata failure" if "bad_new" in path else "")
+        return out
+
+    def close(self):
+        pass
+
+
+def test_metadata_failed_file_is_logged_and_rollback_restores_both(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(engine, "ExifToolSession", lambda: _FailBadExifToolSession())
+    monkeypatch.setattr(engine, "UNDO_DIR", tmp_path / "undo")
+    monkeypatch.setattr(engine, "UNDO_LOG_FILE", tmp_path / "undo" / "undo.jsonl")
+    client = TestClient(app)
+    a_dir = tmp_path / "a"
+    good = _file(a_dir / "Good.mp4")
+    bad = _file(a_dir / "Bad.mp4")
+
+    res = client.post(
+        "/api/commit",
+        json={
+            "assets": [_asset(good, "good_new"), _asset(bad, "bad_new")],
+            "sort_folders": False,
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    # Structured per-file truth alongside legacy results strings.
+    assert body["committed"] == 1
+    assert body["moved_metadata_failed"] == 1
+    statuses = {a["status"] for a in body["assets"]}
+    assert statuses == {"committed", "moved_metadata_failed"}
+    assert body.get("batch_id")
+    # Both files moved; both must be in the undo log.
+    assert (a_dir / "good_new.mp4").exists()
+    assert (a_dir / "bad_new.mp4").exists()
+    batches = engine.list_undo_batches()
+    assert len(batches[0]["records"]) == 2
+
+    rb = client.post("/api/rollback", json={"batch_id": body["batch_id"]})
+    assert rb.json()["ok"] is True
+    assert rb.json()["restored"] == 2
+    assert good.exists() and bad.exists()
+    assert not (a_dir / "good_new.mp4").exists()
+    assert not (a_dir / "bad_new.mp4").exists()
+
+
+def test_rollback_does_not_overwrite_recreated_original(client, tmp_path: Path):
+    a_dir = tmp_path / "a"
+    clip = _file(a_dir / "clip.mp4")
+    clip.write_bytes(b"original")
+    client.post(
+        "/api/commit",
+        json={"assets": [_asset(clip, "clip_two")], "sort_folders": False, "skip_metadata": True},
+    )
+    clip.write_bytes(b"sentinel-recreated")
+    res = client.post("/api/rollback")
+    assert res.status_code == 200
+    assert clip.read_bytes() == b"sentinel-recreated"  # never overwritten
+    restored_elsewhere = [p for p in a_dir.iterdir() if p.name.startswith("clip_1")]
+    assert restored_elsewhere and restored_elsewhere[0].read_bytes() == b"original"
+
+
+def test_partial_rollback_retry_clears_batch(client, tmp_path: Path):
+    a_dir = tmp_path / "a"
+    one = _file(a_dir / "one.mp4")
+    two = _file(a_dir / "two.mp4")
+    client.post(
+        "/api/commit",
+        json={
+            "assets": [_asset(one, "one_new"), _asset(two, "two_new")],
+            "sort_folders": False,
+            "skip_metadata": True,
+        },
+    )
+    (a_dir / "two_new.mp4").unlink()
+    first = client.post("/api/rollback").json()
+    assert first["ok"] is False and first["restored"] == 1 and first["failed"] == 1
+    # Recreate the missing committed file at its new path and retry.
+    (a_dir / "two_new.mp4").write_bytes(b"\x00" * 32)
+    second = client.post("/api/rollback").json()
+    assert second["ok"] is True and second["failed"] == 0
+    assert one.exists() and two.exists()
+    third = client.post("/api/rollback").json()
+    assert third["ok"] is False  # batch consumed, clear message path
+
+
+def test_pathless_row_is_per_row_error_not_500(client, tmp_path: Path):
+    a_dir = tmp_path / "a"
+    clip = _file(a_dir / "clip.mp4")
+    res = client.post(
+        "/api/commit",
+        json={
+            "assets": [
+                _asset(clip, "clip_two"),
+                {"original_name": "ghost.mp4", "original_path": "", "staged_name": "ghost_new",
+                 "category": "clips", "tags": []},
+            ],
+            "sort_folders": False,
+            "skip_metadata": True,
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["committed"] == 1
+    assert body["assets"][1]["status"] == "failed"
+    assert (a_dir / "clip_two.mp4").exists()
+
+
+def test_commit_status_reflected_in_staging(client, tmp_path: Path):
+    from server import deps
+
+    previous = list(deps.ACTIVE_STAGING)
+    try:
+        a_dir = tmp_path / "a"
+        clip = _file(a_dir / "clip.mp4")
+        asset = _asset(clip, "clip_two")
+        assert client.put("/api/staging", json=[asset]).status_code == 200
+        res = client.post(
+            "/api/commit",
+            json={"assets": [asset], "sort_folders": False, "skip_metadata": True},
+        )
+        assert res.status_code == 200
+        staged = client.get("/api/staging").json()["assets"]
+        assert staged[0]["commit_status"] == "committed"
+    finally:
+        deps.set_active_staging(previous)
+
+
+def test_concurrent_commit_rejected(client, tmp_path: Path):
+    from server import deps
+
+    a_dir = tmp_path / "a"
+    clip = _file(a_dir / "clip.mp4")
+    deps.set_commit_running(True)
+    try:
+        res = client.post(
+            "/api/commit",
+            json={"assets": [_asset(clip, "clip_two")], "sort_folders": False, "skip_metadata": True},
+        )
+        assert res.status_code == 409
+        assert clip.exists()  # untouched
+    finally:
+        deps.set_commit_running(False)
+
+
 def test_commit_with_explicit_target_dir(client, tmp_path: Path):
     a_dir = tmp_path / "a"
     out_dir = tmp_path / "out"

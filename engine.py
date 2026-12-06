@@ -2529,14 +2529,14 @@ def _commit_move(old_path: Path, final_folder: Path, base_stem: str, suffix: str
         counter += 1
 
 
-def execute_commit(
+def _execute_commit_structured(
     asset: dict[str, Any],
     target_dir: Path,
     sort_into_folders: bool,
     exiftool_session: Any,
     skip_rename: bool = False,
     skip_metadata: bool = False,
-) -> str | Path:
+) -> dict[str, Any]:
     """Rename/move a staged asset to the target directory and write metadata.
 
     Routes metadata writing by format: ExifTool for images/video/PDF,
@@ -2564,31 +2564,66 @@ def execute_commit(
             target_file = _commit_move(old_path, final_folder, old_path.stem, old_path.suffix, skip_rename=True)
         else:
             target_file = _commit_move(old_path, final_folder, safe_name, suffix, skip_rename=False)
+    except Exception as e:
+        return {"status": "failed", "new_path": None, "error": str(e), "moved": False}
 
-        args = _build_commit_args(asset, target_file)
-        if not skip_metadata:
+    # The file has moved from here on: metadata failures must report the new
+    # location so callers can still undo the move (Phase 1 structured results).
+    if not skip_metadata:
+        try:
+            args = _build_commit_args(asset, target_file)
             if args:
                 output = exiftool_session.execute(args)
                 if _exiftool_output_has_error(output):
-                    return f"ERROR:ExifTool metadata write failed for {target_file.name}"
+                    return {
+                        "status": "moved_metadata_failed",
+                        "new_path": target_file,
+                        "error": f"ExifTool metadata write failed for {target_file.name}",
+                        "moved": True,
+                    }
             else:
                 _write_document_metadata(target_file, asset)
+        except Exception as e:
+            return {
+                "status": "moved_metadata_failed",
+                "new_path": target_file,
+                "error": str(e),
+                "moved": True,
+            }
 
-        if skip_rename:
-            return target_file
-        return target_file.relative_to(target_dir)
-    except Exception as e:
-        return f"ERROR:{e}"
+    return {"status": "committed", "new_path": target_file, "error": None, "moved": True}
 
 
-def execute_commit_batch(
+def execute_commit(
+    asset: dict[str, Any],
+    target_dir: Path,
+    sort_into_folders: bool,
+    exiftool_session: Any,
+    skip_rename: bool = False,
+    skip_metadata: bool = False,
+) -> str | Path:
+    """Legacy (CLI) wrapper: structured single commit mapped to the old
+    relative-path / 'ERROR:<message>' string contract."""
+    result = _execute_commit_structured(
+        asset, target_dir, sort_into_folders, exiftool_session,
+        skip_rename=skip_rename, skip_metadata=skip_metadata,
+    )
+    if result["status"] in ("failed", "moved_metadata_failed"):
+        return f"ERROR:{result['error']}"
+    target_file = result["new_path"]
+    if skip_rename:
+        return target_file
+    return target_file.relative_to(target_dir)
+
+
+def _execute_commit_batch_structured(
     assets: list[dict[str, Any]],
     target_dir: Path,
     sort_into_folders: bool,
     exiftool_session: Any,
     skip_rename: bool = False,
     skip_metadata: bool = False,
-) -> list[str | Path]:
+) -> list[dict[str, Any]]:
     """Commit multiple assets in a batch with a single ExifTool IPC call.
 
     Performs file moves/copies, then sends all metadata writes in one
@@ -2621,7 +2656,7 @@ def execute_commit_batch(
                 target_file = _commit_move(old_path, final_folder, safe_name, suffix, skip_rename=False)
             prepared.append((index, asset, target_file))
         except Exception as exc:
-            results[index] = f"ERROR:{exc}"
+            results[index] = {"status": "failed", "new_path": None, "error": str(exc), "moved": False}
 
     all_args = [_build_commit_args(asset, tf) for _, asset, tf in prepared]
     if not skip_metadata:
@@ -2630,25 +2665,74 @@ def execute_commit_batch(
             if file_args:
                 files_with_args.append((index, asset, tf))
             else:
-                _write_document_metadata(tf, asset)
+                # Document writers bypass ExifTool; wrap per file so one
+                # failure cannot abort the batch after moves (audit R7).
+                try:
+                    _write_document_metadata(tf, asset)
+                    results[index] = {"status": "committed", "new_path": tf, "error": None, "moved": True}
+                except Exception as exc:
+                    results[index] = {
+                        "status": "moved_metadata_failed",
+                        "new_path": tf,
+                        "error": str(exc),
+                        "moved": True,
+                    }
         if files_with_args:
             exiftool_args = [_build_commit_args(asset, tf) for _, asset, tf in files_with_args]
             try:
                 outputs = exiftool_session.execute_batch(exiftool_args)
                 for (index, _asset, tf), output in zip(files_with_args, outputs):
                     if _exiftool_output_has_error(output):
-                        results[index] = f"ERROR:ExifTool metadata write failed for {tf.name}"
+                        results[index] = {
+                            "status": "moved_metadata_failed",
+                            "new_path": tf,
+                            "error": f"ExifTool metadata write failed for {tf.name}",
+                            "moved": True,
+                        }
                     else:
-                        results[index] = _commit_result(tf, target_dir, skip_rename)
+                        results[index] = {"status": "committed", "new_path": tf, "error": None, "moved": True}
             except Exception as exc:
-                for index, _asset, _tf in files_with_args:
-                    results[index] = f"ERROR:ExifTool metadata write failed: {exc}"
+                for index, _asset, tf in files_with_args:
+                    results[index] = {
+                        "status": "moved_metadata_failed",
+                        "new_path": tf,
+                        "error": f"ExifTool metadata write failed: {exc}",
+                        "moved": True,
+                    }
 
     for index, _asset, target_file in prepared:
         if results[index] is None:
-            results[index] = _commit_result(target_file, target_dir, skip_rename)
+            results[index] = {"status": "committed", "new_path": target_file, "error": None, "moved": True}
 
-    return [r if r is not None else "ERROR:asset was not committed" for r in results]
+    return [
+        r
+        if r is not None
+        else {"status": "failed", "new_path": None, "error": "asset was not committed", "moved": False}
+        for r in results
+    ]
+
+
+def execute_commit_batch(
+    assets: list[dict[str, Any]],
+    target_dir: Path,
+    sort_into_folders: bool,
+    exiftool_session: Any,
+    skip_rename: bool = False,
+    skip_metadata: bool = False,
+) -> list[str | Path]:
+    """Legacy (CLI) wrapper over the structured batch commit: relative-path /
+    'ERROR:<message>' strings, one per asset, in input order."""
+    structured = _execute_commit_batch_structured(
+        assets, target_dir, sort_into_folders, exiftool_session,
+        skip_rename=skip_rename, skip_metadata=skip_metadata,
+    )
+    out: list[str | Path] = []
+    for result in structured:
+        if result["status"] in ("failed", "moved_metadata_failed"):
+            out.append(f"ERROR:{result['error']}")
+        else:
+            out.append(_commit_result(result["new_path"], target_dir, skip_rename))
+    return out
 
 
 def _commit_result(target_file: Path, target_dir: Path, skip_rename: bool) -> str | Path:
@@ -2844,19 +2928,53 @@ def list_undo_batches() -> list[dict[str, Any]]:
     return list(reversed(batches))
 
 
-def rollback_last_batch() -> dict[str, Any]:
-    """Revert the most recent commit batch.
+def _rewrite_undo_log(batches_chronological: list[dict[str, Any]]) -> None:
+    """Atomically rewrite undo_log.jsonl from batches in chronological order.
+
+    Writes to a temp file in the same directory and os.replace()s it, so a
+    crash mid-rewrite cannot truncate the log (the old in-place "w" rewrite
+    could lose every batch).
+    """
+    UNDO_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = UNDO_LOG_FILE.with_name(UNDO_LOG_FILE.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        for b in batches_chronological:
+            f.write(json.dumps(b) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, UNDO_LOG_FILE)
+
+
+def rollback_last_batch(batch_id: str | None = None) -> dict[str, Any]:
+    """Revert a commit batch (the most recent one, or ``batch_id`` if given).
 
     Moves files back to original paths and strips injected metadata.
+    Per-record completion is persisted after every record, so a partial
+    rollback retried later resumes where it left off instead of reporting
+    the same failures forever. A recreated file at the original path is
+    never overwritten: the restored file lands at a suffixed name instead.
+    Batches written before per-record completion existed have no
+    "completed" flags and are treated as entirely pending (as before).
 
     Returns:
         Dict with ok, restored, failed, errors, batch_id keys.
     """
-    batches = list_undo_batches()
+    batches = list_undo_batches()  # newest first
     if not batches:
-        return {"ok": False, "restored": 0, "failed": 0, "errors": ["No undo batches found"], "batch_id": None}
+        return {"ok": False, "restored": 0, "failed": 0, "errors": ["No undo batches found"], "batch_id": batch_id}
 
-    batch = batches[0]
+    selected_index = 0
+    if batch_id is not None:
+        selected_index = next(
+            (i for i, b in enumerate(batches) if b.get("batch_id") == batch_id), -1
+        )
+        if selected_index < 0:
+            return {
+                "ok": False, "restored": 0, "failed": 0,
+                "errors": [f"Undo batch not found: {batch_id}"], "batch_id": batch_id,
+            }
+
+    batch = batches[selected_index]
     batch_id = batch["batch_id"]
     records = batch.get("records", [])
 
@@ -2864,60 +2982,75 @@ def rollback_last_batch() -> dict[str, Any]:
     failed = 0
     errors: list[str] = []
 
+    pending = [rec for rec in records if not rec.get("completed")]
     # Only need ExifTool when there is metadata to strip. A commit made with
     # skip_metadata must be reversible even on a machine without ExifTool.
     exif = None
-    if any(rec.get("injected_tags") for rec in records):
+    if any(rec.get("injected_tags") for rec in pending):
         try:
             exif = ExifToolSession()
         except RuntimeError as exc:
-            return {"ok": False, "restored": 0, "failed": len(records),
+            return {"ok": False, "restored": 0, "failed": len(pending),
                     "errors": [str(exc)], "batch_id": batch_id}
 
-    for rec in records:
-        orig = Path(rec["original_path"])
-        new = Path(rec["new_path"])
+    def _persist() -> None:
+        if failed == 0 and all(rec.get("completed") for rec in records):
+            remaining = [b for i, b in enumerate(batches) if i != selected_index]
+        else:
+            remaining = list(batches)
+        _rewrite_undo_log(list(reversed(remaining)))
 
-        try:
-            if new.exists():
-                if new != orig:
-                    orig.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.move(str(new), str(orig))
+    try:
+        for rec in records:
+            if rec.get("completed"):
+                continue
+            orig = Path(rec["original_path"])
+            new = Path(rec["new_path"])
+            try:
+                if new.exists():
+                    dest = orig
+                    if new != orig:
+                        orig.parent.mkdir(parents=True, exist_ok=True)
+                        if orig.exists():
+                            # Never overwrite a recreated original: land at a
+                            # suffixed sibling instead (same scheme as commit).
+                            dest = _commit_move(new, orig.parent, orig.stem, orig.suffix, skip_rename=False)
+                        else:
+                            shutil.move(str(new), str(orig))
 
-                tag_names = rec.get("injected_tags", [])
-                if tag_names:
-                    tag_args = []
-                    for t in tag_names:
-                        tag_args.append(f"-{t}=")
-                    tag_args.append(str(orig))
-                    try:
-                        if exif is not None:
-                            exif.execute(tag_args)
-                    except Exception:
-                        pass
+                    tag_names = rec.get("injected_tags", [])
+                    if tag_names:
+                        tag_args = [f"-{t}=" for t in tag_names]
+                        tag_args.append(str(dest))
+                        try:
+                            if exif is not None:
+                                exif.execute(tag_args)
+                        except Exception:
+                            pass
 
-                restored += 1
-            else:
+                    rec["completed"] = True
+                    restored += 1
+                    _persist()
+                elif orig.exists():
+                    # Already restored by an earlier attempt that crashed
+                    # before persisting completion.
+                    rec["completed"] = True
+                    restored += 1
+                    _persist()
+                else:
+                    failed += 1
+                    errors.append(f"File not found: {new}")
+            except Exception as e:
                 failed += 1
-                errors.append(f"File not found: {new}")
-        except Exception as e:
-            failed += 1
-            errors.append(f"{orig.name}: {e}")
+                errors.append(f"{orig.name}: {e}")
+    finally:
+        if exif is not None:
+            try:
+                exif.close()
+            except Exception:
+                pass
 
-    if exif is not None:
-        try:
-            exif.close()
-        except Exception:
-            pass
-
-    if failed == 0:
-        # Full success: drop the batch from the undo log so it cannot be rolled back twice.
-        remaining = [b for b in batches if b["batch_id"] != batch_id]
-        UNDO_DIR.mkdir(parents=True, exist_ok=True)
-        with open(UNDO_LOG_FILE, "w", encoding="utf-8") as f:
-            for b in reversed(remaining):
-                f.write(json.dumps(b) + "\n")
-    # Partial failure: keep the batch entry so the remaining files can be retried.
+    _persist()
 
     return {
         "ok": failed == 0,
@@ -4061,6 +4194,11 @@ def import_staging_csv(
     assets = []
     warnings = []
     reader = csv.DictReader(io.StringIO(csv_string))
+    # A garbage/wrong-header CSV must not fabricate rows: require the column
+    # the rest of the pipeline keys on, and report instead of guessing.
+    if not reader.fieldnames or "original_name" not in reader.fieldnames:
+        got = ",".join(reader.fieldnames or [])
+        return [], [f"Invalid CSV header: expected an original_name column, got '{got}'"]
     allowed = set(allowed_categories)
     for row_num, row in enumerate(reader, start=2):
         tags_raw = row.get("tags", "")
@@ -4073,7 +4211,10 @@ def import_staging_csv(
             category = "uncategorized"
         if not category:
             category = "uncategorized"
-        original_name = _neutralize_csv_formula(str(row.get("original_name", "")))
+        original_name = _neutralize_csv_formula(str(row.get("original_name") or "")).strip()
+        if not original_name:
+            warnings.append(f"Row {row_num}: missing original_name - skipped")
+            continue
         proposed = _neutralize_csv_formula(str(row.get("proposed_filename", "")))
         if proposed and any(ch in proposed for ch in ('/', '\\', '\x00')):
             warnings.append(f"Row {row_num}: proposed_filename '{proposed}' contains path separators — cleared")

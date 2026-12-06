@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from engine import (
+    ALLOWED_CATEGORIES,
     AUDIO_EXTENSIONS,
     CASE_STYLE_OPTIONS,
     DEFAULT_CASE_STYLE,
@@ -192,7 +193,7 @@ def process_library(
             print(f"Error: Import CSV '{import_csv}' not found.")
             sys.exit(1)
         csv_text = import_path.read_text(encoding="utf-8")
-        imported, warnings = import_staging_csv(csv_text, [])
+        imported, warnings = import_staging_csv(csv_text, ALLOWED_CATEGORIES)
         if warnings:
             for w in warnings:
                 print(f"  Warning: {w}")
@@ -201,7 +202,11 @@ def process_library(
             return
         staged_assets = []
         for a in imported:
-            fp = target_dir / a["original_name"]
+            # Honor the exported original_path when present so files from
+            # different folders stay distinct; legacy CSVs fall back to
+            # target_dir/original_name as before.
+            exported = a.get("original_path") or ""
+            fp = Path(exported) if exported else target_dir / a["original_name"]
             staged_assets.append({
                 "original_path": fp if fp.exists() else None,
                 "original_name": a["original_name"],
@@ -1038,6 +1043,15 @@ if __name__ == "__main__":
         help="Reset config.json to factory defaults and exit."
     )
     args = parser.parse_args()
+
+    # Windows consoles default to cp1252; warnings/prompts contain
+    # characters outside it (e.g. the fallback arrow) and used to crash
+    # with UnicodeEncodeError before doing any work.
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
 
     if args.rollback:
         from engine import rollback_last_batch as _rollback

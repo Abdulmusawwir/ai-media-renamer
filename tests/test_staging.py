@@ -140,6 +140,21 @@ class TestImportStagingCsv:
         assets, _ = import_staging_csv(csv_data, ALLOWED_CATEGORIES)
         assert assets[0]["original_path"] == ""
 
+    def test_garbage_header_yields_no_assets_and_warning(self):
+        assets, warnings = import_staging_csv("not,a,valid\n1,2,3\n", ALLOWED_CATEGORIES)
+        assert assets == []
+        assert any("header" in w.lower() for w in warnings)
+
+    def test_blank_original_name_rows_are_skipped_with_warning(self):
+        csv_data = (
+            "original_name,proposed_filename,category,tags,summary\n"
+            ",blank_name,landscapes_broll,t,desc\n"
+            "real.mp4,real_one,landscapes_broll,t,desc\n"
+        )
+        assets, warnings = import_staging_csv(csv_data, ALLOWED_CATEGORIES)
+        assert [a["original_name"] for a in assets] == ["real.mp4"]
+        assert any("original_name" in w for w in warnings)
+
     def test_case_insensitive_category_normalization(self):
         csv_data = "original_name,proposed_filename,category,tags,summary\nf.mov,clip,Aerial_Drone,test,desc\n"
         assets, _ = import_staging_csv(csv_data, ALLOWED_CATEGORIES)
@@ -279,7 +294,42 @@ class TestBulkEditRoute:
         finally:
             deps.set_active_staging(previous)
 
-    def test_bare_name_still_matches_for_older_clients(self):
+    def test_headers_only_import_does_not_wipe_staging(self):
+        previous = copy.deepcopy(deps.ACTIVE_STAGING)
+        try:
+            client = TestClient(app)
+            keep = {**self.ASSETS[0]}
+            assert client.put("/api/staging", json=[keep]).status_code == 200
+            resp = client.post(
+                "/api/staging/import",
+                json={"csv": "original_name,proposed_filename,category,tags,summary\n"},
+            )
+            assert resp.status_code == 400
+            staged = client.get("/api/staging").json()["assets"]
+            assert [a["original_name"] for a in staged] == ["clip.mp4"]
+        finally:
+            deps.set_active_staging(previous)
+
+    def test_bare_name_does_not_match_pathed_rows(self):
+        # The frontend sends path/id keys only; a bare basename must never
+        # hit pathed duplicates (that was the original duplicate bug).
         body, staged = self._run_bulk(["clip.mp4"])
+        assert body["applied"] == 0
+        assert all(a["category"] == "uncategorized" for a in staged)
+
+    def test_bare_name_still_matches_legacy_pathless_rows(self):
+        assets = [
+            {"original_path": "", "original_name": "clip.mp4", "staged_name": "one",
+             "category": "uncategorized", "tags": []},
+            {"original_path": "", "original_name": "clip.mp4", "staged_name": "two",
+             "category": "uncategorized", "tags": []},
+        ]
+        body, staged = self._run_bulk(["clip.mp4"], assets)
         assert body["applied"] == 2
         assert all(a["category"] == "landscapes_broll" for a in staged)
+
+    def test_path_matching_is_case_insensitive(self):
+        body, staged = self._run_bulk(["d:\\A\\CLIP.MP4"])
+        assert body["applied"] == 1
+        categories = {a["original_path"]: a["category"] for a in staged}
+        assert categories["D:\\a\\clip.mp4"] == "landscapes_broll"
