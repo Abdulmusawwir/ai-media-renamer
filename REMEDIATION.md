@@ -1,6 +1,7 @@
 # Remediation Plan — AI Media Renamer
 
 > **HISTORICAL RECORD — v1.x (Streamlit era).** `app.py` and the Streamlit UI were removed in v2.0.0; the current architecture is documented in `README_TECH.md`, `AGENTS.md`, and `High Level Diagrammatic View.txt`. Keep this file as the audit trail of the v1 remediation waves.
+> **Reviewed 2026-12-06:** live state is in `docs/HANDOVER.md`; this file is unchanged history.
 >
 > Source: codebase review (engine.py / app.py / cli.py / bootstrap.py / config / tests).
 > Four workstreams. Wave 1 = all Critical + High items. Wave 2 = Medium backlog. Wave 3 = Low + docs/config hygiene.

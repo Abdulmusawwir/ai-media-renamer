@@ -2,6 +2,8 @@
 
 Posts are intentionally plain-spoken (not AI-polished). Tweak names/numbers before posting.
 
+> Reviewed 2026-12-06 against the shipped v2.2.6 build: the local/llama.cpp/no-upload claims below are still accurate.
+
 ---
 
 ## Reddit
