@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import "./styles.css";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { QueryClientProvider } from "@tanstack/react-query";
+import { MotionConfig } from "framer-motion";
 import App from "./App";
 import { queryClient } from "./lib/query";
 import Toaster from "./components/Toaster";
@@ -68,6 +69,10 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <ErrorBoundary label="the app">
       <QueryClientProvider client={queryClient}>
+        {/* JS-driven motion must honour the OS reduced-motion setting too;
+            the CSS kill-switch in styles.css only covers stylesheets
+            (DESIGN.md rule 7). */}
+        <MotionConfig reducedMotion="user">
         {startupErrorMode ? (
           <StartupError />
         ) : (
@@ -92,6 +97,7 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
         </BrowserRouter>
         )}
         <Toaster />
+        </MotionConfig>
       </QueryClientProvider>
     </ErrorBoundary>
   </React.StrictMode>

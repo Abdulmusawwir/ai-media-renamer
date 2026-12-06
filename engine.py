@@ -4006,7 +4006,7 @@ def export_staging_csv(staged_assets: list[dict[str, Any]]) -> str:
     import io
     output = io.StringIO()
     writer = csv.writer(output)
-    writer.writerow(["original_name", "proposed_filename", "category", "tags", "summary"])
+    writer.writerow(["original_name", "proposed_filename", "category", "tags", "summary", "original_path"])
     for a in staged_assets:
         writer.writerow([
             _neutralize_csv_formula(str(a.get("original_name", ""))),
@@ -4014,6 +4014,9 @@ def export_staging_csv(staged_assets: list[dict[str, Any]]) -> str:
             _neutralize_csv_formula(str(a.get("category", ""))),
             _neutralize_csv_formula(", ".join(a.get("tags", []))),
             _neutralize_csv_formula(str(a.get("summary", ""))),
+            # Trailing optional column: older 5-column importers ignore it,
+            # and re-imports keep full-path identity (DESIGN.md rule 10).
+            _neutralize_csv_formula(str(a.get("original_path", ""))),
         ])
     return output.getvalue()
 
@@ -4077,6 +4080,8 @@ def import_staging_csv(
             proposed = ""
         assets.append({
             "original_name": original_name,
+            # Optional column (absent in legacy 5-column CSVs -> "").
+            "original_path": _neutralize_csv_formula(str(row.get("original_path") or "")).strip(),
             "staged_name": proposed,
             "category": category,
             "tags": tags,

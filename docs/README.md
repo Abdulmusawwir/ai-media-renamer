@@ -34,6 +34,7 @@ changes:
 | [../README.md](../README.md) | Live — project pitch, screenshots, install (the GitHub front page) |
 | [../README_TECH.md](../README_TECH.md) | Live — technical reference: features, CLI flags, config, metadata, requirements |
 | [../AGENTS.md](../AGENTS.md) | Live — session/contributor rules: module boundaries, commands, verification gate |
+| [../DESIGN.md](../DESIGN.md) | Live — local UI rules (motion, robustness, performance) for frontend work; below `prd.md`/`AGENTS.md` in precedence |
 | [../prd.md](../prd.md) | Live — product requirements and scope boundary |
 | [../audit.md](../audit.md) | Live log — known bugs, orphaned code, PRD divergences (resolved entries kept struck-through as history) |
 | [../CHANGELOG.md](../CHANGELOG.md) | History — release notes by version |

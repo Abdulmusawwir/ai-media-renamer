@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { motion } from "framer-motion";
 import {
   ChevronRight,
   File,
@@ -14,11 +13,18 @@ import {
 } from "lucide-react";
 import { authHeaders, browseFolder, type BrowseEntry, type BrowseResponse } from "../api/client";
 import { relativeTime } from "../utils/relativeTime";
+import { middleTruncate } from "../utils/middleTruncate";
 import { useToast } from "../store";
 import { Tooltip } from "./Tooltip";
 
 const RECENTS_KEY = "amr:recent-dirs";
 const MAX_RECENTS = 8;
+/** Rendering cap per list (DESIGN.md rule 11): a 10,000-entry folder must
+ *  not put 10,000 buttons in the DOM. "Show all" expands on demand. */
+const ENTRY_RENDER_CAP = 500;
+/** Server-side first-page cap (see /api/browse limit/q): beyond this the
+ *  API reports `truncated` and the name filter searches server-side. */
+const BROWSE_LIMIT = 2000;
 
 export interface RecentDir {
   path: string;
@@ -62,6 +68,7 @@ export default function DirectoryPicker({ onAddFile }: DirectoryPickerProps) {
   const [busy, setBusy] = useState(false);
   const [recents, setRecents] = useState<RecentDir[]>(() => readRecentDirs());
   const [filter, setFilter] = useState("");
+  const [showAllEntries, setShowAllEntries] = useState(false);
   const toast = useToast();
 
   const pushRecent = useCallback((dir: string) => {
@@ -80,14 +87,20 @@ export default function DirectoryPicker({ onAddFile }: DirectoryPickerProps) {
     });
   }, []);
 
+  const searchTimer = useRef<number | null>(null);
+
   const doBrowse = useCallback(
-    async (target?: string) => {
+    async (target?: string, opts?: { q?: string; keepFilter?: boolean }) => {
       setBusy(true);
       try {
-        const res = await browseFolder(target);
+        const res = await browseFolder(target, {
+          limit: BROWSE_LIMIT,
+          ...(opts?.q ? { q: opts.q } : {}),
+        });
         setBrowse(res);
         setPath(res.path);
-        setFilter("");
+        if (!opts?.keepFilter) setFilter("");
+        setShowAllEntries(false);
         // Record user-initiated navigations (skip the initial empty load).
         if (target) pushRecent(res.path);
       } catch (err) {
@@ -125,6 +138,26 @@ export default function DirectoryPicker({ onAddFile }: DirectoryPickerProps) {
     [toast, pushRecent]
   );
 
+  // When the server truncated the listing, the client-side filter can only
+  // see the first page — after a short debounce, search the whole folder
+  // server-side instead (keeping the typed filter text intact).
+  const onFilterInput = (value: string) => {
+    setFilter(value);
+    if (!browse?.truncated) return;
+    if (searchTimer.current !== null) window.clearTimeout(searchTimer.current);
+    const q = value.trim();
+    searchTimer.current = window.setTimeout(() => {
+      void doBrowse(path, q ? { q, keepFilter: true } : undefined);
+    }, 300);
+  };
+
+  useEffect(
+    () => () => {
+      if (searchTimer.current !== null) window.clearTimeout(searchTimer.current);
+    },
+    []
+  );
+
   const needle = filter.trim().toLowerCase();
   const visibleFolders = needle
     ? (browse?.folders ?? []).filter((f) => f.name.toLowerCase().includes(needle))
@@ -132,6 +165,16 @@ export default function DirectoryPicker({ onAddFile }: DirectoryPickerProps) {
   const visibleFiles = needle
     ? (browse?.files ?? []).filter((f) => f.name.toLowerCase().includes(needle))
     : (browse?.files ?? []);
+  const renderedFolders = showAllEntries
+    ? visibleFolders
+    : visibleFolders.slice(0, ENTRY_RENDER_CAP);
+  const renderedFiles = showAllEntries
+    ? visibleFiles
+    : visibleFiles.slice(0, ENTRY_RENDER_CAP);
+  const entriesCapped =
+    !showAllEntries &&
+    (visibleFolders.length > ENTRY_RENDER_CAP ||
+      visibleFiles.length > ENTRY_RENDER_CAP);
 
   const breadcrumbs = (() => {
     const raw = (browse?.path ?? "").replace(/\//g, "\\");
@@ -259,7 +302,7 @@ export default function DirectoryPicker({ onAddFile }: DirectoryPickerProps) {
           className="flex-1 rounded-md border border-border bg-bg px-2 py-1.5 text-xs"
           placeholder="Filter this folder by name"
           value={filter}
-          onChange={(e) => setFilter(e.target.value)}
+          onChange={(e) => onFilterInput(e.target.value)}
         />
       </div>
       <div className="mb-3 flex gap-2">
@@ -276,23 +319,33 @@ export default function DirectoryPicker({ onAddFile }: DirectoryPickerProps) {
         />
       </div>
 
+      {browse?.truncated && (
+        <p className="mb-2 text-xs text-warn">
+          This folder is too large to list fully ({browse.total_folders ?? browse.folders.length}{" "}
+          folders, {browse.total_files ?? browse.files.length} files — showing the first{" "}
+          {BROWSE_LIMIT} of each). Type in the filter to search the whole folder.
+        </p>
+      )}
+
       <div className="max-h-72 overflow-auto rounded-md border border-border bg-bg p-1">
         {busy && <div className="p-3 text-xs text-text-dim">Loading…</div>}
         {!busy && browse && (
           <ul>
-            {visibleFolders.map((f) => (
+            {renderedFolders.map((f) => (
               <li key={f.path}>
                 <button
                   className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm text-accent hover:bg-bg-elev-2"
                   onClick={() => doBrowse(f.path)}
                 >
                   <Folder size={15} />
-                  <span className="flex-1 truncate">{f.name}</span>
+                  <span className="flex-1 truncate" title={f.path}>
+                    {middleTruncate(f.name)}
+                  </span>
                   <ChevronRight size={14} className="opacity-60" />
                 </button>
               </li>
             ))}
-            {visibleFiles.map((f) => (
+            {renderedFiles.map((f) => (
               <li key={f.path}>
                 <button
                   type="button"
@@ -317,7 +370,9 @@ export default function DirectoryPicker({ onAddFile }: DirectoryPickerProps) {
                         : File;
                     return <Icon size={15} className="shrink-0 text-text-dim" />;
                   })()}
-                  <span className="flex-1 truncate">{f.name}</span>
+                  <span className="flex-1 truncate" title={f.path}>
+                    {middleTruncate(f.name)}
+                  </span>
                   <span className="text-[10px] uppercase text-text-dim">
                     {f.kind}
                   </span>
@@ -331,6 +386,18 @@ export default function DirectoryPicker({ onAddFile }: DirectoryPickerProps) {
                 </button>
               </li>
             ))}
+            {entriesCapped && (
+              <li>
+                <button
+                  type="button"
+                  className="w-full rounded px-2 py-1.5 text-left text-xs text-accent hover:bg-bg-elev-2"
+                  onClick={() => setShowAllEntries(true)}
+                >
+                  Show all entries ({visibleFolders.length} folders,{" "}
+                  {visibleFiles.length} files) — large folders may scroll slowly
+                </button>
+              </li>
+            )}
             {visibleFolders.length === 0 && visibleFiles.length === 0 && (
               <li>
                 <div className="ui-empty">

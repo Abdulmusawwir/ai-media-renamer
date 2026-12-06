@@ -62,6 +62,14 @@ Dev/build tooling (Vite, TypeScript, Tailwind CSS, Vitest, Testing Library) is M
 
 [Tauri v2](https://tauri.app/) is dual-licensed MIT / Apache-2.0 (your choice). Its Rust dependency crates are listed with their own licenses in `src-tauri/Cargo.lock` — most are MIT, Apache-2.0, or BSD-family, and the lockfile is the authoritative list.
 
+## Vendored agent skills (development only, not shipped in the app)
+
+Three text-only skills from [emilkowalski/skills](https://github.com/emilkowalski/skills) are copied into `.opencode/skills/` (`review-animations`, `remove-animations`, `improve-animations`, plus their reference docs) so coding agents get consistent motion-review rules. They are not imported by the app, not part of any build, and carry no executable scripts here. Pinned to upstream commit `f2a50de016` (2026-12-02); see `.opencode/skills/PROVENANCE.md` for the exact file list and `.opencode/skills/LICENSE-emilkowalski-skills.txt` for the full license text.
+
+| Component | Used for | License (upstream) |
+|---|---|---|
+| [emilkowalski/skills](https://github.com/emilkowalski/skills) (vendored subset) | Agent motion-review checklists used in development | MIT — Copyright (c) 2026 Emil Kowalski |
+
 ## Fonts and icons
 
 The interface uses system fonts. Icons in the UI come from Lucide (ISC, above); project artwork in `assets/` is the project’s own.

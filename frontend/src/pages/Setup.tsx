@@ -328,9 +328,12 @@ export default function Setup() {
             aria-valuenow={Math.min(100, Math.max(0, Math.round(status.progress)))}
           >
             <motion.div
-              className="h-full bg-accent"
-              animate={{ width: `${status.progress}%` }}
-              transition={{ duration: 0.2 }}
+              className="h-full w-full origin-left bg-accent"
+              initial={{ scaleX: 0 }}
+              animate={{
+                scaleX: Math.min(100, Math.max(0, status.progress)) / 100,
+              }}
+              transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
             />
           </div>
           {status.info && <p className="text-xs text-text-dim">{status.info}</p>}

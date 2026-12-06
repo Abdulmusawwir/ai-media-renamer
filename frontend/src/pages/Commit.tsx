@@ -1,10 +1,10 @@
 import { PageHeader } from "../components/PageHeader";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { motion } from "framer-motion";
 import { GitCommit, Undo2, Download, ArrowLeft } from "lucide-react";
 import { useStaging, useCommit, useRollback, downloadStagingCsv } from "../hooks/api";
 import { useStore, useToast } from "../store";
+import { middleTruncate } from "../utils/middleTruncate";
 
 export default function Commit() {
   const navigate = useNavigate();
@@ -113,8 +113,16 @@ export default function Commit() {
           <tbody>
             {rows.map((r, i) => (
               <tr key={r.original_name + i} className="border-b border-border/60">
-                <td className="px-3 py-1.5 text-text-dim">{r.original_name}</td>
-                <td className="px-3 py-1.5">{r.staged_name}</td>
+                <td className="max-w-[240px] px-3 py-1.5 text-text-dim">
+                  <span className="block truncate" title={r.original_path || r.original_name}>
+                    {middleTruncate(r.original_name)}
+                  </span>
+                </td>
+                <td className="max-w-[240px] px-3 py-1.5">
+                  <span className="block truncate" title={r.staged_name}>
+                    {r.staged_name}
+                  </span>
+                </td>
                 <td className="px-3 py-1.5">{r.category}</td>
                 <td className="px-3 py-1.5">
                   <span
@@ -149,18 +157,14 @@ export default function Commit() {
       </div>
 
       {results && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          className="ui-surface"
-        >
+        <div className="ui-surface">
           <label className="mb-2 block text-xs font-medium text-text-dim">
             Commit results
           </label>
           <div className="h-44 overflow-auto whitespace-pre-wrap rounded-md border border-border bg-bg p-2 font-mono text-xs leading-relaxed text-text-dim">
             {results.join("\n")}
           </div>
-        </motion.div>
+        </div>
       )}
     </div>
   );

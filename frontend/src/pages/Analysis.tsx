@@ -225,6 +225,10 @@ export default function Analysis() {
   }, [setStaged]);
   const [profile, setProfile] = useState<string>("");
   const [showSettings, setShowSettings] = useState(false);
+  // Rendering caps (DESIGN.md rule 11): huge folders must not put every
+  // row/card in the DOM. "Show all" expands on demand.
+  const [showAllFiles, setShowAllFiles] = useState(false);
+  const [showAllResults, setShowAllResults] = useState(false);
   const [showOptions, setShowOptions] = useState(false);
   const [progress, setProgress] = useState<ProgressState>(INITIAL_PROGRESS);
   const [results, setResults] = useState<Record<string, LiveResult>>({});
@@ -713,7 +717,7 @@ export default function Analysis() {
               {files.length} file(s) selected
             </div>
             <ul className="max-h-40 space-y-1 overflow-auto rounded-md border border-border bg-bg p-2">
-              {files.map((f) => {
+              {(showAllFiles ? files : files.slice(0, 500)).map((f) => {
                 const status = fileStatus[f];
                 return (
                 <li
@@ -721,7 +725,7 @@ export default function Analysis() {
                   className="flex items-center gap-2 rounded px-2 py-1 text-xs hover:bg-bg-elev-2"
                 >
                   <FolderOpen size={13} className="shrink-0 text-text-dim" />
-                  <span className="flex-1 truncate">{f}</span>
+                  <span className="flex-1 truncate" title={f}>{f}</span>
                   {status && (
                     <span
                       className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
@@ -747,6 +751,17 @@ export default function Analysis() {
                 </li>
                 );
               })}
+              {!showAllFiles && files.length > 500 && (
+                <li>
+                  <button
+                    type="button"
+                    className="w-full rounded px-2 py-1 text-left text-xs text-accent hover:bg-bg-elev-2"
+                    onClick={() => setShowAllFiles(true)}
+                  >
+                    Show all {files.length} selected files
+                  </button>
+                </li>
+              )}
             </ul>
           </div>
         )}
@@ -831,11 +846,7 @@ export default function Analysis() {
         </button>
 
         {showSettings && (
-          <motion.div
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: "auto" }}
-            className="mt-3 grid grid-cols-1 gap-3 overflow-hidden sm:grid-cols-2"
-          >
+          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-medium text-text-dim">
                 Case style
@@ -890,7 +901,7 @@ export default function Analysis() {
               />
               Skip metadata writing
             </label>
-          </motion.div>
+          </div>
         )}
         </div>
         )}
@@ -954,7 +965,10 @@ export default function Analysis() {
           </div>
           {Object.keys(results).length > 0 && (
             <div className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {Object.entries(results).map(([path, result]) => (
+              {(showAllResults
+                ? Object.entries(results)
+                : Object.entries(results).slice(0, 500)
+              ).map(([path, result]) => (
                 <div key={path} className="rounded-md border border-border bg-bg p-3">
                   <div className="flex items-center justify-between gap-2">
                     <span className="truncate text-[11px] text-text-dim" title={path}>
@@ -964,11 +978,17 @@ export default function Analysis() {
                       {result.category}
                     </span>
                   </div>
-                  <p className="mt-1 truncate text-sm font-medium text-text">
+                  <p
+                    className="mt-1 truncate text-sm font-medium text-text"
+                    title={result.stagedName || undefined}
+                  >
                     {result.stagedName || "Analyzing..."}
                   </p>
                   {result.tags.length > 0 && (
-                    <p className="mt-1 truncate text-[11px] text-text-dim">
+                    <p
+                      className="mt-1 truncate text-[11px] text-text-dim"
+                      title={result.tags.join(", ")}
+                    >
                       {result.tags.join(", ")}
                     </p>
                   )}
@@ -980,6 +1000,15 @@ export default function Analysis() {
                 </div>
               ))}
             </div>
+          )}
+          {!showAllResults && Object.keys(results).length > 500 && (
+            <button
+              type="button"
+              className="mb-3 text-xs text-accent hover:underline"
+              onClick={() => setShowAllResults(true)}
+            >
+              Show all {Object.keys(results).length} result cards
+            </button>
           )}
           <div className="mb-2 flex items-center justify-between text-sm">
             <span className="font-medium">
@@ -1001,9 +1030,10 @@ export default function Analysis() {
             aria-valuenow={pct}
           >
             <motion.div
-              className="h-full bg-accent"
-              animate={{ width: `${pct}%` }}
-              transition={{ duration: 0.2 }}
+              className="h-full w-full origin-left bg-accent"
+              initial={{ scaleX: 0 }}
+              animate={{ scaleX: pct / 100 }}
+              transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
             />
           </div>
           <div className="mt-3 h-44 overflow-auto whitespace-pre-wrap rounded-md border border-border bg-bg p-2 font-mono text-xs leading-relaxed text-text-dim">

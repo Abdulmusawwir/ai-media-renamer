@@ -1,6 +1,5 @@
 import { PageHeader } from "../components/PageHeader";
 import { useEffect, useRef, useState } from "react";
-import { motion } from "framer-motion";
 import { Save, RefreshCw, Cpu, Sparkles, FolderOpen, FileText, Download, ExternalLink } from "lucide-react";
 import { useConfig, usePutConfig } from "../hooks/api";
 import { useStore, useToast } from "../store";
@@ -390,13 +389,7 @@ export default function Settings() {
               <RefreshCw size={14} /> Reload
             </button>
             {dirty && (
-              <motion.span
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                className="text-xs text-warn"
-              >
-                Unsaved changes
-              </motion.span>
+              <span className="text-xs text-warn">Unsaved changes</span>
             )}
           </div>
         </div>

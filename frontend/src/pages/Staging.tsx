@@ -38,6 +38,7 @@ import {
 } from "../hooks/api";
 import { useStore, useToast } from "../store";
 import { Skeleton, SkeletonRows, Spinner } from "../components/Skeleton";
+import { middleTruncate } from "../utils/middleTruncate";
 
 const PIE_COLORS = [
   "#3b82f6",
@@ -51,6 +52,17 @@ const PIE_COLORS = [
 ];
 
 const columnHelper = createColumnHelper<StagedAsset>();
+
+/**
+ * Identity for selection/bulk/delete: the full original path when the asset
+ * has one, so two files that share a basename in different folders are
+ * distinct rows (DESIGN.md rule 10). Path-less CSV-imported rows carry a
+ * server-assigned `asset_id` instead; the filename is only a last-resort
+ * fallback for rows that have neither.
+ */
+function assetKey(asset: StagedAsset): string {
+  return asset.original_path || asset.asset_id || asset.original_name;
+}
 
 // Case-insensitive match across the most relevant text columns.
 const globalFilterFn: FilterFn<StagedAsset> = (row, _columnId, value) => {
@@ -94,11 +106,13 @@ export default function Staging() {
   // Mirror of `rows` for the unmount flush (refs survive past render scope).
   const latestRows = useRef<StagedAsset[]>(rows);
   latestRows.current = rows;
-  const [hoverThumb, setHoverThumb] = useState<{
-    src: string;
-    x: number;
-    y: number;
-  } | null>(null);
+  // Hover preview: React state holds only the image src. Position lives in
+  // refs and is written straight to the DOM node on mousemove, so sweeping
+  // the cursor across a large table does not re-render the page per move
+  // (DESIGN.md rule 13).
+  const [hoverThumbSrc, setHoverThumbSrc] = useState<string | null>(null);
+  const hoverThumbRef = useRef<HTMLDivElement>(null);
+  const hoverPosRef = useRef({ x: 0, y: 0 });
 
   // Sync server rows into local editable state when the query resolves.
   const [syncedKey, setSyncedKey] = useState<string>("");
@@ -158,11 +172,14 @@ export default function Staging() {
     };
   }, [save]);
 
-  const selectedNames = useMemo(
+  const selectedKeys = useMemo(
     () =>
       Object.keys(rowSelection)
         .filter((k) => rowSelection[k])
-        .map((k) => rows[Number(k)]?.original_name)
+        .map((k) => {
+          const row = rows[Number(k)];
+          return row ? assetKey(row) : undefined;
+        })
         .filter(Boolean) as string[],
     [rowSelection, rows]
   );
@@ -192,9 +209,21 @@ export default function Staging() {
       }),
       columnHelper.accessor("original_name", {
         header: "Original",
-        cell: (info) => (
-          <span className="text-text-dim">{info.getValue()}</span>
-        ),
+        // Middle-truncate with the full path on hover, so same-basename
+        // files in different folders (and names differing only at the
+        // end) stay distinguishable (DESIGN.md rules 9-10).
+        cell: (info) => {
+          const name = info.getValue() ?? "";
+          const fullPath = info.row.original.original_path || name;
+          return (
+            <span
+              className="block max-w-[260px] truncate text-text-dim"
+              title={fullPath}
+            >
+              {middleTruncate(name)}
+            </span>
+          );
+        },
       }),
       columnHelper.accessor("staged_name", {
         header: "Proposed filename",
@@ -329,26 +358,27 @@ export default function Staging() {
   ) => {
     const src = asset.base64_data ?? (asset as { thumbnail?: string }).thumbnail;
     if (typeof src === "string" && src.startsWith("data:image")) {
-      setHoverThumb({ src, x: e.clientX, y: e.clientY });
+      hoverPosRef.current = { x: e.clientX, y: e.clientY };
+      setHoverThumbSrc(src);
     }
   };
 
   // Global keyboard hooks: delete selected rows / undo delete / escape.
   useEffect(() => {
     const onDelete = () => {
-      if (selectedNames.length === 0) {
+      if (selectedKeys.length === 0) {
         toast.info("No rows selected.");
         return;
       }
       deletedRowsRef.current = rows
         .map((row, index) => ({ index, row }))
-        .filter(({ row }) => selectedNames.includes(row.original_name));
+        .filter(({ row }) => selectedKeys.includes(assetKey(row)));
       setRows((prev) =>
-        prev.filter((r) => !selectedNames.includes(r.original_name))
+        prev.filter((r) => !selectedKeys.includes(assetKey(r)))
       );
       setRowSelection({});
       lastClicked.current = null;
-      toast.success(`Removed ${selectedNames.length} row(s).`);
+      toast.success(`Removed ${selectedKeys.length} row(s).`);
     };
     const onUndoDelete = () => {
       const removed = deletedRowsRef.current;
@@ -369,7 +399,7 @@ export default function Staging() {
       );
       toast.success(`Restored ${removed.length} row(s).`);
     };
-    const onEscape = () => setHoverThumb(null);
+    const onEscape = () => setHoverThumbSrc(null);
     window.addEventListener("amr:delete-selected", onDelete);
     window.addEventListener("amr:undo-delete", onUndoDelete);
     window.addEventListener("amr:escape", onEscape);
@@ -378,22 +408,22 @@ export default function Staging() {
       window.removeEventListener("amr:undo-delete", onUndoDelete);
       window.removeEventListener("amr:escape", onEscape);
     };
-  }, [rows, selectedNames, toast]);
+  }, [rows, selectedKeys, toast]);
 
   const applyBulk = async () => {
-    if (selectedNames.length === 0 || !bulkCategory) {
+    if (selectedKeys.length === 0 || !bulkCategory) {
       toast.error("Select rows and choose a category first.");
       return;
     }
     try {
       const res = await bulk.mutateAsync({
-        selected: selectedNames,
+        selected: selectedKeys,
         updates: { category: bulkCategory },
       });
       toast.success(`Applied category to ${res.applied} asset(s).`);
       setRows((prev) =>
         prev.map((r) =>
-          selectedNames.includes(r.original_name)
+          selectedKeys.includes(assetKey(r))
             ? { ...r, category: bulkCategory }
             : r
         )
@@ -507,7 +537,7 @@ export default function Staging() {
           <Tag size={14} /> Apply to selected
         </button>
         <span className="text-xs text-text-dim">
-          {save.isPending ? "Saving…" : `${selectedNames.length} selected`}
+          {save.isPending ? "Saving…" : `${selectedKeys.length} selected`}
         </span>
 
         <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -596,14 +626,15 @@ export default function Staging() {
                     }`}
                     onClick={(e) => handleRowClick(e, row.index)}
                     onMouseEnter={(e) => handleRowEnter(e, row.original)}
-                    onMouseMove={(e) =>
-                      setHoverThumb((prev) =>
-                        prev
-                          ? { ...prev, x: e.clientX, y: e.clientY }
-                          : prev
-                      )
-                    }
-                    onMouseLeave={() => setHoverThumb(null)}
+                    onMouseMove={(e) => {
+                      hoverPosRef.current = { x: e.clientX, y: e.clientY };
+                      const el = hoverThumbRef.current;
+                      if (el) {
+                        el.style.left = `${Math.min(e.clientX + 12, window.innerWidth - 200)}px`;
+                        el.style.top = `${Math.min(e.clientY + 12, window.innerHeight - 200)}px`;
+                      }
+                    }}
+                    onMouseLeave={() => setHoverThumbSrc(null)}
                   >
                     {row.getVisibleCells().map((cell) => (
                       <td key={cell.id} className="px-3 py-1.5 align-top">
@@ -676,16 +707,17 @@ export default function Staging() {
         </div>
       </div>
 
-      {hoverThumb && (
+      {hoverThumbSrc && (
         <div
-          className="pointer-events-none fixed z-50 w-48 rounded-md border border-border bg-bg-elev p-1 shadow-lg"
+          ref={hoverThumbRef}
+          className="pointer-events-none fixed z-[60] w-48 rounded-md border border-border bg-bg-elev p-1 shadow-lg"
           style={{
-            left: Math.min(hoverThumb.x + 12, window.innerWidth - 200),
-            top: Math.min(hoverThumb.y + 12, window.innerHeight - 200),
+            left: Math.min(hoverPosRef.current.x + 12, window.innerWidth - 200),
+            top: Math.min(hoverPosRef.current.y + 12, window.innerHeight - 200),
           }}
         >
           <img
-            src={hoverThumb.src}
+            src={hoverThumbSrc}
             alt="preview"
             className="h-40 w-full rounded object-contain"
           />

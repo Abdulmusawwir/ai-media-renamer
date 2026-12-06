@@ -8,6 +8,12 @@ import {
   type ReactElement,
 } from "react";
 
+/** After any tooltip has shown, nearby tooltips skip the open delay for a
+ *  short grace window — sweeping across a toolbar shouldn't wait 120ms
+ *  per icon (DESIGN.md rule 5). Module-level so it works across instances. */
+let skipDelayUntil = 0;
+const SKIP_DELAY_GRACE_MS = 700;
+
 interface TooltipProps {
   label: string;
   children: ReactElement;
@@ -32,11 +38,13 @@ export function Tooltip({ label, children, side = "top", delay = 120 }: TooltipP
 
   const show = () => {
     clearTimer();
-    timer.current = window.setTimeout(() => setVisible(true), delay);
+    const wait = Date.now() < skipDelayUntil ? 0 : delay;
+    timer.current = window.setTimeout(() => setVisible(true), wait);
   };
   const hide = () => {
     clearTimer();
     setVisible(false);
+    skipDelayUntil = Date.now() + SKIP_DELAY_GRACE_MS;
   };
 
   const original = children.props as Record<string, unknown>;

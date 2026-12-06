@@ -115,7 +115,7 @@ There is **no telemetry**. The app never collects or transmits usage data — no
 - **No secrets stored** — the app is entirely local (llama.cpp) and stores no API keys; the OS-keychain layer was removed in v1.7.0 along with all cloud providers.
 - **Loopback-only by default** — `launch.py` binds both `127.0.0.1` and `::1` and picks a free port in 8000–8010. Set `config.server.lan_expose` (or `AMR_AUTH_ENABLED=1`) for LAN use; all `/api/*` routes then require a bearer token issued at `/api/auth/token` (including reads such as config, browse, sessions and staging), and the analysis WebSocket takes it as `?token=`. `/health` and the token issuer stay public. The desktop shell adds its own per-process token boundary on top.
 - **CORS and rate limiting** — `server.cors_origins` overrides the default allow-list; `AMR_RATE_LIMIT` (requests/minute, per IP) enables the optional limiter in `server/security.py`.
-- **Input validation** — CSV import/export neutralizes spreadsheet formula injection; session restore schema-validates and rejects symlinks; staged filenames can never traverse directories on commit.
+- **Input validation** — CSV import/export neutralizes spreadsheet formula injection; session restore schema-validates and rejects symlinks; staged filenames can never traverse directories on commit. CSV exports carry a trailing `original_path` column and imports stamp path-less rows with a unique `asset_id`, so staging selection/bulk/delete key on full path (or that id) and duplicate basenames in different folders stay distinct (`POST /api/staging/bulk`; `DESIGN.md` rule 10).
 - **Log path privacy** — absolute paths are redacted from JSONL logs by default (`config.logging.redact_paths`).
 
 ### Reliability
@@ -205,7 +205,7 @@ flowchart LR
 
 ## Web App Features
 
-- **Add media & analyze** — in the desktop app, drag-and-drop or the native file/folder picker; in a browser, use the server-side folder picker (browser drag-and-drop cannot expose real paths). Then parallel FFmpeg frame extraction (single midpoint frame per video, hardware-accelerated) and sequential per-asset AI analysis with progress bars
+- **Add media & analyze** — in the desktop app, drag-and-drop or the native file/folder picker; in a browser, use the server-side folder picker (browser drag-and-drop cannot expose real paths; `GET /api/browse` accepts optional `limit`/`q` with `total_*`/`truncated` counts — the picker requests a capped first page and searches server-side by name in very large folders). Then parallel FFmpeg frame extraction (single midpoint frame per video, hardware-accelerated) and sequential per-asset AI analysis with progress bars
 - **Audio Transcription** — Local Whisper transcription for audio files and video audio tracks, fed into AI analysis context
 - **Document Analysis** — Text extraction from PDF, DOCX, XLSX, CSV, PPTX, TXT, MD, RTF for AI analysis
 - **Editable Staging Matrix** — columns: select checkbox, original filename, type (media/doc/audio), editable proposed filename, category dropdown (with custom entry), comma-separated tags, read-only summary. Search/filter above the table. Native click-to-sort column headers.
@@ -213,13 +213,13 @@ flowchart LR
 - **AI Prompt Profiles** — 9 built-in profiles selectable right before analysis. Changeable per run. Text assets auto-route to document/spreadsheet/audio profiles unless disabled.
 - **Naming Settings** — Configurable `{category}_{topic}_{description}` pattern, case style (snake_case, camelCase, etc.), max filename length — all with live preview updates in the staging table
 - **Re-analyze Selected** — Check specific rows and re-analyze only those assets without re-processing the entire batch
-- **CSV Import/Export** — Export the staging table as CSV (`GET /api/staging/export`), re-import later to restore or modify
+- **CSV Import/Export** — Export the staging table as CSV (`GET /api/staging/export`; columns end with an optional `original_path`), re-import later to restore or modify (legacy 5-column CSVs still import; the import route stamps each row with a unique `asset_id`)
 - **Commit & Export** — Write metadata (XMP, QuickTime, EXIF, IPTC, ID3, Vorbis), optionally sort into category subfolders, then export CSV
 - **Undo/Rollback** — "Rollback last batch" on the Commit & Export page (`POST /api/rollback`)
 - **Sessions** — Save, load, and delete analysis sessions
 - **Settings** — Read/write `config.json` (models, categories, extensions, prompt profiles)
 - **Models** — llama.cpp runtime status and GGUF model download with progress polling
-- **Accessibility & keyboard** — toast/progress announcements for screen readers, keyboard-operable folder-picker rows, Delete removes selected staging rows with Ctrl+Z restoring the last deleted batch (Ctrl+Z while typing still undoes text), and a sidebar that collapses to an icon rail below 1100px
+- **Accessibility & keyboard** — toast/progress announcements for screen readers, keyboard-operable folder-picker rows, Delete removes selected staging rows with Ctrl+Z restoring the last deleted batch (Ctrl+Z while typing still undoes text), a sidebar that collapses to an icon rail below 1100px, and reduced-motion support covering JS animation too (`MotionConfig reducedMotion="user"` + the CSS kill-switch; local rules in `DESIGN.md`)
 
 ### Pages
 
