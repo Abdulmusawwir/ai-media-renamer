@@ -25,6 +25,16 @@ npm run build:desktop
 
 `npm run build:desktop` runs `scripts/build-desktop.ps1`: it removes any stale bundled backend, rebuilds the SPA and backend bundle, then builds the NSIS installer and checks both the installer and its signature. It also copies the installer to `dist\AI-Media-Renamer-<version>-setup.exe` (easy to find; the bundle copy lives in `src-tauri\target\release\bundle\nsis\`). Running `npm run tauri build` on its own can package an old UI and is not supported. Note the plain `ai-media-renamer.exe` in `src-tauri\target\release` is the app binary, not the installer — run the `*-setup.exe` to install.
 
+### Other ways to run it
+
+**Docker** — `docker compose up --build` builds the image (including the frontend) and serves the app on `http://127.0.0.1:8000`. The compose file mounts `./media` into the container at `/media` for the files you want to organize and persists app data in the `renamer_data` volume; its ports bind to loopback only by default.
+
+**Windows quick launcher** — run `start.bat`: it installs Python via winget if missing, installs the package editable (`pip install -e .`), then runs `launch.py` on a free loopback port with the browser opened automatically.
+
+**Manual dev servers** — run the backend with `uvicorn server.main:app --port 8000` and, in a second terminal, `cd frontend && npm install && npm run dev`. The Vite dev server proxies API calls to the backend (typically `http://localhost:5173`). For the full local stack in one command, use `scripts/dev-all.ps1` (see Quick Start below).
+
+**LAN access (opt-in)** — the browser/source server binds to loopback unauthenticated by default. Set `AMR_AUTH_ENABLED=1` to require a bearer token on all `/api/*` routes (the frontend fetches one automatically from `/api/auth/token`), and `AMR_JWT_SECRET` to override the dev fallback secret; see the Security section below. The desktop shell always uses its own per-process token instead.
+
 ---
 
 ## Quick Start
