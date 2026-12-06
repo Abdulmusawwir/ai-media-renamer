@@ -48,7 +48,7 @@ Processes bulk deliveries from multiple shooters. Needs to enforce consistent na
 - [x] High-resolution image downscaling in memory (1024px max edge, no temp files)
 - [x] Single frame extraction (midpoint, fast-seeking via ffmpeg)
 - [x] Phase 2 — Sequential AI analysis via the local llama.cpp runtime (`llama-server`, OpenAI-compatible API); one result streamed per asset over the WebSocket
-- [x] Model selection wizard for first-time users (Qwen2.5-VL 7B/2B + Qwen2.5 3B text model for documents/audio)
+- [x] In-app setup for first-time users (Qwen2.5-VL 7B/2B + Qwen2.5 3B text model for documents/audio), backed by the shared `bootstrap.run_setup_flow` engine
 - [x] Structured AI response parsing with typed error handling
 - [x] Pydantic structured outputs — response schema, `response_format`, retry with fallback
 - [x] Configurable AI prompt with cinematography analysis (shot type, camera movement, lighting, color palette, composition, mood)
@@ -57,13 +57,13 @@ Processes bulk deliveries from multiple shooters. Needs to enforce consistent na
 - [x] Progress bar during extraction and analysis phases
 - [x] 9 AI prompt profiles (General Balanced, General B-Roll, Cinematography, Motion Overlays, Religious Landmarks, Document Naming, Spreadsheet Naming, Audio Files, Custom) — selectable in the web UI before analysis and via CLI `--profile`
 - [x] Automatic profile routing (`prompt_profiles.auto_route`, default on) — text assets override the selected profile by type (`document` → Document Naming, `spreadsheet` → Spreadsheet Naming, `audio` → Audio Files) via a bounded `profile_scope()`; video/image keep the selected profile
-- [x] llama.cpp is the only local runtime — the wizard downloads `llama-server` + a GGUF vision/text model (verified HuggingFace URLs, `hf-mirror` fallback); the `mmproj` projector is required for vision
+- [x] llama.cpp is the only local runtime — setup downloads `llama-server` + a GGUF vision/text model (verified HuggingFace URLs, `hf-mirror` fallback); the `mmproj` projector is required for vision
 - [x] llama.cpp health check; analysis fails fast with an error event when the server is unreachable
 - [x] "Re-analyze Selected" button (replaces per-asset and Re-analyze All buttons)
 - [x] Audio transcription via `faster-whisper` — extract audio track from video, transcribe locally, feed into text analysis pipeline
 
 ### Boot Diagnostics & Environment Lifecycle
-- [x] First-run setup wizard (`bootstrap.py`) downloads ExifTool, FFmpeg, the llama.cpp runtime, and the selected GGUF models with a live progress step label
+- [x] First-run in-app setup (`bootstrap.py` engine via `/api/setup`) downloads ExifTool, FFmpeg, the llama.cpp runtime, and the selected GGUF models with a live progress step label
 - [x] Settings profile persists the chosen runtime (`runtime: "llamacpp"`) and model selection
 - [x] Models page lists installed GGUF models, starts downloads, and polls `/api/models/{name}/download-status`
 - [x] Controlled `llama-server` lifecycle: `ensure_llamacpp_server()` starts it windowless, logs to `logs/llamacpp_server.log`, and `stop_llamacpp_server()` shuts it down
@@ -146,8 +146,8 @@ Processes bulk deliveries from multiple shooters. Needs to enforce consistent na
 | **OS** | Windows 10/11 | Primary target (NLE ecosystem). Linux/macOS secondary (compatible but untested) |
 
 ### Assumptions
-- **Local AI runtime available.** `llama-server` runs on `http://127.0.0.1:8080/v1`, started by the wizard/EXE or `ensure_llamacpp_server()`. The vision model and its `mmproj` projector must both be present; documents/audio use the compact text model.
-- **ExifTool and FFmpeg are in `PATH`.** The wizard and EXE install both into `bin/`; source users can install them independently.
+- **Local AI runtime available.** `llama-server` runs on `http://127.0.0.1:8080/v1`, started by setup or `ensure_llamacpp_server()`. The vision model and its `mmproj` projector must both be present; documents/audio use the compact text model.
+- **ExifTool and FFmpeg are in `PATH`.** Setup and the EXE install both into `bin/`; source users can install them independently.
 - **Single analysis job.** The server keeps one in-memory staging set and one cancellation event; no state is shared between browser tabs.
 - **Files are under 4 GB typical.** `LargeFileSupport=1` is enabled in ExifTool args for oversized files, but very large files (>10 GB) may cause longer processing times.
 - **Network reliability for the local AI.** Inference runs over loopback HTTP; transient failures are retried once.
