@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { PageHeader } from "../components/PageHeader";
 import { Download, Cpu, Boxes } from "lucide-react";
@@ -31,6 +31,7 @@ export default function Models() {
   };
 
   const [downloads, setDownloads] = useState<Record<string, ModelDownloadStatus>>({});
+  const pollingRef = useRef(false);
 
   // Poll in-flight downloads (the status endpoint has existed unused; a
   // single-model download is not a first-run setup, so stay on this page).
@@ -40,6 +41,9 @@ export default function Models() {
       .map(([name]) => name);
     if (!active.length) return;
     const timer = window.setInterval(async () => {
+      if (pollingRef.current) return;
+      pollingRef.current = true;
+      try {
       for (const name of active) {
         try {
           const st = await getModelDownloadStatus(name);
@@ -65,6 +69,9 @@ export default function Models() {
         } catch {
           /* transient poll failure: keep polling */
         }
+      }
+      } finally {
+        pollingRef.current = false;
       }
     }, 1000);
     return () => window.clearInterval(timer);
