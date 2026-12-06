@@ -174,6 +174,9 @@ def run_analysis(
         for idx, raw in enumerate(files, 1):
             if cancel_event is not None and cancel_event.is_set():
                 cancelled = True
+                # State first, event second: a client that probes
+                # GET /staging on receipt must already see the terminal state.
+                deps.update_run_state(status="cancelled", processed=len(staging))
                 emit(make_event("cancelled", kept=len(staging), total=total))
                 break
 
@@ -263,6 +266,11 @@ def run_analysis(
             emit(make_event("asset_analyzed", asset=asset, index=idx, total=total))
 
         deps.set_active_staging(staging)
+        if staging:
+            # Persist the finished/cancelled run's results immediately so a
+            # backend crash after analysis does not lose reviewed work
+            # before the user's first edit-save.
+            deps.write_staging_draft(staging)
         if cancelled:
             deps.update_run_state(status="cancelled", processed=len(staging))
             return staging

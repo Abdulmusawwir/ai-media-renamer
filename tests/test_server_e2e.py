@@ -8,6 +8,7 @@ monkeypatches below.
 
 from __future__ import annotations
 
+import json
 import time
 
 from fastapi.testclient import TestClient
@@ -59,6 +60,8 @@ def test_rest_smoke():
 
 
 def test_ws_analysis_flow(monkeypatch, tmp_path):
+    draft_file = tmp_path / "staging-draft.json"
+    monkeypatch.setattr(deps, "DRAFT_FILE", draft_file)
     monkeypatch.setattr(engine, "process_image_to_base64", lambda p: "data:image/jpeg;base64,xxxx")
     monkeypatch.setattr(engine, "analyze_asset_with_ai", _fake_asset)
     # run_analysis() fail-fasts when no AI server answers; simulate one.
@@ -79,6 +82,11 @@ def test_ws_analysis_flow(monkeypatch, tmp_path):
     # The asset's category is the engine's normalized form of the AI suggestion.
     assert analyzed["asset"]["category"] == engine.validate_category("pets")[0]
     assert deps.get_active_staging()  # run_analysis persisted staging
+    # Run-end draft: a backend restart right after analysis must not lose
+    # the results (draft excludes thumbnails by design).
+    draft = json.loads(draft_file.read_text(encoding="utf-8"))
+    assert len(draft) == 1
+    assert "base64_data" not in draft[0]
 
 
 def test_ws_analysis_can_cancel(monkeypatch, tmp_path):

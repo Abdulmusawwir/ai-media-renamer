@@ -238,7 +238,12 @@ class TestStagingDraftAndPayload:
             assert client.put("/api/staging", json=[self.ROW]).status_code == 200
             stripped = {k: v for k, v in self.ROW.items() if k != "base64_data"}
             assert client.put("/api/staging", json=[stripped]).status_code == 200
-            staged = client.get("/api/staging").json()["assets"]
+            # Default GET strips thumbnails (slim payload); opt-in returns them.
+            plain = client.get("/api/staging").json()["assets"]
+            assert plain[0]["base64_data"] == ""
+            staged = client.get(
+                "/api/staging", params={"include_thumbs": "true"}
+            ).json()["assets"]
             assert staged[0]["base64_data"] == "AAAA"
         finally:
             _deps.set_active_staging(previous)

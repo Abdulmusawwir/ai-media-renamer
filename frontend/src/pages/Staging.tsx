@@ -212,7 +212,7 @@ function CategoryCell({
 export default function Staging() {
   const navigate = useNavigate();
   const toast = useToast();
-  const query = useStaging();
+  const query = useStaging(true);
   const categories = useStore((s) => s.categories);
   const bulk = useBulkUpdateStaging();
   const save = useSaveStaging();

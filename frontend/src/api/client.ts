@@ -226,8 +226,9 @@ export function browseFolder(
   return request<BrowseResponse>("GET", qs ? `/api/browse?${qs}` : "/api/browse");
 }
 
-export function getStaging(): Promise<StagingList> {
-  return request<StagingList>("GET", "/api/staging");
+export function getStaging(includeThumbs = false): Promise<StagingList> {
+  const qs = includeThumbs ? "?include_thumbs=true" : "";
+  return request<StagingList>("GET", `/api/staging${qs}`);
 }
 
 // PUT /api/staging expects the full list (array) as the body.

@@ -51,10 +51,13 @@ export function useSessions() {
   });
 }
 
-export function useStaging() {
+export function useStaging(includeThumbs = false) {
   return useQuery({
-    queryKey: ["staging"],
-    queryFn: getStaging,
+    // Distinct cache entry for the thumbnail-bearing variant: only the
+    // Staging page requests those (hover previews); every other consumer
+    // gets the slim payload.
+    queryKey: ["staging", includeThumbs ? "thumbs" : "plain"],
+    queryFn: () => getStaging(includeThumbs),
   });
 }
 

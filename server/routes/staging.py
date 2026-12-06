@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import PlainTextResponse
 
 import engine
@@ -16,10 +16,21 @@ router = APIRouter(prefix="/api", tags=["staging"])
 
 
 @router.get("/staging", dependencies=[Depends(deps.require_auth)])
-def get_staging() -> dict:
-    """Return the current staging list plus the last analysis run state."""
+def get_staging(include_thumbs: bool = Query(default=False)) -> dict:
+    """Return the current staging list plus the last analysis run state.
+
+    Thumbnails (base64_data) are stripped unless ``include_thumbs=true``:
+    at hundreds of rows they dominate the payload, and only the Staging
+    page's hover previews need them. Keys stay present (as "") so the row
+    shape is unchanged for clients.
+    """
+    assets = deps.get_active_staging()
+    if not include_thumbs:
+        assets = [
+            {**row, "base64_data": ""} if row.get("base64_data") else row for row in assets
+        ]
     return {
-        "assets": deps.get_active_staging(),
+        "assets": assets,
         "count": len(deps.ACTIVE_STAGING),
         "run": deps.get_run_state(),
     }
