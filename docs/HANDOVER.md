@@ -4,7 +4,7 @@ Facts on disk, not conversation history. Read this before making changes.
 
 ## Current work
 
-- `main` clean. Latest code change: `17bb627` (keep-alive suite).
+- `main` is the v2.2.6 release line. The latest functional code change is the keep-alive suite; commits since then (including this documentation pass) are docs only. Start navigation at `docs/README.md`.
 - Version stays **2.2.6**. The release assets were replaced again with this build after installed verification.
 - Task complete: minimal setup window, visible launch, instant sidebar navigation, keep-alive pages, resumable downloads, custom setup title bar, and an in-app startup-error page. Tray Show/Quit confirmed working by the user.
 
@@ -16,8 +16,7 @@ Facts on disk, not conversation history. Read this before making changes.
 - Setup window is frameless with an in-app title bar (minimize/maximize/close, drag region).
 - Backend startup failures now show an in-app error page (Retry / Open Logs / Quit) instead of a native dialog.
 - Sidebar items preload their lazy page chunk on hover/focus, so even a click before the idle preload runs does not flash the route fallback.
-- The desktop build script copies the installer to `dist\AI-Media-Renamer-<version>-setup.exe`; the plain `ai-media-renamer.exe` in `target\release` is the app binary, not the installer.
-- `scripts/build-desktop.ps1` now copies the installer to `dist\AI-Media-Renamer-<version>-setup.exe` (the bundle folder next to the plain app exe was easy to miss).
+- The desktop build script copies the installer to `dist\AI-Media-Renamer-<version>-setup.exe` so it is not hidden in the bundle folder; the plain `ai-media-renamer.exe` in `target\release` is the app binary, not the installer (the bundle-folder NSIS file is the installer).
 - Moved `/setup` outside the app shell: standalone minimal layout with no sidebar, header, banners or toasts from the main window.
 - Main window is shown immediately on creation (backend is already ready), instead of waiting hidden in the tray for the SPA's `desktop_ready`.
 - Lazy route chunks preload on idle and the route fallback is a skeleton, so sidebar switches measured 52–113 ms in the browser pass with no plain "Loading…" flash.
@@ -27,6 +26,7 @@ Facts on disk, not conversation history. Read this before making changes.
 - React `/setup` page (select → plan → running) in a dedicated Tauri window created from config like the main window and built on a worker thread; tray setup and the missing-AI banner open the same window without stopping the backend.
 - Confirmation plan derives dependencies and recommended models from the selected use cases; nothing is preselected.
 - Removed the splash window and `src-tauri/splash`; `frontendDist` points at the SPA build and both capabilities include `setup`.
+- Documentation brought to the shipped state: `docs/README.md` now indexes live vs historical docs, and the files under `docs/superpowers/` carry "current implementation" banners (splash removed, in-app `/setup`, visible-on-launch main window, startup-error page) instead of being rewritten. Their bodies remain the v2.2.0 audit trail.
 - Earlier in this release line: setup-before-server ordering fix, failure logging to `cache/debug.log`, Phase A/B guided Analysis, session restore by filename, per-file status by full path, and removal of the duplicate PyInstaller install.
 
 ## Verification performed
@@ -40,7 +40,7 @@ Facts on disk, not conversation history. Read this before making changes.
 | Frontend tests | `npm test` | 8 files, 41 tests passed |
 | Frontend build | `npm run build` | passed |
 | Rust format/lint/tests | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (GNU tweaks) | clean / clean / 18 passed |
-| PR checks | #21, #23, #24, #25, #26, #27 | all green, including required `tests` |
+| PR checks | every merged PR for this release line (code and docs) | all green, including required `tests` |
 | Installer signature | minisign verification with configured public key | verified; local installer hash matches the published asset |
 | Installed setup window | Playwright over CDP on the installed build | banner button opened `/setup`; shell log shows window created and navigation requested |
 | Model download | Videos profile through the in-app setup window | Qwen 2 VL 7B (4,683,072,416 bytes) + mmproj (721,032,672 bytes) + Whisper downloaded and checksum-verified; setup success; `/api/environment` reports `llamacpp_running=true`, `model_available=true`, `vision_models=["qwen2.5vl:7b"]` |
@@ -55,11 +55,11 @@ No E2E suite exists; browser checks were manual Playwright runs. Two blank-windo
 
 ## Pending / uncommitted
 
-- None. Working tree clean on `main` apart from this handover update.
+- No functional work pending in this document. Documentation-only updates land by pull request like everything else; the only outstanding check is under "Waiting on the user".
 
 ## Waiting on the user
 
-- Clean-machine first-run wizard with an empty `%APPDATA%\ai-media-renamer` and no network cache.
+- Clean-machine first-run setup (in-app `/setup` window) with an empty `%APPDATA%\ai-media-renamer` and no network cache.
 - Any future push, merge or release needs a new explicit yes. Version stays 2.2.6.
 
 ## Warnings and hard stops
