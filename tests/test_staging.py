@@ -267,6 +267,42 @@ class TestStagingDraftAndPayload:
             _deps.set_active_staging(previous)
 
 
+class TestDiagnosticsAndThumbnail:
+    def test_diagnostics_bundle_has_no_raw_data_dir(self):
+        import engine as _engine
+
+        resp = TestClient(app).get("/api/diagnostics")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["version"] == _engine.VERSION
+        assert isinstance(body["disk_free_bytes"], int)
+        assert str(_engine.USER_DATA_DIR) not in json.dumps(body)
+        assert "config" in body and "environment" in body
+
+    def test_setup_plan_reports_disk_free(self):
+        resp = TestClient(app).get("/api/setup/plan")
+        assert resp.status_code == 200
+        assert isinstance(resp.json()["disk_free_bytes"], int)
+
+    def test_thumbnail_regenerates_for_image(self, tmp_path, monkeypatch):
+        import engine as _engine
+
+        monkeypatch.setattr(
+            _engine, "process_image_to_base64", lambda p: "data:image/jpeg;base64,zz"
+        )
+        img = tmp_path / "pic.jpg"
+        img.write_bytes(b"x")
+        resp = TestClient(app).post("/api/assets/thumbnail", json={"path": str(img)})
+        assert resp.status_code == 200
+        assert resp.json()["base64_data"].startswith("data:image")
+
+    def test_thumbnail_missing_file_404(self, tmp_path):
+        resp = TestClient(app).post(
+            "/api/assets/thumbnail", json={"path": str(tmp_path / "nope.jpg")}
+        )
+        assert resp.status_code == 404
+
+
 class TestBulkEditRoute:
     """POST /api/staging/bulk keys on full path (DESIGN.md rule 10).
 

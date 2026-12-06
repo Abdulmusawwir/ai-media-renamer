@@ -53,6 +53,10 @@ def browse(
         default=None, ge=1, le=20000, description="Max entries returned per list (default: all)"
     ),
     q: str = Query(default="", description="Only entries whose name contains this text"),
+    offset: int = Query(default=0, ge=0, description="Skip this many matching entries per list"),
+    recursive: bool = Query(
+        default=False, description="Search subfolders too (scanned-entry capped)"
+    ),
 ) -> dict:
     """List files and subfolders of ``path`` (default: the user's home dir).
 
@@ -69,6 +73,9 @@ def browse(
     instead of shipping (and rendering) every entry: with no ``limit`` the
     response is the full listing exactly as before, plus ``total_folders`` /
     ``total_files`` (matching counts before limiting) and ``truncated``.
+    ``offset`` pages per list over the matching entries; ``recursive``
+    searches subfolders as well (matching by name at any depth, scanned
+    entries capped at 20,000 with ``scanned_capped`` reported).
     """
     root = Path.home()
     target = Path(path) if path else root
@@ -85,27 +92,56 @@ def browse(
     files: list[dict] = []
     total_folders = 0
     total_files = 0
+    scanned_capped = False
+
+    def consider(entry: Path) -> None:
+        nonlocal total_folders, total_files
+        if needle and needle not in entry.name.lower():
+            return
+        if entry.is_dir():
+            ordinal = total_folders
+            total_folders += 1
+            if ordinal >= offset and (limit is None or len(folders) < limit):
+                folders.append({"name": entry.name, "path": str(entry), "kind": "folder"})
+        elif entry.is_file():
+            ordinal = total_files
+            total_files += 1
+            if ordinal >= offset and (limit is None or len(files) < limit):
+                kind = _is_media(entry.name)
+                files.append(
+                    {
+                        "name": entry.name,
+                        "path": str(entry),
+                        "kind": kind or "other",
+                        "is_media": kind is not None,
+                        "size": entry.stat().st_size,
+                    }
+                )
+
     try:
-        for entry in sorted(target.iterdir(), key=lambda e: e.name.lower()):
-            if needle and needle not in entry.name.lower():
-                continue
-            if entry.is_dir():
-                total_folders += 1
-                if limit is None or len(folders) < limit:
-                    folders.append({"name": entry.name, "path": str(entry), "kind": "folder"})
-            elif entry.is_file():
-                total_files += 1
-                if limit is None or len(files) < limit:
-                    kind = _is_media(entry.name)
-                    files.append(
-                        {
-                            "name": entry.name,
-                            "path": str(entry),
-                            "kind": kind or "other",
-                            "is_media": kind is not None,
-                            "size": entry.stat().st_size,
-                        }
-                    )
+        if recursive:
+            scanned = 0
+            for root, dirs, filenames in os.walk(target):
+                dirs.sort(key=str.lower)
+                for name in dirs:
+                    scanned += 1
+                    if scanned > 20000:
+                        scanned_capped = True
+                        break
+                    consider(Path(root) / name)
+                if scanned_capped:
+                    break
+                for name in sorted(filenames, key=str.lower):
+                    scanned += 1
+                    if scanned > 20000:
+                        scanned_capped = True
+                        break
+                    consider(Path(root) / name)
+                if scanned_capped:
+                    break
+        else:
+            for entry in sorted(target.iterdir(), key=lambda e: e.name.lower()):
+                consider(entry)
     except PermissionError:
         raise HTTPException(status_code=403, detail="permission denied")
 
@@ -117,5 +153,6 @@ def browse(
         "files": files,
         "total_folders": total_folders,
         "total_files": total_files,
-        "truncated": total_folders > len(folders) or total_files > len(files),
+        "truncated": total_folders > offset + len(folders) or total_files > offset + len(files),
+        "scanned_capped": scanned_capped,
     }

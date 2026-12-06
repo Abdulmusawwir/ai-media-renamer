@@ -122,6 +122,7 @@ def setup_plan() -> dict:
             "ffmpeg": bool(engine._resolve_binary_path("ffmpeg")),
             "exiftool": bool(engine._resolve_binary_path("exiftool")),
         },
+        "disk_free_bytes": engine.disk_free_bytes(),
     }
 
 

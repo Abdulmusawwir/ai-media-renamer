@@ -59,6 +59,12 @@ class StagingImportRequest(BaseModel):
     csv: str = ""
 
 
+class ThumbnailRequest(BaseModel):
+    """Request a regenerated preview thumbnail for a staged file."""
+
+    path: str = ""
+
+
 class ModelsDownloadRequest(BaseModel):
     """Request to download a model by name."""
 

@@ -3344,6 +3344,23 @@ def _llamacpp_server_running() -> bool:
         return False
 
 
+def disk_free_bytes(path: str | Path | None = None) -> int | None:
+    """Free bytes on the volume holding ``path`` (default: the data dir).
+
+    Walks up to the nearest existing ancestor so a not-yet-created data
+    dir on a fresh install still reports its volume's free space.
+    """
+    target = Path(path) if path else USER_DATA_DIR
+    while not target.exists():
+        if target.parent == target:
+            return None
+        target = target.parent
+    try:
+        return shutil.disk_usage(target).free
+    except OSError:
+        return None
+
+
 def check_environment(profile: list[str] | None = None) -> dict[str, Any]:
     """Verify all required tools and services are available.
 
