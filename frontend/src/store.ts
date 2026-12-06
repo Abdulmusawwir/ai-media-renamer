@@ -65,7 +65,8 @@ interface AppState {
 
 let toastSeq = 0;
 
-/** Toast stewardship (DESIGN.md rule 8): cap the stack, and auto-dismiss
+/** Toast stewardship (DESIGN.md rule 8): cap the stack (oldest non-error
+ *  dropped first, so unread errors survive a burst), and auto-dismiss
  *  success/info notifications. Errors stay until dismissed — they often
  *  carry diagnostics the user must read (e.g. the folder-picker probe). */
 export const MAX_TOASTS = 5;
@@ -105,9 +106,17 @@ export const useStore = create<AppState>((set, get) => ({
     set((state) => ({ analysisSettings: { ...state.analysisSettings, ...s } })),
   pushToast: (kind, message) => {
     const id = ++toastSeq;
-    set((state) => ({
-      toasts: [...state.toasts, { id, kind, message }].slice(-MAX_TOASTS),
-    }));
+    set((state) => {
+      const next = [...state.toasts, { id, kind, message }];
+      // Cap the stack without evicting unread errors: drop the oldest
+      // non-error first; only if every retained toast is an error does
+      // the oldest error go.
+      while (next.length > MAX_TOASTS) {
+        const idx = next.findIndex((t) => t.kind !== "error");
+        next.splice(idx === -1 ? 0 : idx, 1);
+      }
+      return { toasts: next };
+    });
     const timeout = TOAST_AUTO_DISMISS_MS[kind];
     if (timeout !== undefined) {
       globalThis.setTimeout(() => get().dismissToast(id), timeout);
