@@ -37,6 +37,21 @@ function isPlausiblePath(value: unknown): value is string {
   return /^[A-Za-z]:[\\/]/.test(value) || value.startsWith("\\") || value.startsWith("/");
 }
 
+/** Record a recently-used folder (shared by the picker and Analysis add paths). */
+export function recordRecentDir(dir: string): RecentDir[] {
+  if (!isPlausiblePath(dir)) return readRecentDirs();
+  const next = [
+    { path: dir, at: Date.now() },
+    ...readRecentDirs().filter((entry) => entry.path !== dir),
+  ].slice(0, MAX_RECENTS);
+  try {
+    localStorage.setItem(RECENTS_KEY, JSON.stringify(next));
+  } catch {
+    /* ignore persistence failures */
+  }
+  return next;
+}
+
 export function readRecentDirs(): RecentDir[] {
   try {
     const raw = localStorage.getItem(RECENTS_KEY);
@@ -61,9 +76,11 @@ export function readRecentDirs(): RecentDir[] {
 interface DirectoryPickerProps {
   onAddFile: (entry: BrowseEntry) => void;
   onAddFiles?: (entries: BrowseEntry[]) => void;
+  /** When set, folder rows pick that folder instead of navigating into it. */
+  onPickFolder?: (path: string) => void;
 }
 
-export default function DirectoryPicker({ onAddFile, onAddFiles }: DirectoryPickerProps) {
+export default function DirectoryPicker({ onAddFile, onAddFiles, onPickFolder }: DirectoryPickerProps) {
   const [browse, setBrowse] = useState<BrowseResponse | null>(null);
   const [path, setPath] = useState<string>("");
   const [busy, setBusy] = useState(false);
@@ -78,19 +95,7 @@ export default function DirectoryPicker({ onAddFile, onAddFiles }: DirectoryPick
   const toast = useToast();
 
   const pushRecent = useCallback((dir: string) => {
-    if (!isPlausiblePath(dir)) return;
-    setRecents((prev) => {
-      const next = [
-        { path: dir, at: Date.now() },
-        ...prev.filter((entry) => entry.path !== dir),
-      ].slice(0, MAX_RECENTS);
-      try {
-        localStorage.setItem(RECENTS_KEY, JSON.stringify(next));
-      } catch {
-        /* ignore persistence failures */
-      }
-      return next;
-    });
+    setRecents(recordRecentDir(dir));
   }, []);
 
   const searchTimer = useRef<number | null>(null);
@@ -274,6 +279,17 @@ export default function DirectoryPicker({ onAddFile, onAddFiles }: DirectoryPick
             Add all visible ({visibleFiles.filter((f) => f.is_media).length})
           </button>
         )}
+        {onPickFolder && (
+          <button
+            type="button"
+            className="ui-btn ui-btn-primary text-xs"
+            style={{ padding: "4px 10px" }}
+            disabled={!browse}
+            onClick={() => browse && onPickFolder(browse.path)}
+          >
+            Use this folder
+          </button>
+        )}
       </div>
 
       {recents.length > 0 && (
@@ -418,7 +434,7 @@ export default function DirectoryPicker({ onAddFile, onAddFiles }: DirectoryPick
               <li key={f.path}>
                 <button
                   className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm text-accent hover:bg-bg-elev-2"
-                  onClick={() => doBrowse(f.path)}
+                  onClick={() => (onPickFolder ? onPickFolder(f.path) : void doBrowse(f.path))}
                 >
                   <Folder size={15} />
                   <span className="flex-1 truncate" dir="auto" title={f.path}>

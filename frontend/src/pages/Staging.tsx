@@ -228,6 +228,7 @@ export default function Staging() {
   const [globalFilter, setGlobalFilter] = useState("");
   const [bulkCategory, setBulkCategory] = useState<string>("");
   const [bulkNewCategory, setBulkNewCategory] = useState<string>("");
+  const [bulkTag, setBulkTag] = useState<string>("");
   const lastClicked = useRef<string | null>(null);
   const deletedRowsRef = useRef<Array<{ index: number; row: StagedAsset }>>([]);
   const parentRef = useRef<HTMLDivElement>(null);
@@ -244,7 +245,10 @@ export default function Staging() {
   const savePromiseRef = useRef<Promise<boolean> | null>(null);
   const saveGenRef = useRef(0);
   const [pendingHiddenAction, setPendingHiddenAction] = useState<
-    { type: "delete" } | { type: "bulk"; category: string } | null
+    | { type: "delete" }
+    | { type: "bulk"; category: string }
+    | { type: "tagadd"; tag: string }
+    | null
   >(null);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const shortcutsButtonRef = useRef<HTMLButtonElement>(null);
@@ -857,9 +861,44 @@ export default function Staging() {
     setPendingHiddenAction(null);
     if (pending.type === "delete") {
       performDelete(keys);
+    } else if (pending.type === "tagadd") {
+      performBulkTag(keys, pending.tag);
     } else {
       void performBulk(keys, pending.category);
     }
+  };
+
+  const performBulkTag = (keys: string[], tag: string) => {
+    const keySet = new Set(keys);
+    const changed = rows.filter(
+      (row, index) => keySet.has(rowIdFor(row, index)) && !(row.tags ?? []).includes(tag),
+    ).length;
+    setRows((prev) =>
+      prev.map((r, idx) =>
+        keySet.has(rowIdFor(r, idx)) && !(r.tags ?? []).includes(tag)
+          ? { ...r, tags: [...(r.tags ?? []), tag] }
+          : r,
+      ),
+    );
+    dirtyRef.current = true;
+    if (changed === 0) {
+      toast.info(`Tag "${tag}" is already on every selected row.`);
+    } else {
+      toast.success(`Added tag "${tag}" to ${changed} row${changed === 1 ? "" : "s"}.`);
+    }
+  };
+
+  const applyBulkTag = () => {
+    const tag = bulkTag.trim().replace(/^,+\s*/, "");
+    if (selectedKeys.length === 0 || !tag) {
+      toast.error("Select rows and type a tag to add.");
+      return;
+    }
+    if (visibleHiddenCount(selectedKeys) > 0) {
+      setPendingHiddenAction({ type: "tagadd", tag });
+      return;
+    }
+    performBulkTag(selectedKeys, tag);
   };
 
   const onSave = async () => {
@@ -994,7 +1033,11 @@ export default function Staging() {
           role="alert"
         >
           <span>
-            {pendingHiddenAction.type === "delete" ? "Delete" : "Apply category to"}{" "}
+            {pendingHiddenAction.type === "delete"
+              ? "Delete"
+              : pendingHiddenAction.type === "tagadd"
+                ? `Add tag "${pendingHiddenAction.tag}" to`
+                : "Apply category to"}{" "}
             {selectedKeys.length} selected rows, including{" "}
             {hiddenSelectedCount(selectedKeys, visibleRows.map((r) => r.id))} hidden by the
             filter?
@@ -1004,7 +1047,11 @@ export default function Staging() {
             style={{ padding: "4px 10px" }}
             onClick={() => confirmHiddenAction("all")}
           >
-            {pendingHiddenAction.type === "delete" ? "Delete all" : "Apply to all"}
+            {pendingHiddenAction.type === "delete"
+              ? "Delete all"
+              : pendingHiddenAction.type === "tagadd"
+                ? "Add to all"
+                : "Apply to all"}
           </button>
           <button
             className="ui-btn ui-btn-secondary"
@@ -1052,6 +1099,24 @@ export default function Staging() {
           disabled={bulk.isPending}
         >
           <Tag size={14} /> Apply to selected
+        </button>
+        <input
+          type="text"
+          aria-label="Tag to add to selected rows"
+          value={bulkTag}
+          onChange={(e) => setBulkTag(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") applyBulkTag();
+          }}
+          placeholder="or add tag"
+          className="w-32 rounded-md border border-border bg-bg px-3 py-1.5 text-sm placeholder:text-text-dim"
+        />
+        <button
+          className="ui-btn ui-btn-secondary"
+          onClick={applyBulkTag}
+          disabled={bulk.isPending}
+        >
+          Add tag
         </button>
         <span className="text-xs text-text-dim" role="status">
           {saveStatus === "saving"

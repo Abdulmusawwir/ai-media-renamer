@@ -30,6 +30,7 @@ import { useStore, useToast, type AnalysisSettings } from "../store";
 import { desktop, isDesktop } from "../desktop";
 import DirectoryPicker, {
   readRecentDirs,
+  recordRecentDir,
   type RecentDir,
 } from "../components/DirectoryPicker";
 import { relativeTime, relativeFromIso } from "../utils/relativeTime";
@@ -178,6 +179,11 @@ export default function Analysis() {
     (paths: string[]) => {
       const clean = paths.filter(Boolean);
       if (!clean.length) return;
+      // Every add path (drag/drop, native pickers, second-instance, folder
+      // picker) funnels here - record parent folders as recents.
+      [...new Set(clean.map((p) => p.split(/[\\/]/).slice(0, -1).join("\\")).filter(Boolean))].forEach(
+        (dir) => recordRecentDir(dir),
+      );
       const unique = Array.from(new Set([...filesRef.current, ...clean]));
       const added = unique.length - filesRef.current.length;
       filesRef.current = unique;
@@ -871,9 +877,32 @@ export default function Analysis() {
             >
               Choose files
             </button>
-            {/* Native folder picking is intentionally not wired to the files list:
-                the backend analyses individual files, and folder browsing is
-                already covered by the server-side DirectoryPicker below. */}
+            <button
+              type="button"
+              className="rounded-md border border-border bg-bg-elev-2 px-3 py-1.5 text-xs hover:bg-bg-elev"
+              onClick={async () => {
+                try {
+                  const picked = await desktop.pickFolder();
+                  if (!picked) return;
+                  const res = await browseFolder(picked, { limit: 2000 });
+                  const media = res.files.filter((f) => f.is_media).map((f) => f.path);
+                  if (!media.length) {
+                    toast.info("No media files in that folder.");
+                    return;
+                  }
+                  if (res.truncated) {
+                    toast.info(
+                      `That folder is large - added the first ${media.length} of ${res.total_files ?? media.length} media files. Use the Folder tab search for the rest.`,
+                    );
+                  }
+                  addFiles(media);
+                } catch (err) {
+                  toast.error(`Could not open that folder: ${String(err)}`);
+                }
+              }}
+            >
+              Choose folder
+            </button>
           </div>
         )}
 

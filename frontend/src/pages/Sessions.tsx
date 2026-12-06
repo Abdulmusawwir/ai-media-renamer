@@ -9,7 +9,7 @@ import {
   useLoadSession,
   useStaging,
 } from "../hooks/api";
-import { useToast } from "../store";
+import { useStore, useToast, type AnalysisSettings } from "../store";
 import { SkeletonRows } from "../components/Skeleton";
 import { relativeFromIso } from "../utils/relativeTime";
 import { sessionKey } from "../utils/analysisResults";
@@ -27,6 +27,8 @@ export default function Sessions() {
   const del = useDeleteSession();
   const load = useLoadSession();
   const [notice, setNotice] = useState<string | null>(null);
+  const analysisSettings = useStore((s) => s.analysisSettings);
+  const setAnalysisSettings = useStore((s) => s.setAnalysisSettings);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const stagingQuery = useStaging();
   const stagedCount = stagingQuery.data?.assets.length ?? 0;
@@ -80,7 +82,16 @@ export default function Sessions() {
   const onSave = async () => {
     setNotice(null);
     try {
-      const res = await save.mutateAsync({});
+      let savedProfile = "";
+      try {
+        savedProfile = localStorage.getItem("amr:analysis-profile") ?? "";
+      } catch {
+        /* storage unavailable */
+      }
+      const res = await save.mutateAsync({
+        ...analysisSettings,
+        ...(savedProfile ? { profile: savedProfile } : {}),
+      });
       setNotice(`Saved session: ${res.path}`);
       toast.success("Session saved.");
     } catch (err) {
@@ -92,6 +103,25 @@ export default function Sessions() {
     setNotice(null);
     try {
       const res = await load.mutateAsync(id);
+      // Restore saved analysis settings (whitelisted keys only).
+      const savedSettings = (res as { settings?: Record<string, unknown> }).settings;
+      if (savedSettings && typeof savedSettings === "object") {
+        const allowed = ["case_style", "max_chars", "language", "sort_folders", "skip_rename", "skip_metadata"] as const;
+        const patch: Partial<AnalysisSettings> = {};
+        for (const key of allowed) {
+          if (key in savedSettings) {
+            (patch as Record<string, unknown>)[key] = savedSettings[key];
+          }
+        }
+        if (Object.keys(patch).length) setAnalysisSettings(patch);
+        if (typeof savedSettings.profile === "string" && savedSettings.profile) {
+          try {
+            localStorage.setItem("amr:analysis-profile", savedSettings.profile);
+          } catch {
+            /* ignore */
+          }
+        }
+      }
       setNotice(`Loaded ${res.asset_count} asset${res.asset_count === 1 ? "" : "s"}. Opening staging…`);
       toast.success(`Session restored: ${res.asset_count} assets.`);
       navigate("/staging");

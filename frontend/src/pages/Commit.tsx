@@ -6,6 +6,8 @@ import { useStaging, useCommit, useRollback, downloadStagingCsv } from "../hooks
 import { useStore, useToast } from "../store";
 import { middleTruncate } from "../utils/middleTruncate";
 import ConfirmDialog from "../components/ConfirmDialog";
+import DirectoryPicker from "../components/DirectoryPicker";
+import { desktop, isDesktop } from "../desktop";
 import { rowIdFor } from "../utils/stagingSelection";
 import {
   getRollbackBatches,
@@ -51,6 +53,8 @@ export default function Commit() {
     [stagingSelection],
   );
   const [scope, setScope] = useState<"selected" | "all">("selected");
+  const [targetDir, setTargetDir] = useState<string | null>(null);
+  const [showTargetPicker, setShowTargetPicker] = useState(false);
   const scopedRows = useMemo(() => {
     if (scope !== "selected") return rows;
     const selected = new Set(selectedIds);
@@ -104,6 +108,7 @@ export default function Commit() {
     setPreviewError("");
     previewCommit({
       assets: stripThumbs(scopedRows),
+      ...(targetDir ? { target_dir: targetDir } : {}),
       sort_folders: sortFolders,
       skip_rename: skipRename,
     })
@@ -121,7 +126,7 @@ export default function Commit() {
     return () => {
       cancelled = true;
     };
-  }, [dialogOpen, scopedRows, sortFolders, skipRename, previewNonce]);
+  }, [dialogOpen, scopedRows, sortFolders, skipRename, targetDir, previewNonce]);
 
   const collisions = useMemo(() => {
     if (!preview) return [];
@@ -155,6 +160,7 @@ export default function Commit() {
     try {
       const res = await commitMut.mutateAsync({
         assets: stripThumbs(toCommit),
+        ...(targetDir ? { target_dir: targetDir } : {}),
         sort_folders: sortFolders,
         skip_rename: skipRename,
         skip_metadata: skipMetadata,
@@ -522,10 +528,77 @@ export default function Commit() {
             All staged rows ({rows.length})
           </label>
         </div>
+        <div className="mb-3 space-y-2 text-sm">
+          <div className="font-medium">Destination</div>
+          <label className="flex items-center gap-2">
+            <input
+              type="radio"
+              name="commit-destination"
+              checked={targetDir === null}
+              onChange={() => setTargetDir(null)}
+            />
+            Their current folders (in place)
+          </label>
+          <label className="flex items-center gap-2">
+            <input
+              type="radio"
+              name="commit-destination"
+              checked={targetDir !== null}
+              onChange={() => setShowTargetPicker(true)}
+            />
+            Chosen folder…
+          </label>
+          {targetDir && (
+            <div className="flex items-center gap-2 pl-6">
+              <span className="min-w-0 flex-1 truncate" dir="auto" title={targetDir}>
+                {targetDir}
+              </span>
+              <button
+                type="button"
+                className="text-accent hover:underline"
+                onClick={() => setTargetDir(null)}
+              >
+                Clear
+              </button>
+            </div>
+          )}
+          <button
+            type="button"
+            className="ui-btn ui-btn-secondary ml-6"
+            style={{ padding: "4px 10px" }}
+            onClick={async () => {
+              if (isDesktop) {
+                try {
+                  const picked = await desktop.pickFolder();
+                  if (picked) setTargetDir(picked);
+                } catch (err) {
+                  toast.error(`Could not open the folder picker: ${String(err)}`);
+                }
+              } else {
+                setShowTargetPicker((v) => !v);
+              }
+            }}
+          >
+            Choose folder…
+          </button>
+          {showTargetPicker && !isDesktop && (
+            <div className="max-h-64 overflow-auto pl-6">
+              <DirectoryPicker
+                onAddFile={() => {}}
+                onPickFolder={(path) => {
+                  setTargetDir(path);
+                  setShowTargetPicker(false);
+                }}
+              />
+            </div>
+          )}
+        </div>
         <p className="mb-3 text-sm text-text-dim">
-          {sortFolders
-            ? "Files will move into category subfolders under their current folders."
-            : "Files will be renamed in place in their current folders."}
+          {targetDir
+            ? `Files will move into ${targetDir}${sortFolders ? " (separate subfolder per category)" : ""}.`
+            : sortFolders
+              ? "Files will move into category subfolders under their current folders."
+              : "Files will be renamed in place in their current folders."}
           {skipRename && " Skip rename is on: files are copied keeping their original names."}
           {skipMetadata && " Skip metadata is on: no tags will be written inside the files."}
         </p>

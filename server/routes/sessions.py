@@ -63,7 +63,11 @@ def load_session_by_id(session_id: str) -> dict:
     staged = data.get("staged_assets", [])
     deps.set_active_staging(staged)
     deps.write_staging_draft()
-    return {"loaded": session_id, "asset_count": len(staged)}
+    return {
+        "loaded": session_id,
+        "asset_count": len(staged),
+        "settings": data.get("settings") or {},
+    }
 
 
 @router.delete("/sessions/{session_id}", dependencies=[Depends(deps.require_auth)])

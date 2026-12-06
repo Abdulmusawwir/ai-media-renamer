@@ -310,8 +310,18 @@ export default function App() {
         }
         if (e.key.toLowerCase() === "s") {
           e.preventDefault();
+          const { analysisSettings } = useStore.getState();
+          let savedProfile = "";
+          try {
+            savedProfile = localStorage.getItem("amr:analysis-profile") ?? "";
+          } catch {
+            /* storage unavailable */
+          }
           saveSessionMutation
-            .mutateAsync({})
+            .mutateAsync({
+              ...analysisSettings,
+              ...(savedProfile ? { profile: savedProfile } : {}),
+            })
             .then(() => toast.success("Session saved."))
             .catch((err) => toast.error(String(err)));
           return;

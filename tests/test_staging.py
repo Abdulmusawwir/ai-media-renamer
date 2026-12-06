@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from engine import ALLOWED_CATEGORIES, export_staging_csv, export_staging_json, import_staging_csv
 from server import deps
 from server.main import app
+from server.routes import sessions as sessions_routes
 
 SAMPLE_ASSETS = [
     {
@@ -301,6 +302,36 @@ class TestDiagnosticsAndThumbnail:
             "/api/assets/thumbnail", json={"path": str(tmp_path / "nope.jpg")}
         )
         assert resp.status_code == 404
+
+
+class TestSessionSettingsRoundtrip:
+    def test_save_then_load_returns_settings(self, tmp_path, monkeypatch):
+        import copy as _copy
+        from pathlib import Path as _Path
+
+        import engine as _engine
+
+        monkeypatch.setattr(_engine, "SESSION_DIR", tmp_path)
+        monkeypatch.setattr(sessions_routes, "SESSION_DIR", tmp_path)
+        previous = _copy.deepcopy(deps.ACTIVE_STAGING)
+        try:
+            client = TestClient(app)
+            real_file = tmp_path / "clip.mp4"
+            real_file.write_bytes(b"x")
+            row = {**TestStagingDraftAndPayload.ROW, "original_path": str(real_file)}
+            assert client.put("/api/staging", json=[row]).status_code == 200
+            saved = client.post(
+                "/api/sessions",
+                json={"settings": {"case_style": "kebab-case", "profile": "cinematography"}},
+            )
+            assert saved.status_code == 200
+            filename = _Path(saved.json()["path"]).name
+            loaded = client.get(f"/api/sessions/{filename}").json()
+            assert loaded["asset_count"] == 1
+            assert loaded["settings"]["case_style"] == "kebab-case"
+            assert loaded["settings"]["profile"] == "cinematography"
+        finally:
+            deps.set_active_staging(previous)
 
 
 class TestBulkEditRoute:
