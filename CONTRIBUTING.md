@@ -33,7 +33,7 @@ cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings &
 Please also:
 
 - Keep the change focused — one sort of thing per PR.
-- Update the docs (`README.md`, `README_TECH.md`, `docs/HANDOVER.md`) when behaviour changes.
+- Update the docs (`README.md`, `README_TECH.md`, `docs/HANDOVER.md`, plus `DESIGN.md`/`audit.md` when UI rules or known issues change) when behaviour changes. For frontend UI work, read `DESIGN.md` first (and the vendored skills in `.opencode/skills/` if a task needs a motion audit).
 - Use synthetic or temporary test files (`tmp_path` in tests). Never commit personal media, real file paths, logs with private paths, or API keys/tokens.
 - Don’t bump the version number in `VERSION`, `pyproject.toml`, package files, or tags unless the maintainer asks — releases are cut deliberately.
 

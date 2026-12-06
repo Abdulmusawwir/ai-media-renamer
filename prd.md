@@ -76,7 +76,8 @@ Processes bulk deliveries from multiple shooters. Needs to enforce consistent na
 - [x] Search/filter input above the table (instant match by name, category, tags)
 - [x] Bulk category assignment — select-all checkbox + dropdown apply with custom category inline entry
 - [x] Native click-to-sort column headers
-- [x] CSV export (`GET /api/staging/export`) + CSV import (`POST /api/staging/import`)
+- [x] CSV export (`GET /api/staging/export`) + CSV import (`POST /api/staging/import`) — exports carry `original_path`; imports keep same-named files in different folders distinct (full-path identity, with a per-row identity for path-less legacy CSVs)
+- [x] Huge folders stay usable in the folder picker: capped first page with real totals, server-side name search beyond it, and long names shown end-preserving with the full name on hover
 - [x] Preview thumbnails (single midpoint frame per video)
 - [x] "Sort into categorized subfolders" toggle (`naming.sort_folders`, on by default)
 - [x] "Commit Selected" — only checked rows are processed

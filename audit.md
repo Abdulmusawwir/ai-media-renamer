@@ -117,6 +117,6 @@
 - **`.doc` divergence resolved by removal:** see Section 1 entry. `.doc` files now skip as unsupported; this is intentional, not a regression.
 - **UI accessibility batch:** strong filled-button tokens (AA contrast for white button text, base tokens unchanged for text), polite toast announcements, progressbar semantics, keyboard-operable folder-picker rows, Ctrl+Z typing guard with single-level Staging undo. Browser break-it checks passed 14/14 including a real analysis, staging Delete/Ctrl+Z restore, and Settings typing undo.
 - **Collapsible sidebar:** icon rail below 1100px with session-only manual toggle; supported minimum width is now genuinely the Tauri 960px minimum (no narrow banner).
-- **Known limitation, intentional:** this run merged to `main` only. The published v2.2.6 release assets still contain the pre-ship build until a separate release/replacement decision; version stays 2.2.6.
+- **Known limitation, intentional:** this run merged to `main` only. The published v2.2.6 release assets still contain the pre-pilot build (ship run included, Emil skills pilot PR #47 not yet) until a separate release/replacement decision; version stays 2.2.6.
 - **Deferred (not bugs):** in-app confirmation dialog, shortcuts help popover, persisted window geometry, and `Analysis.tsx`/`Staging.tsx` monolith splits. Tracked in HANDOVER warnings.
 

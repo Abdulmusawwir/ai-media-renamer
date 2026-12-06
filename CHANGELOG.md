@@ -2,7 +2,14 @@
 
 ## [Unreleased]
 
-> Note (2026-12-06): the fixes below shipped in the v2.2.6 asset replacements (Nov–Dec 2026) and are kept here for traceability; the version number intentionally stayed at 2.2.6.
+> Note (2026-12-06): the fixes below shipped in the v2.2.6 asset replacements (Nov–Dec 2026) and are kept here for traceability; the version number intentionally stayed at 2.2.6. The **Emil skills pilot** entries at the top of the list below are newer: they are on `main` via PR #47 and are **not** yet in the published v2.2.6 assets (next release/replacement decision pending), still at version 2.2.6.
+
+### Emil skills pilot (PR #47, on `main` — pending next release)
+- **Less, calmer motion.** Page-card entrance stagger and table-row/result fade-ins were removed, entrances were shortened to 200ms on a shared ease-out curve, progress bars now animate with a GPU-friendly transform instead of layout width, and JavaScript animation now honours the OS reduced-motion setting (previously only CSS did). Buttons gained a subtle press feedback; tooltips appear instantly when sweeping across controls.
+- **Toasts are tidier:** capped at five, success/info dismiss automatically, errors stay until dismissed so diagnostics can be read, and the cap never evicts an unread error to make room.
+- **Same-named files can no longer be edited together by accident.** Staging selection, delete, and bulk category now act on each file's full path (CSV exports also carry `original_path`; legacy CSV imports without a path get a unique per-row identity), so `clip.mp4` in two folders stays two distinct rows.
+- **Huge folders stay usable in the picker:** listings are capped server-side with real totals shown, long names are middle-truncated with the full name on hover, and typing in the filter searches the whole folder on the server when a folder exceeds the first page.
+- **For contributors:** three upstream agent skills (Emil Kowalski's animation review/removal/audit skills, MIT) are vendored pinned under `.opencode/skills/` with provenance, and root `DESIGN.md` records the local UI rules distilled from them (ranked below `prd.md`/`AGENTS.md`). No new app dependencies.
 
 ### Added
 - **Collapsible sidebar** — below 1100px the sidebar becomes an icon rail (manual toggle per session), so the app is fully usable at its 960px minimum window width with no narrow-width warning.
