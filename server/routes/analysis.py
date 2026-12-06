@@ -152,7 +152,7 @@ def run_analysis(
             detail = (
                 "The llama.cpp server is not running on "
                 f"{engine._llamacpp_host_port()[0]}:{engine._llamacpp_host_port()[1]}. "
-                "Run the setup wizard (python bootstrap.py) or start llama-server manually."
+                "AI isn't set up yet - open AI setup from the banner at the top of the app."
             )
             deps.update_run_state(status="failed", errors=[{"name": "", "error": detail}])
             emit(make_event("error", detail=detail))

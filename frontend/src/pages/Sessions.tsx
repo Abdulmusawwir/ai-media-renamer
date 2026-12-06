@@ -7,6 +7,7 @@ import {
   useSaveSession,
   useDeleteSession,
   useLoadSession,
+  useStaging,
 } from "../hooks/api";
 import { useToast } from "../store";
 import { SkeletonRows } from "../components/Skeleton";
@@ -25,6 +26,8 @@ export default function Sessions() {
   const del = useDeleteSession();
   const load = useLoadSession();
   const [notice, setNotice] = useState<string | null>(null);
+  const stagingQuery = useStaging();
+  const stagedCount = stagingQuery.data?.assets.length ?? 0;
 
   const sessions = query.data?.sessions ?? [];
 
@@ -42,6 +45,31 @@ export default function Sessions() {
         </div>
         <div className="ui-scroll overflow-x-auto ui-surface">
           <SkeletonRows rows={5} />
+        </div>
+      </div>
+    );
+  }
+
+  if (query.isError) {
+    return (
+      <div className="space-y-4">
+        <PageHeader
+          icon={FolderOpen}
+          title="Sessions"
+          description="Save, restore, and delete staging sessions."
+        />
+        <div className="ui-inline-error flex flex-wrap items-center justify-between gap-2" role="alert">
+          <span>Failed to load sessions: {String(query.error)}</span>
+          <button
+            type="button"
+            className="ui-btn ui-btn-secondary"
+            style={{ padding: "4px 10px" }}
+            onClick={() => {
+              void query.refetch();
+            }}
+          >
+            Retry
+          </button>
         </div>
       </div>
     );
@@ -87,7 +115,12 @@ export default function Sessions() {
         description="Save, restore, and delete staging sessions."
         action={
           <>
-            <button className="ui-btn ui-btn-primary" onClick={onSave} disabled={save.isPending}>
+            <button
+              className="ui-btn ui-btn-primary"
+              onClick={onSave}
+              disabled={save.isPending || stagedCount === 0}
+              title={stagedCount === 0 ? "Stage assets first - there is nothing to save yet" : undefined}
+            >
               <Save size={16} /> Save current session
             </button>
             <button className="ui-btn ui-btn-secondary" onClick={() => query.refetch()}>
@@ -164,10 +197,24 @@ export default function Sessions() {
                 >
                   <div className="ui-empty">
                     <span className="ui-empty-icon"><FolderOpen size={18} /></span>
-                    <span>No saved sessions yet. Save the current staging set to keep it.</span>
-                    <button className="ui-btn ui-btn-primary ui-empty-action" onClick={onSave} disabled={save.isPending}>
-                      <Save size={15} /> Save current session
-                    </button>
+                    {stagedCount > 0 ? (
+                      <>
+                        <span>No saved sessions yet. Save the current staging set to keep it.</span>
+                        <button className="ui-btn ui-btn-primary ui-empty-action" onClick={onSave} disabled={save.isPending}>
+                          <Save size={15} /> Save current session
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <span>No saved sessions yet, and nothing is staged right now.</span>
+                        <button
+                          className="ui-btn ui-btn-primary ui-empty-action"
+                          onClick={() => navigate("/analysis")}
+                        >
+                          Run an analysis first
+                        </button>
+                      </>
+                    )}
                   </div>
                 </td>
               </tr>

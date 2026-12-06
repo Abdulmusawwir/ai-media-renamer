@@ -396,6 +396,7 @@ export default function Staging() {
           return (
             <span
               className="block max-w-[260px] truncate text-text-dim"
+              dir="auto"
               title={fullPath}
             >
               {middleTruncate(name)}
@@ -407,6 +408,7 @@ export default function Staging() {
         header: "Proposed filename",
         cell: (info) => (
           <input
+            dir="auto"
             className="w-full rounded border border-transparent bg-transparent px-1 py-0.5 text-sm hover:border-border focus:border-accent focus:bg-bg"
             value={info.getValue() ?? ""}
             onChange={(e) =>
@@ -726,17 +728,24 @@ export default function Staging() {
     }
   };
 
+  // Filter-aware chart: counts the VISIBLE rows, top 8 categories + Other,
+  // so labels stay readable at 54 categories.
   const chartData = useMemo(() => {
     const counts = new Map<string, number>();
-    rows.forEach((r) => {
-      const c = r.category || "uncategorized";
+    visibleRows.forEach((r) => {
+      const c = r.original.category || "uncategorized";
       counts.set(c, (counts.get(c) ?? 0) + 1);
     });
-    return Array.from(counts.entries()).map(([name, value]) => ({
-      name,
-      value,
-    }));
-  }, [rows]);
+    const sorted = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+    const top = sorted.slice(0, 8).map(([name, value]) => ({ name, value }));
+    if (sorted.length > 8) {
+      top.push({
+        name: "Other",
+        value: sorted.slice(8).reduce((sum, [, v]) => sum + v, 0),
+      });
+    }
+    return top;
+  }, [visibleRows]);
 
   // NOTE: This early return MUST come after every hook above is declared.
   // Returning before the hooks run would, on the next render (once loading
@@ -785,8 +794,18 @@ export default function Staging() {
       />
 
       {query.isError && (
-        <div className="ui-inline-error">
-          Failed to load staging: {String(query.error)}
+        <div className="ui-inline-error flex flex-wrap items-center justify-between gap-2" role="alert">
+          <span>Failed to load staging: {String(query.error)}</span>
+          <button
+            type="button"
+            className="ui-btn ui-btn-secondary"
+            style={{ padding: "4px 10px" }}
+            onClick={() => {
+              void query.refetch();
+            }}
+          >
+            Retry
+          </button>
         </div>
       )}
 
@@ -900,6 +919,11 @@ export default function Staging() {
             placeholder="Filter by name / category / tag / description…"
             className="w-56 rounded-md border border-border bg-bg px-3 py-1.5 text-sm placeholder:text-text-dim"
           />
+          {globalFilter && (
+            <span className="text-xs text-text-dim">
+              {visibleRows.length} of {rows.length}
+            </span>
+          )}
           <button
             className="ui-btn ui-btn-secondary"
             onClick={onSave}
@@ -1008,10 +1032,24 @@ export default function Staging() {
                   <td colSpan={columns.length}>
                     <div className="ui-empty">
                       <span className="ui-empty-icon"><Upload size={18} /></span>
-                      <span>No staged assets yet. Run an analysis to fill this table.</span>
-                      <button className="ui-btn ui-btn-primary ui-empty-action" onClick={() => navigate("/analysis")}>
-                        Run AI Analysis
-                      </button>
+                      {rows.length > 0 ? (
+                        <>
+                          <span>No staged assets match “{globalFilter}”.</span>
+                          <button
+                            className="ui-btn ui-btn-primary ui-empty-action"
+                            onClick={() => setGlobalFilter("")}
+                          >
+                            Clear filter
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <span>No staged assets yet. Run an analysis to fill this table.</span>
+                          <button className="ui-btn ui-btn-primary ui-empty-action" onClick={() => navigate("/analysis")}>
+                            Run AI Analysis
+                          </button>
+                        </>
+                      )}
                     </div>
                   </td>
                 </tr>

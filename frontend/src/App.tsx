@@ -152,7 +152,7 @@ export default function App() {
   const [setupBusy, setSetupBusy] = useState(false);
   const onSetUpAi = async () => {
     if (!isDesktop) {
-      navigate("/models");
+      navigate("/setup");
       return;
     }
     setSetupBusy(true);
@@ -388,7 +388,8 @@ export default function App() {
             <div className="min-w-0 flex-1">
               <div className="font-semibold text-text">AI isn't set up yet</div>
               <div className="text-xs text-text-dim">
-                Analysis needs a local AI model. Set it up once — the app restarts when it's ready.
+                Analysis needs a local AI model. It downloads once and stays on this
+                machine; this page updates when it’s ready.
               </div>
             </div>
             <button

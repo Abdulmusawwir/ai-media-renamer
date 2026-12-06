@@ -29,6 +29,8 @@ export function authHeaders(): Record<string, string> {
 interface RequestOptions {
   /** Skip waiting for the startup auth probe (used by the probe itself). */
   skipAuthWait?: boolean;
+  /** Internal: this request is already the one-shot 401 retry. */
+  _retried?: boolean;
 }
 
 async function request<T = any>(
@@ -62,10 +64,29 @@ async function request<T = any>(
     );
   }
   if (!res.ok) {
+    // One-shot token refresh on 401 (LAN tokens expire after 12h; the
+    // cached token is otherwise only refreshed when a new WS run starts).
+    if (res.status === 401 && !opts._retried && !_isDesktopToken && path !== "/api/auth/token") {
+      const fresh = await getAnalysisToken(true);
+      if (fresh) {
+        return request<T>(method, path, body, { ...opts, _retried: true });
+      }
+    }
     let detail = `${res.status} ${res.statusText}`;
     try {
       const err = await res.json();
-      detail = err.detail || err.message || detail;
+      if (Array.isArray(err.detail)) {
+        // FastAPI validation shape: [{type, loc, msg, input}]
+        detail = err.detail
+          .map((d: { loc?: unknown[]; msg?: string }) =>
+            d && typeof d === "object"
+              ? `${(d.loc ?? []).join(".")}: ${d.msg ?? JSON.stringify(d)}`
+              : String(d),
+          )
+          .join("; ");
+      } else {
+        detail = err.detail || err.message || detail;
+      }
     } catch {
       /* keep default detail */
     }
@@ -110,6 +131,7 @@ export interface EnvironmentResponse {
   exiftool: boolean;
   llamacpp_running: boolean;
   model_available: boolean;
+  text_model_available?: boolean;
   vision_models: string[];
   text_models: string[];
   errors: string[];
@@ -342,6 +364,20 @@ export function downloadModel(name: string): Promise<Json> {
   return request<Json>("POST", "/api/models/download", { model: name });
 }
 
+export interface ModelDownloadStatus {
+  state: "downloading" | "done" | "error" | "idle" | string;
+  downloaded: number;
+  total: number | null;
+  error: string | null;
+}
+
+export function getModelDownloadStatus(name: string): Promise<ModelDownloadStatus> {
+  return request<ModelDownloadStatus>(
+    "GET",
+    `/api/models/${encodeURIComponent(name)}/download-status`,
+  );
+}
+
 export interface SetupPlan {
   use_cases: { key: string; label: string; desc: string; needs?: string[] }[];
   needs: string[];
@@ -422,10 +458,12 @@ function wsBaseFor(path: string): string {
 
 let _cachedToken: string | null = null;
 let _tokenFetchedAt = 0;
+let _isDesktopToken = false;
 
 export function setDesktopToken(token: string | null): void {
   _cachedToken = token;
   _tokenFetchedAt = Date.now();
+  _isDesktopToken = Boolean(token);
 }
 // JWT lifetime is 12h; refresh a bit earlier to avoid sending an expired token.
 const TOKEN_TTL_MS = 11 * 60 * 60 * 1000;
@@ -437,9 +475,12 @@ const TOKEN_TTL_MS = 11 * 60 * 60 * 1000;
  * local app). Returns null when auth is disabled or the endpoint is
  * unreachable, so callers can proceed unauthenticated in the default mode.
  */
-export async function getAnalysisToken(): Promise<string | null> {
+export async function getAnalysisToken(force = false): Promise<string | null> {
   const now = Date.now();
-  if (_cachedToken && now - _tokenFetchedAt < TOKEN_TTL_MS) {
+  // Desktop shell tokens live for the process lifetime - never TTL-expire or
+  // replace them via the LAN token endpoint (which 404s in desktop mode).
+  if (_isDesktopToken) return _cachedToken;
+  if (_cachedToken && !force && now - _tokenFetchedAt < TOKEN_TTL_MS) {
     return _cachedToken;
   }
   try {

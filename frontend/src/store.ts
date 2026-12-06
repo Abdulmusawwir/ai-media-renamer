@@ -23,6 +23,28 @@ export const DEFAULT_ANALYSIS_SETTINGS: AnalysisSettings = {
   skip_metadata: false,
 };
 
+const SETTINGS_STORAGE_KEY = "amr:analysis-settings";
+
+/** Persisted analysis settings survive restarts (per-shell localStorage). */
+function loadPersistedSettings(): AnalysisSettings {
+  try {
+    if (typeof localStorage === "undefined") return { ...DEFAULT_ANALYSIS_SETTINGS };
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_ANALYSIS_SETTINGS };
+    return { ...DEFAULT_ANALYSIS_SETTINGS, ...(JSON.parse(raw) as Partial<AnalysisSettings>) };
+  } catch {
+    return { ...DEFAULT_ANALYSIS_SETTINGS };
+  }
+}
+
+function persistSettings(settings: AnalysisSettings): void {
+  try {
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    /* storage unavailable (private mode / tests): settings stay in memory */
+  }
+}
+
 export type ToastKind = "success" | "error" | "info";
 
 export interface ToastItem {
@@ -87,7 +109,7 @@ export const useStore = create<AppState>((set, get) => ({
   stagingSelection: {},
   incomingPaths: [],
   pendingUpdateCheck: false,
-  analysisSettings: { ...DEFAULT_ANALYSIS_SETTINGS },
+  analysisSettings: loadPersistedSettings(),
   toasts: [],
   wsProgress: { running: false, processed: 0, total: 0, log: [], status: "" },
 
@@ -112,7 +134,11 @@ export const useStore = create<AppState>((set, get) => ({
   clearIncomingPaths: () => set({ incomingPaths: [] }),
   setPendingUpdateCheck: (pendingUpdateCheck) => set({ pendingUpdateCheck }),
   setAnalysisSettings: (s) =>
-    set((state) => ({ analysisSettings: { ...state.analysisSettings, ...s } })),
+    set((state) => {
+      const next = { ...state.analysisSettings, ...s };
+      persistSettings(next);
+      return { analysisSettings: next };
+    }),
   pushToast: (kind, message) => {
     const id = ++toastSeq;
     set((state) => {

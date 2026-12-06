@@ -24,7 +24,8 @@ import {
   type AnalysisParams,
   type BrowseEntry,
 } from "../api/client";
-import { useSessions } from "../hooks/api";
+import { useEnvironment, useSessions } from "../hooks/api";
+import { openSetup } from "../utils/openSetup";
 import { useStore, useToast, type AnalysisSettings } from "../store";
 import { desktop, isDesktop } from "../desktop";
 import DirectoryPicker, {
@@ -32,6 +33,7 @@ import DirectoryPicker, {
   type RecentDir,
 } from "../components/DirectoryPicker";
 import { relativeTime, relativeFromIso } from "../utils/relativeTime";
+import { middleTruncate } from "../utils/middleTruncate";
 import {
   basename,
   forgetFileStatus,
@@ -185,16 +187,26 @@ export default function Analysis() {
     [toast]
   );
 
-  const [source, setSource] = useState<"files" | "folder" | "recent">("files");
+  // Browsers cannot expose real dropped-file paths, so the Files dropzone is
+  // a dead end there: default to Recent (if any) or Folder instead.
+  const [source, setSource] = useState<"files" | "folder" | "recent">(() =>
+    !isDesktop ? (readRecentDirs().length ? "recent" : "folder") : "files",
+  );
+  const [pendingRecent, setPendingRecent] = useState<{
+    path: string;
+    count: number;
+    files: string[];
+  } | null>(null);
   const [recentDirs, setRecentDirs] = useState<RecentDir[]>(() => readRecentDirs());
 
   const addRecentFolder = useCallback(
     async (dir: string) => {
       try {
-        const res = await browseFolder(dir);
+        const res = await browseFolder(dir, { limit: 2000 });
         const media = res.files.filter((f) => f.is_media).map((f) => f.path);
         if (media.length) {
-          addFiles(media);
+          // Confirm before adding a whole folder (count first, no surprises).
+          setPendingRecent({ path: dir, count: res.total_files ?? media.length, files: media });
         } else {
           toast.info("No media files in that folder.");
         }
@@ -204,7 +216,7 @@ export default function Analysis() {
         );
       }
     },
-    [addFiles, toast]
+    [toast]
   );
 
   // Consume paths pushed by the desktop shell (drag/drop, second instance).
@@ -222,13 +234,54 @@ export default function Analysis() {
         /* the line simply stays hidden */
       });
   }, [setStaged]);
-  const [profile, setProfile] = useState<string>("");
-  const [showSettings, setShowSettings] = useState(false);
+  const envQuery = useEnvironment();
+  const [profile, setProfile] = useState<string>(() => {
+    try {
+      return localStorage.getItem("amr:analysis-profile") ?? "";
+    } catch {
+      return "";
+    }
+  });
+  useEffect(() => {
+    try {
+      if (profile) localStorage.setItem("amr:analysis-profile", profile);
+      else localStorage.removeItem("amr:analysis-profile");
+    } catch {
+      /* storage unavailable: profile choice stays in memory */
+    }
+  }, [profile]);
+  const [showSettings, setShowSettings] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("amr:show-advanced") === "1";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("amr:show-advanced", showSettings ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+  }, [showSettings]);
   // Rendering caps (DESIGN.md rule 11): huge folders must not put every
   // row/card in the DOM. "Show all" expands on demand.
   const [showAllFiles, setShowAllFiles] = useState(false);
   const [showAllResults, setShowAllResults] = useState(false);
-  const [showOptions, setShowOptions] = useState(false);
+  const [showOptions, setShowOptions] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("amr:show-options") === "1";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("amr:show-options", showOptions ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+  }, [showOptions]);
   const [progress, setProgress] = useState<ProgressState>(INITIAL_PROGRESS);
   const [results, setResults] = useState<Record<string, LiveResult>>({});
   const [completedCount, setCompletedCount] = useState(0);
@@ -540,14 +593,25 @@ export default function Analysis() {
       });
   };
 
-  const runAnalysis = () => {
-    if (files.length === 0) {
-      toast.error("Add at least one file or pick media from the folder browser.");
+  const getRunBlockReason = (runFiles: string[]): string | null => {
+    const env = envQuery.data;
+    if (envQuery.isLoading || !env) return "Checking that AI is ready…";
+    if (!env.ffmpeg || !env.exiftool) return "Missing media tools (FFmpeg / ExifTool).";
+    if (!env.llamacpp_running) return "AI server isn't running.";
+    if (!env.model_available) return "No AI model downloaded yet.";
+    if (runFiles.length === 0) return "Add files to run analysis.";
+    return null;
+  };
+
+  const startRun = (runFiles: string[]) => {
+    const blockReason = getRunBlockReason(runFiles);
+    if (blockReason) {
+      toast.error(blockReason);
       return;
     }
     const settings: Record<string, unknown> = { ...analysisSettings };
     lastParamsRef.current = {
-      files,
+      files: runFiles,
       profile: activeProfile,
       settings,
     };
@@ -558,15 +622,37 @@ export default function Analysis() {
     setLostCheck({ phase: null, runId: null });
     setResults({});
     setCompletedCount(0);
-    setFileStatus(initialFileStatus(files));
+    setFileStatus(initialFileStatus(runFiles));
     setProgress({
       running: true,
       processed: 0,
-      total: files.length,
-      log: [`Connecting to analysis stream for ${files.length} file(s)...`],
+      total: runFiles.length,
+      log: [`Connecting to analysis stream for ${runFiles.length} file(s)...`],
       status: "starting",
     });
     startConnection();
+  };
+
+  const runAnalysis = () => startRun(files);
+
+  const failedFiles = files.filter((f) => fileStatus[f] === "failed");
+  const rerunFailed = () => {
+    if (failedFiles.length === 0) return;
+    setFiles(failedFiles);
+    startRun(failedFiles);
+  };
+
+  const runBlockReason = getRunBlockReason(files);
+  const aiBlocked =
+    runBlockReason !== null &&
+    runBlockReason !== "Add files to run analysis." &&
+    runBlockReason !== "Checking that AI is ready…";
+  const onOpenSetup = async () => {
+    try {
+      await openSetup(navigate);
+    } catch (err) {
+      toast.error(`Could not start setup: ${String(err)}`);
+    }
   };
 
   const getStagingThenNavigate = async (target = "/staging") => {
@@ -674,7 +760,9 @@ export default function Analysis() {
             ["files", "Files", UploadCloud],
             ["folder", "Folder", FolderOpen],
             ["recent", "Recent", Clock],
-          ] as const).map(([key, label, Icon]) => (
+          ] as const)
+            .filter(([key]) => isDesktop || key !== "files")
+            .map(([key, label, Icon]) => (
             <button
               key={key}
               type="button"
@@ -689,6 +777,7 @@ export default function Analysis() {
             </button>
           ))}
         </div>
+        {isDesktop && (
         <div
           {...getRootProps()}
         onClick={async () => {
@@ -723,6 +812,7 @@ export default function Analysis() {
             </span>
           )}
         </div>
+        )}
 
         {isDesktop && (
           <div className="mt-3 flex gap-2">
@@ -746,7 +836,10 @@ export default function Analysis() {
 
         {source === "folder" && (
           <div className="mt-4">
-            <DirectoryPicker onAddFile={addFromBrowse} />
+            <DirectoryPicker
+              onAddFile={addFromBrowse}
+              onAddFiles={(entries) => addFiles(entries.map((e) => e.path))}
+            />
           </div>
         )}
 
@@ -785,13 +878,55 @@ export default function Analysis() {
                 </button>
               </p>
             )}
+            {pendingRecent && (
+              <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-accent/40 bg-accent/10 px-3 py-2 text-xs">
+                <span>
+                  Add {pendingRecent.count} media file{pendingRecent.count === 1 ? "" : "s"} from{" "}
+                  <span title={pendingRecent.path}>{middleTruncate(pendingRecent.path)}</span>
+                  {pendingRecent.files.length < pendingRecent.count &&
+                    ` (first ${pendingRecent.files.length} shown here)`}
+                  ?
+                </span>
+                <button
+                  type="button"
+                  className="ui-btn ui-btn-primary"
+                  style={{ padding: "4px 10px" }}
+                  onClick={() => {
+                    addFiles(pendingRecent.files);
+                    setPendingRecent(null);
+                  }}
+                >
+                  Add all
+                </button>
+                <button
+                  type="button"
+                  className="ui-btn ui-btn-secondary"
+                  style={{ padding: "4px 10px" }}
+                  onClick={() => setPendingRecent(null)}
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
           </div>
         )}
 
         {files.length > 0 && (
           <div className="mt-3">
-            <div className="mb-1 text-xs text-text-dim">
-              {files.length} file(s) selected
+            <div className="mb-1 flex items-center justify-between text-xs text-text-dim">
+              <span>{files.length} file(s) selected</span>
+              <button
+                type="button"
+                className="text-accent hover:underline"
+                disabled={progress.running}
+                onClick={() => {
+                  setFiles([]);
+                  setFileStatus({});
+                  setShowAllFiles(false);
+                }}
+              >
+                Clear all
+              </button>
             </div>
             <ul className="max-h-40 space-y-1 overflow-auto rounded-md border border-border bg-bg p-2">
               {(showAllFiles ? files : files.slice(0, 500)).map((f) => {
@@ -802,7 +937,7 @@ export default function Analysis() {
                   className="flex items-center gap-2 rounded px-2 py-1 text-xs hover:bg-bg-elev-2"
                 >
                   <FolderOpen size={13} className="shrink-0 text-text-dim" />
-                  <span className="flex-1 truncate" title={f}>{f}</span>
+                  <span className="flex-1 truncate" dir="auto" title={f}>{f}</span>
                   {status && (
                     <span
                       className={`inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
@@ -998,7 +1133,7 @@ export default function Analysis() {
         <button
           className="ui-btn ui-btn-primary"
           onClick={runAnalysis}
-          disabled={progress.running}
+          disabled={progress.running || runBlockReason !== null}
         >
           <Play size={16} />
           {progress.running ? "Running…" : "Run AI Analysis"}
@@ -1014,6 +1149,23 @@ export default function Analysis() {
           </button>
         )}
       </div>
+      {runBlockReason && !progress.running && (
+        <div className="flex flex-wrap items-center gap-2 text-sm text-warn" role="status">
+          <span>{runBlockReason}</span>
+          {aiBlocked && (
+            <button
+              type="button"
+              className="ui-btn ui-btn-secondary"
+              style={{ padding: "4px 10px" }}
+              onClick={() => {
+                void onOpenSetup();
+              }}
+            >
+              Set up AI
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Lost-connection probe banner (non-blocking) */}
       {lostCheck.phase === "checking" && (
@@ -1160,6 +1312,15 @@ export default function Analysis() {
           >
             {progress.log.join("\n")}
           </div>
+          {!progress.running && failedFiles.length > 0 && (
+            <button
+              type="button"
+              className="ui-btn ui-btn-secondary mt-3"
+              onClick={rerunFailed}
+            >
+              Re-run {failedFiles.length} failed file{failedFiles.length === 1 ? "" : "s"} only
+            </button>
+          )}
           {progress.status === "complete" && (
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-ok/30 bg-ok/10 px-3 py-2 text-xs">
               <span>

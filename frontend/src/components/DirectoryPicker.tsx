@@ -60,9 +60,10 @@ export function readRecentDirs(): RecentDir[] {
 
 interface DirectoryPickerProps {
   onAddFile: (entry: BrowseEntry) => void;
+  onAddFiles?: (entries: BrowseEntry[]) => void;
 }
 
-export default function DirectoryPicker({ onAddFile }: DirectoryPickerProps) {
+export default function DirectoryPicker({ onAddFile, onAddFiles }: DirectoryPickerProps) {
   const [browse, setBrowse] = useState<BrowseResponse | null>(null);
   const [path, setPath] = useState<string>("");
   const [busy, setBusy] = useState(false);
@@ -215,7 +216,19 @@ export default function DirectoryPicker({ onAddFile }: DirectoryPickerProps) {
     <div className="rounded-lg border border-border bg-bg-elev p-4">
       <div className="mb-3 flex items-center gap-2 text-sm font-medium text-text-dim">
         <FolderOpen size={16} />
-        Folder picker (backend host)
+        <span className="flex-1">Folder picker (backend host)</span>
+        {onAddFiles && (
+          <button
+            type="button"
+            className="ui-btn ui-btn-secondary text-xs"
+            style={{ padding: "4px 10px" }}
+            disabled={visibleFiles.filter((f) => f.is_media).length === 0}
+            onClick={() => onAddFiles(visibleFiles.filter((f) => f.is_media))}
+            title="Adds every media file matching the current filter on this page of results"
+          >
+            Add all visible ({visibleFiles.filter((f) => f.is_media).length})
+          </button>
+        )}
       </div>
 
       {recents.length > 0 && (
@@ -338,7 +351,7 @@ export default function DirectoryPicker({ onAddFile }: DirectoryPickerProps) {
                   onClick={() => doBrowse(f.path)}
                 >
                   <Folder size={15} />
-                  <span className="flex-1 truncate" title={f.path}>
+                  <span className="flex-1 truncate" dir="auto" title={f.path}>
                     {middleTruncate(f.name)}
                   </span>
                   <ChevronRight size={14} className="opacity-60" />
@@ -370,7 +383,7 @@ export default function DirectoryPicker({ onAddFile }: DirectoryPickerProps) {
                         : File;
                     return <Icon size={15} className="shrink-0 text-text-dim" />;
                   })()}
-                  <span className="flex-1 truncate" title={f.path}>
+                  <span className="flex-1 truncate" dir="auto" title={f.path}>
                     {middleTruncate(f.name)}
                   </span>
                   <span className="text-[10px] uppercase text-text-dim">

@@ -177,6 +177,31 @@ export default function Settings() {
     );
   }
 
+  if (query.isError) {
+    return (
+      <div className="space-y-4">
+        <PageHeader
+          icon={Cpu}
+          title="Settings"
+          description="View and edit the engine configuration (saved to config.json on the backend)."
+        />
+        <div className="ui-inline-error flex flex-wrap items-center justify-between gap-2" role="alert">
+          <span>Failed to load settings: {String(query.error)}</span>
+          <button
+            type="button"
+            className="ui-btn ui-btn-secondary"
+            style={{ padding: "4px 10px" }}
+            onClick={() => {
+              void query.refetch();
+            }}
+          >
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   const provider =
     (config?.model as Json | undefined)?.current_provider ??
     (config?.model as Json | undefined)?.last_provider ??

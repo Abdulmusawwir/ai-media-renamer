@@ -212,6 +212,22 @@ export default function Commit() {
         }
       />
 
+      {query.isError && (
+        <div className="ui-inline-error flex flex-wrap items-center justify-between gap-2" role="alert">
+          <span>Failed to load staging: {String(query.error)}</span>
+          <button
+            type="button"
+            className="ui-btn ui-btn-secondary"
+            style={{ padding: "4px 10px" }}
+            onClick={() => {
+              void query.refetch();
+            }}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       <div className="ui-surface">
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <button
@@ -291,12 +307,12 @@ export default function Commit() {
             {rows.map((r, i) => (
               <tr key={r.original_name + i} className="border-b border-border/60">
                 <td className="max-w-[240px] px-3 py-1.5 text-text-dim">
-                  <span className="block truncate" title={r.original_path || r.original_name}>
+                  <span className="block truncate" dir="auto" title={r.original_path || r.original_name}>
                     {middleTruncate(r.original_name)}
                   </span>
                 </td>
                 <td className="max-w-[240px] px-3 py-1.5">
-                  <span className="block truncate" title={r.staged_name}>
+                  <span className="block truncate" dir="auto" title={r.staged_name}>
                     {r.staged_name}
                   </span>
                 </td>

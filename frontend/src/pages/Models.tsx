@@ -1,11 +1,17 @@
+import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { PageHeader } from "../components/PageHeader";
 import { Download, Cpu, Boxes } from "lucide-react";
 import { useEnvironment, useModels, useDownloadModel } from "../hooks/api";
 import { useToast } from "../store";
 import { Skeleton, SkeletonRows, Spinner } from "../components/Skeleton";
 import { Tooltip } from "../components/Tooltip";
+import { getModelDownloadStatus, type ModelDownloadStatus } from "../api/client";
+
+const fmtMB = (n: number) => `${(n / 1048576).toFixed(1)} MB`;
 
 export default function Models() {
+  const navigate = useNavigate();
   const toast = useToast();
   const query = useModels();
   const download = useDownloadModel();
@@ -24,10 +30,54 @@ export default function Models() {
     return serverModels.some((model) => normalise(model) === wanted);
   };
 
+  const [downloads, setDownloads] = useState<Record<string, ModelDownloadStatus>>({});
+
+  // Poll in-flight downloads (the status endpoint has existed unused; a
+  // single-model download is not a first-run setup, so stay on this page).
+  useEffect(() => {
+    const active = Object.entries(downloads)
+      .filter(([, s]) => s.state === "downloading")
+      .map(([name]) => name);
+    if (!active.length) return;
+    const timer = window.setInterval(async () => {
+      for (const name of active) {
+        try {
+          const st = await getModelDownloadStatus(name);
+          if (st.state === "done") {
+            setDownloads((prev) => {
+              const next = { ...prev };
+              delete next[name];
+              return next;
+            });
+            toast.success(`${name} downloaded.`);
+            void environment.refetch();
+            void query.refetch();
+          } else if (st.state === "error") {
+            setDownloads((prev) => {
+              const next = { ...prev };
+              delete next[name];
+              return next;
+            });
+            toast.error(`Download failed: ${st.error ?? "unknown error"}`);
+          } else {
+            setDownloads((prev) => ({ ...prev, [name]: st }));
+          }
+        } catch {
+          /* transient poll failure: keep polling */
+        }
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [downloads, environment, query, toast]);
+
   const onDownload = async (name: string) => {
     try {
-      const res = await download.mutateAsync(name);
-      toast.info(`Download accepted: ${String(res.detail ?? res.model ?? "")}`);
+      await download.mutateAsync(name);
+      setDownloads((prev) => ({
+        ...prev,
+        [name]: { state: "downloading", downloaded: 0, total: null, error: null },
+      }));
+      toast.info(`Downloading ${name}…`);
     } catch (err) {
       toast.error(String(err));
     }
@@ -47,6 +97,31 @@ export default function Models() {
         </div>
         <div className="ui-scroll overflow-x-auto ui-surface">
           <SkeletonRows rows={4} />
+        </div>
+      </div>
+    );
+  }
+
+  if (query.isError) {
+    return (
+      <div className="space-y-4">
+        <PageHeader
+          icon={Boxes}
+          title="Models"
+          description="Available providers and models. Downloads are handled by the backend setup tooling."
+        />
+        <div className="ui-inline-error flex flex-wrap items-center justify-between gap-2" role="alert">
+          <span>Failed to load models: {String(query.error)}</span>
+          <button
+            type="button"
+            className="ui-btn ui-btn-secondary"
+            style={{ padding: "4px 10px" }}
+            onClick={() => {
+              void query.refetch();
+            }}
+          >
+            Retry
+          </button>
         </div>
       </div>
     );
@@ -121,7 +196,39 @@ export default function Models() {
                   </div>
                 </td>
                 <td className="px-3 py-1.5">
-                  <div className="flex justify-end">
+                  <div className="flex flex-col items-end gap-1.5">
+                    {downloads[m.name] && (
+                      <div className="w-44">
+                        <div
+                          className="h-2 w-full overflow-hidden rounded-full bg-bg-elev-2"
+                          role="progressbar"
+                          aria-label={`Downloading ${m.name}`}
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={
+                            downloads[m.name].total
+                              ? Math.round(
+                                  (downloads[m.name].downloaded / downloads[m.name].total!) * 100,
+                                )
+                              : undefined
+                          }
+                        >
+                          <div
+                            className="h-full bg-accent transition-[width] duration-200"
+                            style={{
+                              width: downloads[m.name].total
+                                ? `${Math.min(100, (downloads[m.name].downloaded / downloads[m.name].total!) * 100)}%`
+                                : "33%",
+                            }}
+                          />
+                        </div>
+                        <div className="mt-0.5 text-right text-[10px] text-text-dim">
+                          {downloads[m.name].total
+                            ? `${fmtMB(downloads[m.name].downloaded)} / ${fmtMB(downloads[m.name].total!)}`
+                            : "Downloading…"}
+                        </div>
+                      </div>
+                    )}
                     <Tooltip
                       side="left"
                       label={
@@ -133,9 +240,12 @@ export default function Models() {
                       <button
                         className="ui-btn ui-btn-secondary"
                         onClick={() => onDownload(m.name)}
-                        disabled={download.isPending || isOnServer(m.name)}
+                        disabled={
+                          download.isPending || isOnServer(m.name) || !!downloads[m.name]
+                        }
                       >
-                        <Download size={13} /> Download
+                        {downloads[m.name] ? <Spinner size={13} /> : <Download size={13} />}
+                        {downloads[m.name] ? "Downloading…" : "Download"}
                       </button>
                     </Tooltip>
                   </div>
@@ -150,6 +260,13 @@ export default function Models() {
                   <div className="ui-empty">
                     <span className="ui-empty-icon"><Boxes size={18} /></span>
                     <span>No models in catalog. Run setup to install a local model.</span>
+                    <button
+                      type="button"
+                      className="ui-btn ui-btn-primary ui-empty-action"
+                      onClick={() => navigate("/setup")}
+                    >
+                      Open AI setup
+                    </button>
                   </div>
                 </td>
               </tr>
