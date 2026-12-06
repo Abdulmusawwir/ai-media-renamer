@@ -8,7 +8,7 @@ Automatically organize, rename, and tag video, image, document, and audio assets
 
 ### Download the desktop app
 
-Pre-built installers are available on the [Releases page](https://github.com/Abdulmusawwir/ai-media-renamer/releases/latest). v2.2.0 ships as a signed, per-user NSIS installer (`AI Media Renamer_*_x64-setup.exe`) on a Tauri v2 shell; it bundles the Python backend and serves the built SPA locally. On first run the in-app setup (banner -> minimal window) checks FFmpeg, ExifTool and the llama.cpp runtime and downloads missing components (including `llama-server.exe` and a GGUF vision model). The browser and CLI modes remain available from source.
+Pre-built installers are available on the [Releases page](https://github.com/Abdulmusawwir/ai-media-renamer/releases/latest). Current v2.2.6 builds ship as a signed, per-user NSIS installer (`AI Media Renamer_*_x64-setup.exe`) on a Tauri v2 shell; it bundles the Python backend and serves the built SPA locally. On first run the in-app setup (banner -> minimal window) checks FFmpeg, ExifTool and the llama.cpp runtime and downloads missing components (including `llama-server.exe` and a GGUF vision model) with resumable, checksum-verified downloads. The browser and CLI modes remain available from source.
 
 ### Building from Source
 

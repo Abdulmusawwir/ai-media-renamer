@@ -1,6 +1,6 @@
 # Privacy Policy — AI Media Renamer
 
-**Last updated:** 2026-08-16
+**Last updated:** 2026-12-06
 
 ## Overview
 
@@ -19,7 +19,7 @@ AI Media Renamer is a **fully local** media management tool. All AI analysis, fi
 
 ## Data Security
 
-- **No data leaves your machine** — AI calls go directly from your app to the local llama.cpp server; no network request is ever made for analysis
+- **No data leaves your machine** — AI calls go directly from your app to the local llama.cpp server; no network request is ever made for analysis. The only outbound requests are user-initiated downloads of the app itself (signed updates), the llama.cpp runtime, GGUF models, FFmpeg, and ExifTool during setup — none of them send your media, file names, or usage data.
 - **No API keys, no keychain** — since v1.7.0 the app has no cloud providers and stores no API keys, so there is nothing to leak
 - **Loopback-only by default** — the launcher binds `127.0.0.1` and `::1` only, so the app is not reachable from your local network unless you explicitly enable LAN exposure
 - **No cookies, fingerprinting, or tracking**
