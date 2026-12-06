@@ -108,3 +108,12 @@
 - **Known limitation, intentional:** session restore returns staged assets and an asset count only, never settings. The installed-build test found and fixed two session bugs: `created` (not `modified`) carries the timestamp and the restore id must be the session filename, not its full path. Per-file status was also changed to use the full path from `asset_error`, so same-named files no longer share a badge.
 - **Release note:** at the user's explicit instruction, the v2.2.6 release assets were replaced with this build instead of a version bump.
 
+## Ship run follow-ups (2026-12-06, PR #45)
+
+- **Documentation drift gate:** `scripts/check_doc_links.py` now runs in the Tests workflow and hard-fails on broken links/anchors, undocumented CLI flags, and undocumented `config.json` keys. Negative-tested with a deliberately broken link (exit 1, then reverted).
+- **`.doc` divergence resolved by removal:** see Section 1 entry. `.doc` files now skip as unsupported; this is intentional, not a regression.
+- **UI accessibility batch:** strong filled-button tokens (AA contrast for white button text, base tokens unchanged for text), polite toast announcements, progressbar semantics, keyboard-operable folder-picker rows, Ctrl+Z typing guard with single-level Staging undo. Browser break-it checks passed 14/14 including a real analysis, staging Delete/Ctrl+Z restore, and Settings typing undo.
+- **Collapsible sidebar:** icon rail below 1100px with session-only manual toggle; supported minimum width is now genuinely the Tauri 960px minimum (no narrow banner).
+- **Known limitation, intentional:** this run merged to `main` only. The published v2.2.6 release assets still contain the pre-ship build until a separate release/replacement decision; version stays 2.2.6.
+- **Deferred (not bugs):** in-app confirmation dialog, shortcuts help popover, persisted window geometry, and `Analysis.tsx`/`Staging.tsx` monolith splits. Tracked in HANDOVER warnings.
+

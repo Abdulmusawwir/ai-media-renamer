@@ -4,7 +4,7 @@ Facts on disk, not conversation history. Read this before making changes.
 
 ## Current work
 
-- `main` is the v2.2.6 release line. Latest functional changes are the 2026-12-06 ship run: CI documentation checker, `.doc` removal, UI accessibility essentials, and the collapsible sidebar. Start navigation at `docs/README.md`.
+- `main` is the v2.2.6 release line. The 2026-12-06 ship run (CI documentation checker, `.doc` removal, UI accessibility essentials, collapsible sidebar) is merged to `main` via PR #45; the pipeline branch was deleted after merge. Start navigation at `docs/README.md`.
 - Version stays **2.2.6**. The release assets were replaced again with this build after installed verification.
 - Task complete: minimal setup window, visible launch, instant sidebar navigation, keep-alive pages, resumable downloads, custom setup title bar, an in-app startup-error page, the CI documentation checker, `.doc` removal, UI accessibility essentials, and the collapsible sidebar. Tray Show/Quit confirmed working by the user.
 

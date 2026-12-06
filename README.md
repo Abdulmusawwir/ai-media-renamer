@@ -130,7 +130,7 @@ For a desktop release build, use the single supported command — `npm run build
 ## Highlights
 
 - **Guided Analysis flow** — Files / Folder / Recent source switcher, live result cards, and per-file status while the AI works.
-- **One-click in-app setup** in a minimal window, with the main window visible on launch, instant sidebar navigation that keeps pages alive, and resumable downloads if the connection drops.
+- **One-click in-app setup** in a minimal window, with the main window visible on launch, instant sidebar navigation that keeps pages alive (and collapses on narrower windows), and resumable downloads if the connection drops.
 - **Friendly failure handling** — setup and startup problems show in-app pages with logs and retry options instead of native dialogs.
 
 Full release history, going back to the v2.0 rewrite, is in [CHANGELOG.md](CHANGELOG.md).
