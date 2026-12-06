@@ -1,0 +1,89 @@
+AI Media Renamer Community License
+Version 1.0
+
+Copyright (c) 2026 Abdul Musawwir
+
+This license applies to the AI Media Renamer software code in this
+repository. It does not apply to third-party components or AI models,
+which remain under their own licenses.
+
+1. Free use
+
+You may use this software for any purpose, including personal and
+commercial projects and client work, free of charge. You do not need
+to pay, register, or ask permission to use it.
+
+2. Modifications
+
+You may modify the software for your private use, or for use inside
+your own organization.
+
+3. Redistribution: non-commercial only
+
+You may redistribute the software, unchanged or modified, only free
+of charge. In particular, you must not:
+
+  a. sell, rent, lease, or license copies of, or access to, this
+     software (original or modified) for a fee; or
+  b. charge anyone for downloading or obtaining this software itself.
+
+Free distribution inside your own organization is allowed. Voluntary
+donations (including GitHub Sponsors), and charging separately for
+support or other services where the software itself is provided free
+of charge, are not commercial distribution under this license.
+
+4. Attribution and notices
+
+Every redistribution must:
+
+  a. retain this copyright notice and this license;
+  b. include a clear attribution to the original project, for
+     example: "AI Media Renamer by Abdul Musawwir
+     (https://github.com/Abdulmusawwir/ai-media-renamer)", shown
+     prominently (for example in the app's About or Help area and
+     in any bundled license or notice files);
+  c. state, in a prominent place (for example a NOTICE or changelog
+     file), that the software was modified and briefly describe the
+     changes; and
+  d. be distributed only under this license. You may not apply a
+     different license or additional restrictions to this software,
+     or to modified versions of it that you redistribute.
+
+5. Names and branding
+
+This license does not grant any right to use the project name,
+logo, or other branding, except to truthfully attribute the origin
+of the software ("based on AI Media Renamer by Abdul Musawwir") or
+to redistribute unmodified copies under the original name. Modified
+versions must not be presented as the official AI Media Renamer, or
+in a way that suggests endorsement by the author.
+
+6. Third-party software and models
+
+AI models downloaded by setup, and third-party components (such as
+llama.cpp, FFmpeg, ExifTool, and the libraries this software is
+built with), are not covered by this license. They remain under
+their own licenses, which you must also follow.
+
+7. No warranty; limitation of liability
+
+This software is provided "as is", without warranty of any kind,
+express or implied, including but not limited to the warranties of
+merchantability, fitness for a particular purpose, and
+noninfringement. In no event shall the copyright holder or authors
+be liable for any claim, damages, or other liability, whether in an
+action of contract, tort, or otherwise, arising from, out of, or in
+connection with this software or the use or other dealings in it.
+
+8. Termination
+
+Your rights under this license terminate automatically if you breach
+them. If you cure the breach within 30 days of becoming aware of
+it, your rights are reinstated from the date of cure.
+
+Copyright (c) 2026 Abdul Musawwir
+
+AI Media Renamer is free to use for personal and commercial work.
+Redistribution is non-commercial only, must keep this notice, and
+must credit the original author. Modified redistributions stay
+under this same license.
