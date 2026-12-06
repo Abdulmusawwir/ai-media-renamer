@@ -13,6 +13,7 @@ Before any code generation, read ALL of the following files in this exact order:
 3. **@implementation_plan.md** — The full milestone backlog. Mark tasks with `[x]` as they are completed. Never skip phases or reorder them. (Today this file is a historical v1/v2 record — see its banner; only follow it if a current plan has replaced it.)
 4. **@task.md** — Active session scratchpad. Read this for immediate micro-tasks. Update it before finishing every session.
 5. **@audit.md** — Known bugs, orphaned code, and PRD divergences. Must be consulted before marking ANY task as complete.
+6. **@DESIGN.md** — UI-only work: before building/changing frontend UI, read it (local motion/robustness/performance rules distilled from the vendored skills in `.opencode/skills/`). It ranks **below** `@prd.md` and this file; skip it for backend-only sessions.
 
 ---
 
