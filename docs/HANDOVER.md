@@ -16,6 +16,7 @@ Facts on disk, not conversation history. Read this before making changes.
 - Setup window is frameless with an in-app title bar (minimize/maximize/close, drag region).
 - Backend startup failures now show an in-app error page (Retry / Open Logs / Quit) instead of a native dialog.
 - Sidebar items preload their lazy page chunk on hover/focus, so even a click before the idle preload runs does not flash the route fallback.
+- The desktop build script copies the installer to `dist\AI-Media-Renamer-<version>-setup.exe`; the plain `ai-media-renamer.exe` in `target\release` is the app binary, not the installer.
 - `scripts/build-desktop.ps1` now copies the installer to `dist\AI-Media-Renamer-<version>-setup.exe` (the bundle folder next to the plain app exe was easy to miss).
 - Moved `/setup` outside the app shell: standalone minimal layout with no sidebar, header, banners or toasts from the main window.
 - Main window is shown immediately on creation (backend is already ready), instead of waiting hidden in the tray for the SPA's `desktop_ready`.

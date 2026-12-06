@@ -44,6 +44,6 @@ Current architectural and UI rules. These are facts for the next session, not su
 
 ## Why these choices
 
-- Refining the existing dark palette preserves continuity with the shipped splash and sidebar.
+- Refining the existing dark palette preserves continuity with the shipped sidebar.
 - CSS classes and one tooltip component give a consistent look without the churn and risk of replacing six pages' working controls.
 - Medium density keeps tables scannable in a working tool.

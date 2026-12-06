@@ -12,10 +12,20 @@
 - **Fix: `/health` was mistaken for full readiness.** The sidebar now reports tools, AI server and model separately, and startup writes a single `startup summary:` log line.
 - **Changed:** route pages are lazy-loaded (main bundle ~34 kB), and `scripts/dev-all.ps1` starts the full local stack in one command. A regression test covers config/session/undo survival across an in-place upgrade.
 
-## [v2.2.6] — 2026-11-26
+## [v2.2.6] - 2026-12-05
 
 ### Changed
 - Modernised the interface with shared design tokens, consistent buttons, accessible tooltips, standard empty/error states, reduced-motion support and responsive table polish.
+- Guided Analysis flow: source switcher (Files/Folder/Recent), live result cards, per-file status, More options disclosure and auto-profile chip.
+- Actionable empty states, last-run line, one-click session restore and feedback on every action.
+- Removed the duplicate PyInstaller install from the CI and desktop build script.
+
+### Fixed
+- Fixed session restore to use the session filename, and per-file status to use the full path so same-named files stay separate.
+- Fixed first-run setup: the model is installed before the server starts, failures are logged, and the app offers a one-click 'Set up AI now' action.
+- Setup now runs in a styled in-app window; the Tk wizard and splash window were removed, and cancelling no longer restarts the app.
+- Minimal setup window without the app sidebar, the main window shows immediately on launch, and sidebar switching is instant (idle/hover-preloaded routes).
+- Keep-alive pages with scroll restoration, AI status refresh on window focus, resumable downloads, a frameless setup title bar, and an in-app startup-error page.
 
 ## [v2.2.5] — 2026-11-26
 

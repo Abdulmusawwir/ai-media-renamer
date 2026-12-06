@@ -8,7 +8,7 @@ Automatically organize, rename, and tag video, image, document, and audio assets
 
 ### Download the desktop app
 
-Pre-built installers are available on the [Releases page](https://github.com/Abdulmusawwir/ai-media-renamer/releases/latest). v2.2.0 ships as a signed, per-user NSIS installer (`AI Media Renamer_*_x64-setup.exe`) on a Tauri v2 shell; it bundles the Python backend and serves the built SPA locally. On first run the setup wizard checks FFmpeg, ExifTool and the llama.cpp runtime and downloads missing components (including `llama-server.exe` and a GGUF vision model). The browser and CLI modes remain available from source.
+Pre-built installers are available on the [Releases page](https://github.com/Abdulmusawwir/ai-media-renamer/releases/latest). v2.2.0 ships as a signed, per-user NSIS installer (`AI Media Renamer_*_x64-setup.exe`) on a Tauri v2 shell; it bundles the Python backend and serves the built SPA locally. On first run the in-app setup (banner -> minimal window) checks FFmpeg, ExifTool and the llama.cpp runtime and downloads missing components (including `llama-server.exe` and a GGUF vision model). The browser and CLI modes remain available from source.
 
 ### Building from Source
 
@@ -45,7 +45,7 @@ To run the full local stack (llama-server, backend and Vite) with one command, u
 The check runs Python lint/tests, the frontend typecheck/build and Vitest tests, and Rust format/lint/tests on every pull request and push to `main`. Locally, run `pwsh scripts/dev-all.ps1` for the dev stack and `npm run build:desktop` for a release build.
 
 ### Prerequisites
-- **A local AI runtime** — **llama.cpp** (the only supported runtime) — `llama-server` + a GGUF vision model (7B Qwen2-VL, or lighter 2B on CPU), auto-downloaded by the setup wizard; documents/audio route to a compact text model (Qwen2.5-3B)
+- **A local AI runtime** — **llama.cpp** (the only supported runtime) — `llama-server` + a GGUF vision model (7B Qwen2-VL, or lighter 2B on CPU), auto-downloaded by in-app setup (resumable downloads); documents/audio route to a compact text model (Qwen2.5-3B)
 - **ExifTool 12+** — [exiftool.org](https://exiftool.org)
 - **FFmpeg 6+** (including ffprobe) — [ffmpeg.org](https://ffmpeg.org)
 - **fpcalc** (Chromaprint) — optional; enables audio fingerprint duplicate detection when present (`_resolve_binary_path("fpcalc")`)
@@ -98,7 +98,7 @@ There is **no telemetry**. The app never collects or transmits usage data — no
 
 ### Security (v1.6.3)
 
-- **Checksum-verified downloads** — every binary the setup wizard fetches (FFmpeg, ExifTool, llama.cpp runtime, GGUF models) is verified against its published SHA-256 digest before use; plain-HTTP URLs are rejected.
+- **Checksum-verified downloads** — every binary setup fetches (FFmpeg, ExifTool, llama.cpp runtime, GGUF models) is verified against its published SHA-256 digest before use; plain-HTTP URLs are rejected.
 - **Secret redaction** — sensitive values are masked in exception messages, JSONL logs, and the Configuration-tab JSON view.
 - **No secrets stored** — the app is entirely local (llama.cpp) and stores no API keys; the OS-keychain layer was removed in v1.7.0 along with all cloud providers.
 - **Loopback-only by default** — `launch.py` binds both `127.0.0.1` and `::1` and picks a free port in 8000–8010. Set `config.server.lan_expose` (or `AMR_AUTH_ENABLED=1`) for LAN use; all `/api/*` routes then require a bearer token issued at `/api/auth/token` (including reads such as config, browse, sessions and staging), and the analysis WebSocket takes it as `?token=`. `/health` and the token issuer stay public. The desktop shell adds its own per-process token boundary on top.
@@ -262,9 +262,9 @@ Events logged as JSON Lines to `logs/renamer_YYYY-MM-DD.jsonl`. Each line: times
 ## System Requirements
 
 - **Python 3.10+**
-- **A local AI runtime** — llama.cpp, installed by the setup wizard on fresh installs (vision GGUF + required `mmproj` projector, plus a compact text model for documents/audio)
-- **ExifTool 12+** in PATH (auto-installed by the wizard/EXE)
-- **FFmpeg 6+** (including ffprobe) in PATH (auto-installed by the wizard/EXE)
+- **A local AI runtime** — llama.cpp, installed by in-app setup on fresh installs (vision GGUF + required `mmproj` projector, plus a compact text model for documents/audio)
+- **ExifTool 12+** in PATH (auto-installed by setup/the EXE)
+- **FFmpeg 6+** (including ffprobe) in PATH (auto-installed by setup/the EXE)
 - **fpcalc** (Chromaprint) — optional; audio fingerprint duplicate detection
 - **Windows 10/11** (primary target; Linux/macOS compatible but untested)
 

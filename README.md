@@ -34,9 +34,9 @@ This is the tool that fixes it.
 
 *AI reviews every file and proposes a filename, category, and searchable tags — all in one editable table.*
 
-![A setup wizard that reads the room](assets/screenshot-wizard.png)
+![In-app AI setup](assets/screenshot-setup.png)
 
-*A first-run wizard asks what you organize (videos, photos, docs, audio…) and sets up exactly what you need.*
+*One-click in-app setup asks what you organize (videos, photos, docs, audio…) and downloads exactly what you need — in a minimal window styled like the app.*
 
 </div>
 
@@ -56,12 +56,12 @@ This is the tool that fixes it.
 
 ## Getting started
 
-**AI Media Renamer v2** is a desktop-style app: a **React** frontend served by a **FastAPI** backend, with a **llama.cpp-only** local AI runtime (no cloud, no API keys). A first-run wizard downloads the llama.cpp server (~18 MB) and a vision/text GGUF model for you.
+**AI Media Renamer v2** is a desktop-style app: a **React** frontend served by a **FastAPI** backend, with a **llama.cpp-only** local AI runtime (no cloud, no API keys). In-app setup downloads the llama.cpp server (~18 MB) and a vision/text GGUF model for you, with resumable downloads.
 
 ### Packaged / one-click
 
 1. Download the `AI Media Renamer_*_x64-setup.exe` installer from the [Releases page](https://github.com/Abdulmusawwir/ai-media-renamer/releases/latest) — per-user, no admin, no accounts.
-2. Run it and launch the app. The wizard sets up the local AI runtime on first launch; the desktop app runs in its own window with a tray icon (closing hides it by default).
+2. Run it and launch the app. If AI isn't set up yet, a banner offers one-click setup in a dedicated window; the app opens visibly and closing the window hides it to the tray.
 3. Add files by drag-and-drop, the native picker, or the folder browser → **Run AI Analysis** → review in the staging table → **Commit** (one-click Rollback reverses the batch).
 
 ### Run from source (dev)

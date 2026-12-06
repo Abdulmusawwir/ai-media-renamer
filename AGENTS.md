@@ -64,9 +64,9 @@ pwsh scripts/cargo-test-gnu.ps1                # Rust tests on the local MinGW t
 ```
 
 ### Local AI runtime — llama.cpp only
-- Widget wizard installs `llama-server.exe` (~18 MB) + a GGUF vision/text model for fresh installs (`LLAMACPP_GGUF_CATALOG`, `configure_llamacpp_install`, `ensure_llamacpp_server`). llama.cpp is the only supported local runtime.
+- In-app setup (`/api/setup/*` → `bootstrap.run_setup_flow`) installs `llama-server.exe` (~18 MB) + a GGUF vision/text model for fresh installs (`LLAMACPP_GGUF_CATALOG`, `configure_llamacpp_install`, `ensure_llamacpp_server`). llama.cpp is the only supported local runtime. Downloads resume via Range requests from the `.part` file.
 - `llama-server` speaks OpenAI-compatible API on `http://127.0.0.1:8080/v1`; `LlamaCppProvider` uses it. Text-only analysis (documents/audio) goes through `OpenAIProvider._analyze_prompt_only()` with the text model.
-- Runtime chosen at wizard time persists in the setup profile (`runtime` field: `""`, `"llamacpp"`).
+- Runtime chosen at setup time persists in the setup profile (`runtime` field: `""`, `"llamacpp"`). Setup runs in a standalone minimal Tauri window (`/setup` route outside the app shell, frameless); cancelling is cooperative and never stops the backend. Backend startup failures show the in-app startup-error page, not a native dialog.
 - The backend warms the local server at startup via `server.main.start_llamacpp_in_background()` when a GGUF exists and the base URL is loopback. It never blocks startup and `shutdown` only stops a process this backend spawned (`_llamacpp_proc`), so an externally started server survives a backend restart.
 - If this backend spawned the server, a watchdog (`llamacpp_watchdog_tick()`, 15 s interval) restarts it if it dies mid-session. Foreign servers are never watched or stopped.
 
