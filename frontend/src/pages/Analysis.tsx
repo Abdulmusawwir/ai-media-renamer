@@ -36,7 +36,9 @@ import { relativeTime, relativeFromIso } from "../utils/relativeTime";
 import { middleTruncate } from "../utils/middleTruncate";
 import {
   basename,
+  estimateRemainingMs,
   forgetFileStatus,
+  formatEta,
   initialFileStatus,
   markFileStatus,
   mergeLiveResult,
@@ -294,6 +296,7 @@ export default function Analysis() {
     runId: string | null;
   }>({ phase: null, runId: null });
   const runIdRef = useRef<string | null>(null);
+  const runStartedAtRef = useRef<number>(0);
   const failedCountRef = useRef(0);
   const [cancelRequested, setCancelRequested] = useState(false);
   const logRef = useRef<HTMLDivElement>(null);
@@ -617,6 +620,7 @@ export default function Analysis() {
     };
     cleanEndRef.current = false;
     runIdRef.current = null;
+    runStartedAtRef.current = Date.now();
     failedCountRef.current = 0;
     setCancelRequested(false);
     setLostCheck({ phase: null, runId: null });
@@ -1305,6 +1309,25 @@ export default function Analysis() {
                 <Spinner size={12} />
               )}
               {progress.status}
+              {progress.running &&
+                formatEta(
+                  estimateRemainingMs(
+                    progress.processed,
+                    progress.total,
+                    Date.now() - runStartedAtRef.current,
+                  ),
+                ) && (
+                  <span>
+                    ·{" "}
+                    {formatEta(
+                      estimateRemainingMs(
+                        progress.processed,
+                        progress.total,
+                        Date.now() - runStartedAtRef.current,
+                      ),
+                    )}
+                  </span>
+                )}
             </span>
           </div>
           <div

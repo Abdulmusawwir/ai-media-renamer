@@ -366,6 +366,7 @@ def process_library(
 
             staged_assets.append({
                 "original_path": file_path,
+                "source_mtime": file_path.stat().st_mtime if file_path.exists() else None,
                 "original_name": file_path.name,
                 "staged_name": safe_name,
                 "category": staged_category,

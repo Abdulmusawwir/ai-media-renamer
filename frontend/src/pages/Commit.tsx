@@ -8,9 +8,11 @@ import { middleTruncate } from "../utils/middleTruncate";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { rowIdFor } from "../utils/stagingSelection";
 import {
+  getRollbackBatches,
   previewCommit,
   type CommitPreviewEntry,
   type CommitResponse,
+  type RollbackBatchSummary,
   type StagedAsset,
 } from "../api/client";
 
@@ -64,7 +66,18 @@ export default function Commit() {
     already_committed: number;
     missing_source: number;
     invalid: number;
+    source_changed: number;
   } | null>(null);
+  const [batches, setBatches] = useState<RollbackBatchSummary[]>([]);
+
+  const loadBatches = () => {
+    getRollbackBatches()
+      .then((res) => setBatches(res.batches))
+      .catch(() => {
+        /* history simply stays hidden when unavailable */
+      });
+  };
+  useEffect(loadBatches, []);
   const [previewError, setPreviewError] = useState("");
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewNonce, setPreviewNonce] = useState(0);
@@ -148,6 +161,7 @@ export default function Commit() {
       });
       setSummary(res);
       setSummaryRows(toCommit);
+      loadBatches();
       dialogRef.current?.close();
       setStagingSelection((prev) => {
         const next = { ...prev };
@@ -184,6 +198,7 @@ export default function Commit() {
       const failed = Number(res.failed ?? 0);
       const errors = Array.isArray(res.errors) ? res.errors.map(String) : [];
       if (restored > 0) setSummary(null);
+      loadBatches();
       if (!res.ok && restored === 0) {
         toast.error(`Rollback failed: ${errors[0] ?? "nothing to undo"}`);
       } else if (failed > 0) {
@@ -194,6 +209,30 @@ export default function Commit() {
     } catch (err) {
       toast.error(String(err));
     }
+  };
+
+  const exportSummary = () => {
+    if (!summary) return;
+    const esc = (v: string) => `"${v.replace(/"/g, '""')}"`;
+    const lines = [
+      "original_path,destination,status,error",
+      ...summaryRows.map((row, i) => {
+        const result = summary.assets[i];
+        return [
+          esc(row.original_path || row.original_name),
+          esc(result?.new_path ?? ""),
+          esc(result?.status ?? ""),
+          esc(result?.error ?? ""),
+        ].join(",");
+      }),
+    ];
+    const blob = new Blob([lines.join("\n")], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "commit-summary.csv";
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const exportCsv = async () => {
@@ -287,6 +326,35 @@ export default function Commit() {
           </label>
         </div>
       </div>
+
+      {batches.length > 0 && (
+        <div className="ui-surface">
+          <h3 className="mb-2 text-sm font-medium">Undo history</h3>
+          <ul className="space-y-1.5">
+            {batches.map((b) => (
+              <li key={b.batch_id} className="flex flex-wrap items-center gap-2 text-sm">
+                <span className="flex-1 text-text-dim">
+                  {new Date(b.timestamp).toLocaleString()} · {b.count} file
+                  {b.count === 1 ? "" : "s"}
+                </span>
+                <button
+                  type="button"
+                  className="ui-btn ui-btn-secondary"
+                  style={{ padding: "4px 10px" }}
+                  onClick={() =>
+                    setPendingRollback({
+                      batchId: b.batch_id,
+                      label: `the batch from ${new Date(b.timestamp).toLocaleString()}`,
+                    })
+                  }
+                >
+                  <Undo2 size={13} /> Roll back
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <div className="ui-scroll overflow-x-auto rounded-lg border border-border bg-bg-elev">
         <table className="ui-table w-full border-collapse text-sm">
@@ -400,6 +468,13 @@ export default function Commit() {
               );
             })}
           </div>
+          <button
+            className="ui-btn ui-btn-secondary mt-3"
+            style={{ marginRight: 8 }}
+            onClick={exportSummary}
+          >
+            <Download size={16} /> Export summary CSV
+          </button>
           {summary.batch_id && (
             <button
               className="ui-btn ui-btn-danger mt-3"
@@ -471,6 +546,8 @@ export default function Commit() {
             Ready {previewCounts.ready} · Already committed{" "}
             {previewCounts.already_committed} · Missing source{" "}
             {previewCounts.missing_source} · Invalid {previewCounts.invalid}
+            {previewCounts.source_changed > 0 &&
+              ` · Changed since analysis ${previewCounts.source_changed}`}
             {collisions.length > 0 && (
               <div className="mt-2 text-warn">
                 Some names are already taken and will get a numeric suffix:
@@ -483,6 +560,13 @@ export default function Commit() {
                 </ul>
                 {collisions.length > 5 && <span>+{collisions.length - 5} more</span>}
               </div>
+            )}
+            {previewCounts.source_changed > 0 && (
+              <p className="mt-2 text-warn">
+                {previewCounts.source_changed} source file
+                {previewCounts.source_changed === 1 ? " has" : "s have"} changed since
+                analysis - committing will rename the current version on disk.
+              </p>
             )}
             {previewBlocking && (
               <p className="mt-2 text-danger">

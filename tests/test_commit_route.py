@@ -290,7 +290,13 @@ def test_commit_preview_predicts_collisions_and_missing(client, tmp_path: Path):
     assert dests[0].endswith("renamed_1.mp4")  # renamed.mp4 exists on disk
     assert dests[1].endswith("renamed_2.mp4")  # intra-batch allocation
     assert body["assets"][2]["status"] == "missing_source"
-    assert body["counts"] == {"ready": 2, "already_committed": 0, "missing_source": 1, "invalid": 0}
+    assert body["counts"] == {
+        "ready": 2,
+        "already_committed": 0,
+        "missing_source": 1,
+        "invalid": 0,
+        "source_changed": 0,
+    }
     # Preview must not move anything.
     assert clip.exists() and dupe.exists()
 
@@ -321,6 +327,39 @@ def test_second_commit_skips_already_committed(client, tmp_path: Path):
         assert (a_dir / "clip_two.mp4").exists()
     finally:
         deps.set_active_staging(previous)
+
+
+def test_preview_flags_source_changed_since_analysis(client, tmp_path: Path):
+    a_dir = tmp_path / "a"
+    clip = _file(a_dir / "clip.mp4")
+    fresh = _asset(clip, "clip_two")
+    fresh["source_mtime"] = clip.stat().st_mtime
+    stale = _asset(clip, "clip_two")
+    stale["source_mtime"] = clip.stat().st_mtime - 3600
+    res = client.post(
+        "/api/commit/preview",
+        json={"assets": [fresh, stale], "sort_folders": False},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["assets"][0]["status"] == "ready"
+    assert body["assets"][1]["status"] == "source_changed"
+    assert body["counts"]["source_changed"] == 1
+
+
+def test_rollback_batches_lists_commits(client, tmp_path: Path):
+    a_dir = tmp_path / "a"
+    clip = _file(a_dir / "clip.mp4")
+    client.post(
+        "/api/commit",
+        json={"assets": [_asset(clip, "clip_two")], "sort_folders": False, "skip_metadata": True},
+    )
+    res = client.get("/api/rollback/batches")
+    assert res.status_code == 200
+    batches = res.json()["batches"]
+    assert len(batches) == 1
+    assert batches[0]["count"] == 1
+    assert batches[0]["batch_id"]
 
 
 def test_commit_with_explicit_target_dir(client, tmp_path: Path):

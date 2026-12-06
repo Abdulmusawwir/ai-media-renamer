@@ -87,8 +87,13 @@ def _build_asset(path: Path, ai_data: dict, is_text: bool, kind: str, preview: s
     safe_name = engine.sanitize_name(ai_data.get("new_filename") or path.stem)
     category, _fallback = engine.validate_category(ai_data.get("suggested_category"))
     staged_name = safe_name
+    try:
+        source_mtime = path.stat().st_mtime
+    except OSError:
+        source_mtime = None
     return {
         "original_path": str(path),
+        "source_mtime": source_mtime,
         "original_name": path.name,
         "staged_name": staged_name,
         "category": category,

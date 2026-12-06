@@ -2,7 +2,9 @@
 import { describe, expect, it } from "vitest";
 import {
   basename,
+  estimateRemainingMs,
   forgetFileStatus,
+  formatEta,
   initialFileStatus,
   markFileStatus,
   mergeLiveResult,
@@ -109,6 +111,21 @@ describe("file status transitions", () => {
   it("returns the same map when nothing is removed", () => {
     const status = { "one.mp4": "done" as const };
     expect(forgetFileStatus(status, "missing.mp4")).toBe(status);
+  });
+});
+
+describe("estimateRemainingMs / formatEta", () => {
+  it("estimates from pace and formats humanly", () => {
+    expect(estimateRemainingMs(1, 4, 20000)).toBe(60000);
+    expect(formatEta(60000)).toBe("~1m left");
+    expect(formatEta(45000)).toBe("~45s left");
+    expect(formatEta(3900000)).toBe("~1h 5m left");
+  });
+
+  it("returns null until measurable", () => {
+    expect(estimateRemainingMs(0, 4, 1000)).toBeNull();
+    expect(estimateRemainingMs(4, 4, 1000)).toBeNull();
+    expect(formatEta(null)).toBeNull();
   });
 });
 

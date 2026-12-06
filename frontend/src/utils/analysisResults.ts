@@ -67,6 +67,27 @@ export function forgetFileStatus(
   return next;
 }
 
+/** Estimated remaining analysis time from pace so far; null until measurable. */
+export function estimateRemainingMs(
+  processed: number,
+  total: number,
+  elapsedMs: number,
+): number | null {
+  if (processed <= 0 || total <= processed || elapsedMs <= 0) return null;
+  return (elapsedMs / processed) * (total - processed);
+}
+
+/** Human ETA: "~45s left", "~3m left", "~1h 5m left"; null passes through. */
+export function formatEta(remainingMs: number | null): string | null {
+  if (remainingMs === null || !Number.isFinite(remainingMs)) return null;
+  const totalSeconds = Math.max(1, Math.ceil(remainingMs / 1000));
+  if (totalSeconds < 60) return `~${totalSeconds}s left`;
+  const minutes = Math.floor(totalSeconds / 60);
+  if (minutes < 60) return `~${minutes}m left`;
+  const hours = Math.floor(minutes / 60);
+  return `~${hours}h ${minutes % 60}m left`;
+}
+
 /** A session's identifier is its name, or the filename from its stored path. */
 export function sessionKey(session: { name?: string; path?: string }): string {
   const name = session.name ? String(session.name) : "";

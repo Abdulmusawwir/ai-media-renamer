@@ -108,6 +108,8 @@ export type Json = Record<string, unknown>;
 
 export interface StagedAsset {
   original_path: string;
+  /** mtime captured at analysis time; preview warns when it has changed. */
+  source_mtime?: number | null;
   /** Server-assigned row identity for path-less (CSV-imported) assets. */
   asset_id?: string;
   original_name: string;
@@ -292,8 +294,25 @@ export interface CommitPreviewEntry {
 
 export interface CommitPreviewResponse {
   assets: CommitPreviewEntry[];
-  counts: { ready: number; already_committed: number; missing_source: number; invalid: number };
+  counts: {
+    ready: number;
+    already_committed: number;
+    missing_source: number;
+    invalid: number;
+    source_changed: number;
+  };
   total: number;
+}
+
+export interface RollbackBatchSummary {
+  batch_id: string;
+  timestamp: string;
+  target_dir: string;
+  count: number;
+}
+
+export function getRollbackBatches(): Promise<{ batches: RollbackBatchSummary[] }> {
+  return request<{ batches: RollbackBatchSummary[] }>("GET", "/api/rollback/batches");
 }
 
 export function commit(payload: CommitPayload): Promise<CommitResponse> {

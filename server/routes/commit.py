@@ -162,11 +162,25 @@ def commit_preview(req: CommitPreviewRequest) -> dict:
                 entry["destination"] = str(dest)
                 if original.exists():
                     entry["status"] = "ready"
+                    stored_mtime = asset.get("source_mtime")
+                    if isinstance(stored_mtime, (int, float)):
+                        try:
+                            if abs(original.stat().st_mtime - float(stored_mtime)) > 0.001:
+                                entry["status"] = "source_changed"
+                                entry["error"] = "source file changed since analysis"
+                        except OSError:
+                            pass
                 else:
                     entry["status"] = "missing_source"
                     entry["error"] = "source file not found"
 
-    counts = {"ready": 0, "already_committed": 0, "missing_source": 0, "invalid": 0}
+    counts = {
+        "ready": 0,
+        "already_committed": 0,
+        "missing_source": 0,
+        "invalid": 0,
+        "source_changed": 0,
+    }
     for entry in entries:
         assert entry is not None
         counts[entry["status"]] = counts.get(entry["status"], 0) + 1
@@ -344,6 +358,22 @@ def commit(req: CommitRequest) -> dict:
             }
             for r in structured
         ],
+    }
+
+
+@router.get("/rollback/batches", dependencies=[Depends(deps.require_auth)])
+def list_rollback_batches() -> dict:
+    """List undoable commit batches (newest first) for the history UI."""
+    return {
+        "batches": [
+            {
+                "batch_id": b.get("batch_id"),
+                "timestamp": b.get("timestamp"),
+                "target_dir": b.get("target_dir"),
+                "count": len(b.get("records", [])),
+            }
+            for b in engine.list_undo_batches()
+        ]
     }
 
 
