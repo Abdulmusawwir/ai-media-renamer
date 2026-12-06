@@ -189,6 +189,6 @@ class TestExtractTextFromRouter:
 
     def test_document_extensions_list(self) -> None:
         """DOCUMENT_EXTENSIONS includes all expected types."""
-        expected = {'.pdf', '.docx', '.doc', '.txt', '.md', '.rtf',
+        expected = {'.pdf', '.docx', '.txt', '.md', '.rtf',
                     '.xlsx', '.csv', '.pptx'}
         assert expected.issubset(set(DOCUMENT_EXTENSIONS))

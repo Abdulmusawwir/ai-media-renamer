@@ -215,7 +215,7 @@ def load_config(config_path: str | Path | None = None, quiet: bool = False) -> d
         '.wma', '.opus', '.aiff', '.alac', '.ape', '.wv',
     ]))
     cfg['document_extensions'] = tuple(cfg.get('document_extensions', [
-        '.pdf', '.docx', '.doc', '.txt', '.md', '.rtf',
+        '.pdf', '.docx', '.txt', '.md', '.rtf',
         '.xlsx', '.csv', '.pptx',
     ]))
     cfg['allowed_categories'] = tuple(cfg.get('allowed_categories', []))
@@ -437,7 +437,7 @@ def reload_config() -> None:
     IMAGE_EXTENSIONS = config['image_extensions']
     AUDIO_EXTENSIONS = config['audio_extensions']
     DOCUMENT_EXTENSIONS = config.get('document_extensions', [
-        '.pdf', '.docx', '.doc', '.txt', '.md', '.rtf',
+        '.pdf', '.docx', '.txt', '.md', '.rtf',
         '.xlsx', '.csv', '.pptx',
     ])
     MODEL_NAME = config['model']['name']
@@ -1192,7 +1192,7 @@ def transcribe_audio(audio_path: str | Path, model_size: str = "base") -> dict[s
 # -----------------------------------------------------------------------------
 
 DOCUMENT_EXTENSIONS = config.get('document_extensions', [
-    '.pdf', '.docx', '.doc', '.txt', '.md', '.rtf',
+    '.pdf', '.docx', '.txt', '.md', '.rtf',
     '.xlsx', '.csv', '.pptx',
 ])
 
