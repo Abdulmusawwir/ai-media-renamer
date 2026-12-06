@@ -1,6 +1,16 @@
 # Tauri Desktop Shell Implementation Plan
 
-> **Status: implemented in v2.2.0.** This is the historical execution plan; its unchecked boxes are a record of the original task order, not current work. For the live architecture use `AGENTS.md`, `README_TECH.md` and `audit.md`. Release smoke, NSIS install and signature verification were completed locally; tray Show/Quit clicks were later confirmed by the user (2026-12-05), and a real published N→N+1 update remain for a human.
+> **Current implementation (2026-12-06) — read this first.** This plan was executed for v2.2.0 and then partly overtaken in v2.2.6. Steps below that create a splash window, keep the main window hidden until `desktop_ready`, stop the backend to run the Tk `--setup` child (Task 8), or show a native startup-error dialog (Task 7) describe the v2.2.0 build, **not the shipped app**:
+>
+> - No splash: `frontendDist` is `../frontend/dist`, there is no `src-tauri/splash`, and the main window is shown on creation.
+> - Setup: the planned Tk desktop path was replaced by the in-app `/setup` window (`/api/setup/*` + `bootstrap.run_setup_flow`, cooperative cancel, backend keeps running). Tk remains for source/headless runs.
+> - Startup failures: in-app startup-error page (Retry / Open Logs / Quit), not a native dialog.
+> - Later v2.2.6 work not in this plan: keep-alive pages with scroll restore, idle/hover route preload, resumable (Range) downloads, throttled setup progress, frameless setup title bar.
+> - Release smoke, NSIS install, and signature verification were completed locally; tray Show/Quit clicks were confirmed by the user (2026-12-05). A real published N→N+1 update still needs a human.
+>
+> Live architecture: `docs/HANDOVER.md` and `docs/DECISIONS.md` (see `docs/README.md`). The checkbox steps below are the original task order as executed at the time — some "deferred/manual" items were resolved later; this banner is the current status, the body is the snapshot. Do not rewrite the body.
+
+> **Status: implemented in v2.2.0.** This is the historical execution plan; its unchecked boxes are a record of the original task order, not current work. For the live architecture use `docs/HANDOVER.md` and `docs/DECISIONS.md` first, then `AGENTS.md`, `README_TECH.md` and `audit.md`. Release smoke, NSIS install and signature verification were completed locally; tray Show/Quit clicks were later confirmed by the user (2026-12-05), and a real published N→N+1 update remain for a human.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 

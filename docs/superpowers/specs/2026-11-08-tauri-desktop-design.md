@@ -1,11 +1,18 @@
 # AI Media Renamer - Tauri v2 Desktop Shell Design
 
-- Status: approved
+> **Current implementation (2026-12-06) — read this first.** This spec was implemented in v2.2.0 and then partly superseded in v2.2.6. Passages below describing a splash window, a main window created hidden until the SPA signals `desktop_ready`, a native startup-error dialog, or the Tk wizard child process as the desktop setup path are **no longer how the shipped app works**:
+>
+> - There is no splash window and no `src-tauri/splash` folder. `frontendDist` points at the real SPA build (`../frontend/dist`), and the main window is shown as soon as it is created (the backend is already ready).
+> - Desktop setup is the in-app React `/setup` window, backed by `/api/setup/*` and the shared `bootstrap.run_setup_flow` engine — the "React onboarding" alternative sketched in section 8.2 / Phase E, now shipped. Cancelling setup is cooperative and never stops the backend. The Tk wizard remains for source/headless runs only.
+> - Backend startup failures show the in-app startup-error page (Retry / Open Logs / Quit) in a dedicated window, not a native dialog.
+>
+> Live architecture: `docs/HANDOVER.md` and `docs/DECISIONS.md` (see `docs/README.md`). The rest of this file is kept unchanged as the original approved design and audit trail — update the banner, do not rewrite history.
+
+- Status: approved — implemented in v2.2.0, superseded in part in v2.2.6 (see the current-implementation note at the top of this file)
 - Date: 2026-11-08
 - Approved: 2026-11-10
-- Branch: `feat/tauri-desktop`
+- Branch: `feat/tauri-desktop` (historical)
 - Scope: Windows desktop packaging and shell for the existing React + FastAPI app
-- Superseded in part (2026-12-06): the splash window and Tk-wizard-as-desktop-path described below were replaced by the in-app setup window, visible-on-launch main window, and in-app startup-error page. See `docs/HANDOVER.md` and `docs/DECISIONS.md` for the live architecture.
 - Not in scope: AI pipeline changes, new rename features, macOS/Linux packaging
 
 ## 1. Summary

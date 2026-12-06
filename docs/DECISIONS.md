@@ -39,8 +39,13 @@ Current architectural and UI rules. These are facts for the next session, not su
 
 - `main` is protected by the GitHub ruleset **Protect main**: changes arrive by pull request and the `tests` check must pass.
 - Local checkpoint commits on `pipeline/<date>` are permitted only after Gate A approval; pushing and deploying are never implied.
-- Release v2.2.6 exists on GitHub; its installer and `.sig` were replaced on 2026-11-28 with the build from this branch, at the user's explicit instruction not to bump the version. Check the release assets for the current file.
+- Release v2.2.6 exists on GitHub; its installer, `.sig`, and `latest.json` assets were replaced with the final v2.2.6 build at the user's explicit instruction not to bump the version. Check the release assets for the current file. Because the version did not change, existing installs do not auto-update and must reinstall manually.
 - No database, migrations or cron schedules exist in this project.
+
+## Documentation and history
+
+- `docs/HANDOVER.md` is the live handover and this file is the live decision record; `docs/README.md` indexes both. Everything under `docs/superpowers/` is a dated historical record of the v2.2.0 desktop work: read its top "current implementation" banner for what changed, do not treat its splash/Tk-wizard design as current, and do not rewrite its body — add a dated banner instead. If a historical record disagrees with HANDOVER or this file, the live documents win.
+- The supported install path is the NSIS installer (also copied to `dist\AI-Media-Renamer-<version>-setup.exe`). The plain `ai-media-renamer.exe` in build output folders is the app binary, not an installer and not a supported portable build, even though it can run from that folder; user data still lives under `%APPDATA%\ai-media-renamer`.
 
 ## Why these choices
 
