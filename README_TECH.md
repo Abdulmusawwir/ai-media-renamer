@@ -219,6 +219,7 @@ flowchart LR
 - **Sessions** — Save, load, and delete analysis sessions
 - **Settings** — Read/write `config.json` (models, categories, extensions, prompt profiles)
 - **Models** — llama.cpp runtime status and GGUF model download with progress polling
+- **Accessibility & keyboard** — toast/progress announcements for screen readers, keyboard-operable folder-picker rows, Delete removes selected staging rows with Ctrl+Z restoring the last deleted batch (Ctrl+Z while typing still undoes text), and a sidebar that collapses to an icon rail below 1100px
 
 ### Pages
 

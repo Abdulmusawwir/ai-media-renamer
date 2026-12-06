@@ -110,6 +110,7 @@ pwsh scripts/cargo-test-gnu.ps1                # Rust tests on the local MinGW t
 - The "current" staging set lives in `server/deps.py` as module-level `ACTIVE_STAGING` (`get_active_staging()` / `set_active_staging()`), not in a UI framework's session dict.
 - Cancellation is a single shared `threading.Event` (`get_cancel_event()` / `reset_cancel_event()`); one analysis job runs at a time.
 - Client-side state (selected files, staging rows) is React state in `frontend/src/pages/`. The server keeps only the in-memory staging set; saving a session (Sessions page) explicitly writes it to a session file.
+- Global shortcuts live in `App.tsx` (Ctrl/Cmd+Enter runs analysis on `/analysis` only, Ctrl/Cmd+S saves a session, Delete removes selected staging rows, Escape dismisses transient UI). **Never intercept Ctrl/Cmd+Z in editable fields** — native text undo must win there. On Staging (non-editable focus only) Ctrl/Cmd+Z dispatches `amr:undo-delete` and restores the last deleted batch at captured indexes; keep-alive hidden pages must not respond to run/delete shortcuts (path guards already handle this).
 
 ### AI profile selection & auto-routing
 - Selected in `frontend/src/pages/Analysis.tsx` (`profile` state, options from `config.prompt_profiles`) and sent per run in the WS payload.

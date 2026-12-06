@@ -82,6 +82,7 @@ Processes bulk deliveries from multiple shooters. Needs to enforce consistent na
 - [x] "Commit Selected" — only checked rows are processed
 - [x] Collision-safe renaming (appends `_1`, `_2` etc. if target filename exists)
 - [x] Naming template system: presets `default`/`short` (`{topic}_{description}`) and `editorial` (`{date}_{topic}`), case styles (snake_case, camelCase, kebab-case, pascal_case, lowercase, title_case), max filename length — with live preview
+- [x] Delete key removes selected staging rows; Ctrl+Z restores the last deleted batch (single-level undo) — and never hijacks text undo while typing in a field
 
 ### Metadata & File Commit
 - [x] In-place `Path.rename()` (no copy — fast, no duplication)
