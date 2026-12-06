@@ -53,6 +53,10 @@ This is the tool that fixes it.
 
 <div align="center">
 
+<img src="assets/demo.gif" alt="Demo: in the Analysis page, picking a folder, adding a video file, running the AI, and seeing the file marked Done and ready for review" width="760">
+
+*Watch it work: pick a folder → add a file → Run AI Analysis → Done, ready to review.*
+
 ![Guided Analysis page: add media from Files, Folder, or Recent, then run the AI](assets/screenshot-analysis.png)
 
 *Start here: add files or a folder, then one click runs the AI.*
@@ -107,7 +111,7 @@ pip install -r requirements.txt
 python launch.py
 ```
 
-For a desktop release build, use the single supported command — `npm run build:desktop` (needs Node 20+ and Rust; see README_TECH.md). Docker, the Windows `start.bat` launcher, manual dev servers, and LAN access options are collected in [README_TECH.md](README_TECH.md#other-ways-to-run-it) under *Other ways to run it*.
+For a desktop release build, use the single supported command — `npm run build:desktop` (needs Node 20+ and Rust; see README_TECH.md). Docker, the Windows `start.bat` launcher, manual dev servers, and LAN access options are collected in [README_TECH.md](README_TECH.md#other-ways-to-run-it) under *Other ways to run it*. Want to help improve it? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 
@@ -166,7 +170,7 @@ In the installed app, logs live in `%APPDATA%\ai-media-renamer\logs`, and setup 
 
 AI Media Renamer is free to use and modify, including for commercial work. Redistribution is **non-commercial only**: copies (original or modified) may only be shared free of charge, the copyright and license notices must stay in place, redistributions must credit the original author, and modified redistributions stay under the same license. Selling copies of the software itself is not allowed under this license.
 
-The full terms are in [LICENSE](LICENSE). AI models downloaded by setup and third-party components (such as llama.cpp, FFmpeg, and ExifTool) remain under their own licenses.
+The full terms are in [LICENSE](LICENSE). AI models downloaded by setup and third-party components (such as llama.cpp, FFmpeg, and ExifTool) remain under their own licenses — see [THIRD-PARTY.md](THIRD-PARTY.md) for the full list.
 
 ---
 
