@@ -101,3 +101,55 @@ def test_ws_analysis_can_cancel(monkeypatch, tmp_path):
 
     types = [e["type"] for e in events]
     assert "cancelled" in types
+    # Honest terminal: cancelled is last, never followed by complete.
+    assert types[-1] == "cancelled"
+    assert "complete" not in types
+    cancelled_event = next(e for e in events if e["type"] == "cancelled")
+    assert "kept" in cancelled_event and "total" in cancelled_event
+    run_state = deps.get_run_state()
+    assert run_state["status"] == "cancelled"
+
+
+def test_ws_run_protocol_events(monkeypatch, tmp_path):
+    """run_started/asset_started/run_id/progress-on-error/failed count."""
+    monkeypatch.setattr(engine, "process_image_to_base64", lambda p: "data:image/jpeg;base64,xxxx")
+    monkeypatch.setattr(engine, "analyze_asset_with_ai", _fake_asset)
+    monkeypatch.setattr(engine, "_llamacpp_server_running", lambda: True)
+
+    good = _make_image(tmp_path, "good.jpg")
+    missing = str(tmp_path / "missing.jpg")
+    client = TestClient(app)
+    with client.websocket_connect("/api/analyze/stream") as ws:
+        ws.send_json({"files": [missing, good], "profile": None, "settings": {}})
+        events = _collect(ws)
+
+    types = [e["type"] for e in events]
+    assert types[0] == "run_started"
+    assert "asset_started" in types
+    assert types[-1] == "complete"
+    run_ids = {e.get("run_id") for e in events}
+    assert len(run_ids) == 1 and None not in run_ids
+    complete = events[-1]
+    assert complete["failed"] == 1
+    assert complete["count"] == 1
+    # Probe state matches this run (the disconnect-recovery contract).
+    body = client.get("/api/staging").json()
+    assert body["run"]["id"] == complete["run_id"]
+    assert body["run"]["status"] == "complete"
+    assert body["run"]["processed"] == 2
+    assert len(body["run"]["errors"]) == 1
+
+
+def test_ws_second_run_rejected_while_running(monkeypatch, tmp_path):
+    monkeypatch.setattr(engine, "_llamacpp_server_running", lambda: True)
+    src = _make_image(tmp_path, "cat.jpg")
+    client = TestClient(app)
+    deps.set_analysis_running(True)
+    try:
+        with client.websocket_connect("/api/analyze/stream") as ws:
+            ws.send_json({"files": [src], "profile": None, "settings": {}})
+            event = ws.receive_json()
+            assert event["type"] == "error"
+            assert "already running" in event["detail"]
+    finally:
+        deps.set_analysis_running(False)

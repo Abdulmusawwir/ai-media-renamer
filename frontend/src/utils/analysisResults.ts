@@ -1,4 +1,4 @@
-export type FileStatus = "queued" | "done" | "failed";
+export type FileStatus = "queued" | "analysing" | "done" | "failed";
 
 export interface LiveResult {
   originalName: string;

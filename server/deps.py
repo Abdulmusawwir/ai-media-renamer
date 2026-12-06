@@ -60,6 +60,36 @@ def commit_running() -> bool:
         return _commit_running
 
 
+# Last analysis run identity/state, exposed additively on GET /staging so a
+# client whose socket dropped can probe whether ITS run finished (matched
+# by run id) instead of adopting whatever staging happens to contain.
+_run_state: dict | None = None
+_run_state_lock = threading.Lock()
+
+
+def set_run_state(state: dict | None) -> None:
+    global _run_state
+    with _run_state_lock:
+        _run_state = dict(state) if state is not None else None
+
+
+def get_run_state() -> dict | None:
+    with _run_state_lock:
+        if _run_state is None:
+            return None
+        copied = dict(_run_state)
+        copied["errors"] = list(_run_state.get("errors") or [])
+        return copied
+
+
+def update_run_state(**fields) -> None:
+    global _run_state
+    with _run_state_lock:
+        if _run_state is None:
+            _run_state = {}
+        _run_state.update(fields)
+
+
 def get_cancel_event() -> threading.Event:
     """Return (creating if needed) the shared analysis cancel event."""
     global _analysis_cancel

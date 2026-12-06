@@ -17,8 +17,12 @@ router = APIRouter(prefix="/api", tags=["staging"])
 
 @router.get("/staging", dependencies=[Depends(deps.require_auth)])
 def get_staging() -> dict:
-    """Return the current staging list."""
-    return {"assets": deps.get_active_staging(), "count": len(deps.ACTIVE_STAGING)}
+    """Return the current staging list plus the last analysis run state."""
+    return {
+        "assets": deps.get_active_staging(),
+        "count": len(deps.ACTIVE_STAGING),
+        "run": deps.get_run_state(),
+    }
 
 
 @router.put("/staging", dependencies=[Depends(deps.require_auth)])

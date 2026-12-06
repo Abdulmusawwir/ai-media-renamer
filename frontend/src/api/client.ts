@@ -133,9 +133,18 @@ export interface SessionInfo {
   [key: string]: unknown;
 }
 
+export interface AnalysisRunState {
+  id: string;
+  status: "running" | "complete" | "cancelled" | "failed" | string;
+  processed: number;
+  total: number;
+  errors: { name: string; error: string }[];
+}
+
 export interface StagingList {
   assets: StagedAsset[];
   count: number;
+  run?: AnalysisRunState | null;
 }
 
 export interface BrowseEntry {

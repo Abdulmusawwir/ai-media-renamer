@@ -33,6 +33,7 @@ import DirectoryPicker, {
 } from "../components/DirectoryPicker";
 import { relativeTime, relativeFromIso } from "../utils/relativeTime";
 import {
+  basename,
   forgetFileStatus,
   initialFileStatus,
   markFileStatus,
@@ -44,8 +45,6 @@ import {
 } from "../utils/analysisResults";
 import { Tooltip } from "../components/Tooltip";
 import { Spinner } from "../components/Skeleton";
-
-const MAX_WS_RETRIES = 3;
 
 const FALLBACK_PROFILES = ["general_broll", "cinematography", "motion_overlays"];
 
@@ -234,11 +233,17 @@ export default function Analysis() {
   const [results, setResults] = useState<Record<string, LiveResult>>({});
   const [completedCount, setCompletedCount] = useState(0);
   const [fileStatus, setFileStatus] = useState<Record<string, FileStatus>>({});
-  // Non-blocking banner shown while we retry the socket after a drop.
-  const [reconnecting, setReconnecting] = useState<{
-    active: boolean;
-    attempt: number;
-  }>({ active: false, attempt: 0 });
+  // Disconnect recovery state: the socket is never silently re-opened with
+  // the file list (that would start a second run). Instead we probe
+  // GET /staging for THIS run's id (see probeRun below).
+  const [lostCheck, setLostCheck] = useState<{
+    phase: "checking" | "unconfirmed" | null;
+    runId: string | null;
+  }>({ phase: null, runId: null });
+  const runIdRef = useRef<string | null>(null);
+  const failedCountRef = useRef(0);
+  const [cancelRequested, setCancelRequested] = useState(false);
+  const logRef = useRef<HTMLDivElement>(null);
 
   // Whether the run ended with a clean terminal event (complete / cancelled).
   // Used to suppress reconnection once the job is truly finished.
@@ -285,25 +290,113 @@ export default function Analysis() {
 
   const patch = (p: Partial<AnalysisSettings>) => setAnalysisSettings(p);
 
-  // Establish (or re-establish) the analysis WebSocket for the current run.
-  // Reconnection with exponential backoff is handled in the onClose handler.
-  const startConnection = (attempt: number) => {
+  // Recover a run whose socket dropped by probing GET /staging for THIS
+  // run's id (published per asset by the server). Never re-opens the socket
+  // with the file list - that would start a second run. Polls at
+  // 0/2/5/10s; a still-running or unmatched run ends "unconfirmed" with
+  // Check again / Re-run actions instead of a pretend reconnect.
+  const probeRun = useCallback(
+    async (runId: string | null) => {
+      for (const delay of [0, 2000, 3000, 5000]) {
+        if (delay) await new Promise((r) => setTimeout(r, delay));
+        if (runIdRef.current !== runId || cleanEndRef.current) return;
+        try {
+          const res = await getStaging();
+          const run = res.run;
+          if (!run || (runId && run.id !== runId)) continue;
+          if (run.status === "running") continue;
+          cleanEndRef.current = true;
+          setLostCheck({ phase: null, runId });
+          setStaged(res.assets);
+          setResults((prev) => res.assets.reduce(mergeLiveResult, prev));
+          if (run.status === "complete") {
+            setCompletedCount(res.assets.length);
+            setProgress((p) => ({
+              ...p,
+              running: false,
+              status: "complete",
+              processed: run.processed,
+              total: run.total,
+              log: [...p.log, `✓ recovered — ${res.assets.length} assets`],
+            }));
+            toast.success(
+              `${res.assets.length} asset${res.assets.length === 1 ? "" : "s"} recovered and ready for review.`,
+            );
+          } else if (run.status === "cancelled") {
+            setCompletedCount(res.assets.length);
+            setProgress((p) => ({
+              ...p,
+              running: false,
+              status: "cancelled",
+              processed: run.processed,
+              total: run.total,
+              log: [
+                ...p.log,
+                `Stopped — ${res.assets.length} kept, ${run.total - res.assets.length} not started`,
+              ],
+            }));
+            toast.info("Analysis stopped - kept assets are in Staging.");
+          } else {
+            const firstError = run.errors?.[0]?.error;
+            setProgress((p) => ({
+              ...p,
+              running: false,
+              status: "error",
+              processed: run.processed,
+              total: run.total,
+              log: [...p.log, `✗ analysis failed${firstError ? `: ${firstError}` : ""}`],
+            }));
+            toast.error(`Analysis failed${firstError ? `: ${firstError}` : ""}`);
+          }
+          return;
+        } catch {
+          /* backend briefly unreachable during the probe: keep polling */
+        }
+      }
+      if (runIdRef.current !== runId || cleanEndRef.current) return;
+      setLostCheck({ phase: "unconfirmed", runId });
+      setProgress((p) => ({
+        ...p,
+        running: false,
+        status: "error",
+        log: [
+          ...p.log,
+          "✗ connection lost - could not confirm the run. Check Staging in a minute, or re-run.",
+        ],
+      }));
+    },
+    [setStaged, toast],
+  );
+
+  const startConnection = () => {
     const params = lastParamsRef.current;
     if (!params) return;
-
-    setReconnecting({ active: attempt > 0, attempt });
 
     getAnalysisToken()
       .then((token) => {
         wsRef.current = connectAnalysisWS(params, {
       onEvent: (type, data) => {
-        if (type === "extraction_progress") {
+        if (type === "run_started") {
+          runIdRef.current = typeof data.run_id === "string" ? data.run_id : null;
+          setLostCheck({ phase: null, runId: null });
+          setCancelRequested(false);
+          setProgress((p) => ({
+            ...p,
+            total: Number(data.total ?? p.total),
+            status: "analyzing",
+          }));
+        } else if (type === "extraction_progress") {
           setProgress((p) => ({
             ...p,
             total: Number(data.total ?? p.total),
             processed: Number(data.processed ?? 0),
             status: "extracting",
           }));
+        } else if (type === "asset_started") {
+          const startedPath = String(data.path ?? data.name ?? "");
+          if (startedPath) {
+            setFileStatus((prev) => markFileStatus(prev, startedPath, "analysing"));
+          }
         } else if (type === "asset_analyzed") {
           const asset = data.asset as AnalyzedAsset | undefined;
           const name = asset?.original_name;
@@ -323,28 +416,36 @@ export default function Analysis() {
           const failedName = String(
             data.path ?? data.name ?? "asset"
           );
+          failedCountRef.current += 1;
           setFileStatus((prev) => markFileStatus(prev, failedName, "failed"));
           setProgress((p) => ({
             ...p,
+            // Progress advances on failures too - the bar must not freeze
+            // when early files fail.
+            processed: Math.max(p.processed, Number(data.index ?? p.processed)),
+            total: Number(data.total ?? p.total),
             log: [
               ...p.log,
               `✗ ${failedName}: ${String(data.error ?? "error")}`,
             ],
           }));
         } else if (type === "complete") {
-          // Clean terminal event — stop retrying.
+          // Clean terminal event. Cancelled runs never reach here (server
+          // emits only cancelled), so a success toast is truthful.
           cleanEndRef.current = true;
-          setReconnecting({ active: false, attempt: 0 });
+          setLostCheck({ phase: null, runId: null });
           const count = Number(data.count ?? 0);
+          const failed = Number(data.failed ?? failedCountRef.current);
           setCompletedCount(count);
           setProgress((p) => ({
             ...p,
             running: false,
             status: "complete",
+            processed: Number(data.total ?? p.total),
             log: [
               ...p.log,
               count > 0
-                ? `✓ complete — ${count} asset(s)`
+                ? `✓ complete — ${count} asset(s)${failed > 0 ? `, ${failed} failed` : ""}`
                 : "✗ complete — no assets were analyzed. Check the log above for errors.",
             ],
           }));
@@ -356,9 +457,15 @@ export default function Analysis() {
               .catch(() => {
                 /* the completion row still offers both next steps */
               });
-            toast.success(
-              `${count} asset${count === 1 ? "" : "s"} analysed and ready for review.`
-            );
+            if (failed > 0) {
+              toast.info(
+                `${count} asset${count === 1 ? "" : "s"} analysed, ${failed} failed - see the log.`
+              );
+            } else {
+              toast.success(
+                `${count} asset${count === 1 ? "" : "s"} analysed and ready for review.`
+              );
+            }
           } else {
             toast.error(
               "Analysis finished with 0 assets. Check the progress log for errors (missing AI server, extraction failures), then re-run."
@@ -366,15 +473,25 @@ export default function Analysis() {
           }
         } else if (type === "cancelled") {
           cleanEndRef.current = true;
-          setReconnecting({ active: false, attempt: 0 });
+          setLostCheck({ phase: null, runId: null });
+          const kept = Number(data.kept ?? completedCount);
+          const total = Number(data.total ?? 0);
+          const notStarted = Math.max(0, total - kept - failedCountRef.current);
           setProgress((p) => ({
             ...p,
             running: false,
             status: "cancelled",
-            log: [...p.log, "⛔ analysis cancelled"],
+            processed: kept + failedCountRef.current,
+            total: total || p.total,
+            log: [
+              ...p.log,
+              `Stopped — ${kept} kept, ${failedCountRef.current} failed, ${notStarted} not started`,
+            ],
           }));
-          toast.info("Analysis cancelled.");
+          toast.info(`Analysis stopped - ${kept} file(s) kept in Staging.`);
         } else if (type === "error") {
+          cleanEndRef.current = true;
+          setLostCheck({ phase: null, runId: null });
           setProgress((p) => ({
             ...p,
             running: false,
@@ -384,36 +501,8 @@ export default function Analysis() {
           toast.error(String(data.detail ?? "Analysis error"));
         }
       },
-      onOpen: () => {
-        // On a reconnect, the single-shot backend may have already finished
-        // while we were disconnected. Probe staging once to recover a missed
-        // terminal event (see WS-resume limitation note in onClose below).
-        if (attempt > 0) {
-          getStaging()
-            .then((res) => {
-              if (res.assets.length > 0) {
-                cleanEndRef.current = true;
-                setReconnecting({ active: false, attempt: 0 });
-                setProgress((p) => ({
-                  ...p,
-                  running: false,
-                  status: "complete",
-                  log: [
-                    ...p.log,
-                    `✓ recovered — ${res.assets.length} assets`,
-                  ],
-                }));
-                setStaged(res.assets);
-                navigate("/staging");
-              }
-            })
-            .catch(() => {
-              /* ignore — reconnect attempts/errors will surface elsewhere */
-            });
-        }
-      },
       onError: () => {
-        // The reconnect decision lives in onClose (which always fires after a
+        // The recovery decision lives in onClose (which always fires after a
         // socket error) so we don't double-handle here. Just log it.
         setProgress((p) => ({
           ...p,
@@ -421,48 +510,20 @@ export default function Analysis() {
         }));
       },
       onClose: () => {
-        // The backend runs analysis as a single shot and does NOT support
-        // server-side resume, so re-opening the socket and re-sending `files`
-        // would START A SECOND RUN (and could run concurrently with the first).
-        // Instead we never auto-restart: if a clean terminal event already
-        // arrived we're done; otherwise we probe staging once in case the
-        // terminal event was missed while disconnected, and if not we ask the
-        // user to re-run. UI state (`progress`/`staged`) is preserved in the
-        // store, so any assets already received survive the drop.
-        if (cleanEndRef.current) {
-          setReconnecting({ active: false, attempt: 0 });
-          return;
-        }
-        setReconnecting({ active: false, attempt: 0 });
-        const lost = () => {
-          setProgress((p) => ({
-            ...p,
-            running: false,
-            status: "error",
-            log: [
-              ...p.log,
-              "✗ connection lost — analysis could not be resumed. Please re-run.",
-            ],
-          }));
-          toast.error("Connection lost. Please re-run the analysis.");
-        };
-        getStaging()
-          .then((res) => {
-            if (res.assets.length > 0) {
-              cleanEndRef.current = true;
-              setProgress((p) => ({
-                ...p,
-                running: false,
-                status: "complete",
-                log: [...p.log, `✓ recovered — ${res.assets.length} assets`],
-              }));
-              setStaged(res.assets);
-              navigate("/staging");
-            } else {
-              lost();
-            }
-          })
-          .catch(lost);
+        // Never re-open the socket with the file list: that would start a
+        // second run. The server keeps the run going after a drop and
+        // publishes staging per asset, so probe GET /staging for THIS run's
+        // id instead (see probeRun). A clean terminal event means done.
+        if (cleanEndRef.current) return;
+        setLostCheck({ phase: "checking", runId: runIdRef.current });
+        setProgress((p) => ({
+          ...p,
+          log: [
+            ...p.log,
+            "⚠ connection lost - checking whether analysis finished on this computer…",
+          ],
+        }));
+        void probeRun(runIdRef.current);
       },
         }, token);
       })
@@ -491,7 +552,10 @@ export default function Analysis() {
       settings,
     };
     cleanEndRef.current = false;
-    setReconnecting({ active: false, attempt: 0 });
+    runIdRef.current = null;
+    failedCountRef.current = 0;
+    setCancelRequested(false);
+    setLostCheck({ phase: null, runId: null });
     setResults({});
     setCompletedCount(0);
     setFileStatus(initialFileStatus(files));
@@ -502,7 +566,7 @@ export default function Analysis() {
       log: [`Connecting to analysis stream for ${files.length} file(s)...`],
       status: "starting",
     });
-    startConnection(0);
+    startConnection();
   };
 
   const getStagingThenNavigate = async (target = "/staging") => {
@@ -518,8 +582,15 @@ export default function Analysis() {
   };
 
   const cancel = () => {
+    if (cancelRequested) return;
+    setCancelRequested(true);
     wsRef.current?.cancel();
-    toast.info("Stopping analysis…");
+    const current = files.find((f) => fileStatus[f] === "analysing");
+    toast.info(
+      current
+        ? `Stopping after this file finishes - ${basename(current)} is still being analysed; everything finished so far stays in Staging.`
+        : "Stopping after the current file finishes - completed files stay in Staging.",
+    );
   };
 
   // Allow the global Ctrl/Cmd+Enter shortcut (registered in App) to run the
@@ -538,6 +609,12 @@ export default function Analysis() {
     progress.total > 0
       ? Math.round((progress.processed / progress.total) * 100)
       : 0;
+
+  // Keep the newest log lines visible during a run.
+  useEffect(() => {
+    const el = logRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [progress.log]);
 
   return (
     <div className="space-y-4">
@@ -728,15 +805,24 @@ export default function Analysis() {
                   <span className="flex-1 truncate" title={f}>{f}</span>
                   {status && (
                     <span
-                      className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
                         status === "done"
                           ? "bg-ok/15 text-ok"
                           : status === "failed"
                             ? "bg-danger/15 text-danger"
-                            : "bg-bg-elev-2 text-text-dim"
+                            : status === "analysing"
+                              ? "bg-accent/15 text-accent"
+                              : "bg-bg-elev-2 text-text-dim"
                       }`}
                     >
-                      {status === "done" ? "Done" : status === "failed" ? "Failed" : "Queued"}
+                      {status === "analysing" && <Spinner size={10} />}
+                      {status === "done"
+                        ? "Done"
+                        : status === "failed"
+                          ? "Failed"
+                          : status === "analysing"
+                            ? "Analysing…"
+                            : "Queued"}
                     </span>
                   )}
                   <Tooltip label={`Remove ${f.split(/[\\/]/).pop() ?? f}`}>
@@ -921,18 +1007,50 @@ export default function Analysis() {
           <button
             className="ui-btn ui-btn-danger"
             onClick={cancel}
+            disabled={cancelRequested}
           >
             <Square size={16} />
-            Cancel
+            {cancelRequested ? "Stopping after this file finishes…" : "Cancel"}
           </button>
         )}
       </div>
 
-      {/* Reconnecting banner (non-blocking) */}
-      {reconnecting.active && (
-        <div className="flex items-center gap-2 rounded-lg border border-warn/40 bg-warn/10 px-4 py-2.5 text-sm text-warn">
+      {/* Lost-connection probe banner (non-blocking) */}
+      {lostCheck.phase === "checking" && (
+        <div
+          className="flex items-center gap-2 rounded-lg border border-warn/40 bg-warn/10 px-4 py-2.5 text-sm text-warn"
+          role="status"
+        >
           <Spinner size={15} />
-          Reconnecting… (attempt {reconnecting.attempt}/{MAX_WS_RETRIES})
+          Connection lost - checking whether analysis finished on this computer…
+        </div>
+      )}
+      {lostCheck.phase === "unconfirmed" && (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-warn/40 bg-warn/10 px-4 py-2.5 text-sm text-warn">
+          <span>
+            Still running on this computer, but we can’t follow it here. Check Staging
+            in a minute, or re-run.
+          </span>
+          <button
+            type="button"
+            className="ui-btn ui-btn-secondary"
+            style={{ padding: "4px 10px" }}
+            onClick={() => {
+              const runId = lostCheck.runId ?? runIdRef.current;
+              setLostCheck({ phase: "checking", runId });
+              void probeRun(runId);
+            }}
+          >
+            Check again
+          </button>
+          <button
+            type="button"
+            className="ui-btn ui-btn-secondary"
+            style={{ padding: "4px 10px" }}
+            onClick={runAnalysis}
+          >
+            Re-run
+          </button>
         </div>
       )}
 
@@ -1036,7 +1154,10 @@ export default function Analysis() {
               transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
             />
           </div>
-          <div className="mt-3 h-44 overflow-auto whitespace-pre-wrap rounded-md border border-border bg-bg p-2 font-mono text-xs leading-relaxed text-text-dim">
+          <div
+            ref={logRef}
+            className="mt-3 h-44 overflow-auto whitespace-pre-wrap rounded-md border border-border bg-bg p-2 font-mono text-xs leading-relaxed text-text-dim"
+          >
             {progress.log.join("\n")}
           </div>
           {progress.status === "complete" && (

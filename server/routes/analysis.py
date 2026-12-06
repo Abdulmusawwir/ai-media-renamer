@@ -16,6 +16,7 @@ import asyncio
 import logging
 import os
 import threading
+import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
@@ -114,6 +115,7 @@ def run_analysis(
     ``cancel_event`` (optional) aborts the run when set.
     """
     deps.set_analysis_running(True)
+    run_errors: list[dict] = []
     try:
         if profile:
             engine.set_active_profile(profile)
@@ -124,20 +126,36 @@ def run_analysis(
 
         staging: list[dict] = []
         total = len(files)
+        cancelled = False
+        run_id = uuid.uuid4().hex
+        run_errors: list[dict] = []
+        deps.set_run_state(
+            {"id": run_id, "status": "running", "processed": 0, "total": total, "errors": []}
+        )
 
         def emit(event: dict) -> None:
+            # Every event of this run carries run_id (additive) so a client
+            # recovering after a drop can match staging to ITS run.
+            event = {**event, "run_id": run_id}
             if send_cb is not None:
                 send_cb(event)
+
+        def note_error(name: str, error: str, index: int) -> None:
+            run_errors.append({"name": name, "error": error})
+            deps.update_run_state(processed=index, errors=list(run_errors))
+
+        emit(make_event("run_started", total=total))
 
         # Upfront check: if the local AI server is not running, fail fast with a
         # clear error instead of silently erroring on every file.
         if not engine._llamacpp_server_running():
-            emit(make_event("error", detail=(
+            detail = (
                 "The llama.cpp server is not running on "
                 f"{engine._llamacpp_host_port()[0]}:{engine._llamacpp_host_port()[1]}. "
                 "Run the setup wizard (python bootstrap.py) or start llama-server manually."
-            )))
-            emit(make_event("complete", staged=[], count=0))
+            )
+            deps.update_run_state(status="failed", errors=[{"name": "", "error": detail}])
+            emit(make_event("error", detail=detail))
             return staging
 
         emit(make_event("extraction_progress", processed=0, total=total))
@@ -150,7 +168,8 @@ def run_analysis(
 
         for idx, raw in enumerate(files, 1):
             if cancel_event is not None and cancel_event.is_set():
-                emit(make_event("cancelled"))
+                cancelled = True
+                emit(make_event("cancelled", kept=len(staging), total=total))
                 break
 
             path = _resolve_input_path(raw)
@@ -172,13 +191,16 @@ def run_analysis(
                     index=idx,
                     total=total,
                 ))
+                note_error(path.name, f"file not found: {path}", idx)
                 continue
 
             kind, is_text = _classify(path)
+            emit(make_event("asset_started", name=path.name, path=str(path), index=idx, total=total, kind=kind))
             try:
                 preview = _extract(path, kind)
             except Exception as exc:  # extraction can fail (missing ffmpeg etc.)
                 emit(make_event("asset_error", name=path.name, path=str(path), error=str(exc), index=idx, total=total))
+                note_error(path.name, str(exc), idx)
                 continue
 
             if not preview:
@@ -186,6 +208,7 @@ def run_analysis(
                     "asset_error", name=path.name, path=str(path),
                     error="extraction failed", index=idx, total=total,
                 ))
+                note_error(path.name, "extraction failed", idx)
                 continue
 
             # Text assets (documents/spreadsheets/audio) are analyzed with their own
@@ -202,11 +225,13 @@ def run_analysis(
                         emit(make_event(
                             "asset_error", name=path.name, path=str(path), error=str(detail), index=idx, total=total,
                         ))
+                        note_error(path.name, str(detail), idx)
                         continue
                     # Build inside the scope so category validation uses this profile.
                     asset = _build_asset(path, ai.get("data", {}), is_text, kind, preview)
             except Exception as exc:
                 emit(make_event("asset_error", name=path.name, path=str(path), error=str(exc), index=idx, total=total))
+                note_error(path.name, str(exc), idx)
                 continue
 
             asset["profile"] = asset_profile
@@ -226,11 +251,25 @@ def run_analysis(
                 asset["staged_name"] = rendered
 
             staging.append(asset)
+            # Publish per asset so a dropped socket can recover this run's
+            # partial staging by run_id probe (disconnect no longer cancels).
+            deps.set_active_staging(staging)
+            deps.update_run_state(processed=idx)
             emit(make_event("asset_analyzed", asset=asset, index=idx, total=total))
 
-        emit(make_event("complete", staged=staging, count=len(staging)))
         deps.set_active_staging(staging)
+        if cancelled:
+            deps.update_run_state(status="cancelled", processed=len(staging))
+            return staging
+        deps.update_run_state(status="complete", processed=total)
+        emit(make_event("complete", staged=staging, count=len(staging), failed=len(run_errors)))
         return staging
+    except Exception as exc:
+        deps.update_run_state(
+            status="failed",
+            errors=[*run_errors, {"name": "", "error": str(exc)}],
+        )
+        raise
     finally:
         deps.set_analysis_running(False)
 
@@ -244,8 +283,11 @@ def post_analyze(req: AnalyzeRequest) -> dict:
     """
     if not req.files:
         return {"accepted": False, "detail": "no files provided"}
+    if deps.analysis_running():
+        return {"accepted": False, "detail": "analysis already running"}
 
     cancel_event = deps.reset_cancel_event()
+    deps.set_analysis_running(True)
 
     def _worker() -> None:
         try:
@@ -257,6 +299,14 @@ def post_analyze(req: AnalyzeRequest) -> dict:
     thread = threading.Thread(target=_worker, daemon=True)
     thread.start()
     return {"accepted": True, "files": len(req.files)}
+
+
+@router.post("/analyze/cancel", dependencies=[Depends(deps.require_auth)])
+def cancel_analysis() -> dict:
+    """Stop the current run after the in-flight file finishes (HTTP path for
+    clients whose WebSocket dropped)."""
+    deps.get_cancel_event().set()
+    return {"cancelled": True}
 
 
 @router.websocket("/analyze/stream")
@@ -275,7 +325,7 @@ async def ws_analyze(websocket: WebSocket) -> None:
             await websocket.close(code=1008)
             return
     await manager.connect(websocket)
-    cancel_event = deps.reset_cancel_event()
+    cancel_event = deps.get_cancel_event()
     loop = asyncio.get_running_loop()
 
     def _send(event: dict) -> None:
@@ -300,6 +350,13 @@ async def ws_analyze(websocket: WebSocket) -> None:
                     make_event("error", detail="no files provided"), websocket
                 )
                 continue
+            if deps.analysis_running():
+                await manager.send_personal_json(
+                    make_event("error", detail="analysis already running"), websocket
+                )
+                continue
+            cancel_event = deps.reset_cancel_event()
+            deps.set_analysis_running(True)
 
             # Run the (blocking) engine pipeline on a worker thread so this
             # async loop stays free to receive a possible cancel message.
@@ -308,13 +365,23 @@ async def ws_analyze(websocket: WebSocket) -> None:
             ) -> None:
                 try:
                     run_analysis(files, profile, settings, _send, cancel_event)
+                except Exception as exc:
+                    # Never leave the client waiting on a dead thread: run_analysis
+                    # already marked run_state failed, now tell the socket too.
+                    try:
+                        _send(make_event("error", detail=f"analysis failed: {exc}"))
+                    except Exception:
+                        pass
                 finally:
                     deps.set_analysis_running(False)
 
             analysis_thread = threading.Thread(target=_run_thread, daemon=True)
             analysis_thread.start()
     except WebSocketDisconnect:
+        # A dropped socket no longer cancels the run: analysis continues on
+        # this machine and publishes staging per asset, and the client
+        # recovers by matching run_state.run.id (see GET /staging). Explicit
+        # Cancel (WS action or POST /api/analyze/cancel) is the only cancel.
         manager.disconnect(websocket)
-        cancel_event.set()
     except Exception:
         manager.disconnect(websocket)
