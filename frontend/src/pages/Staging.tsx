@@ -205,7 +205,10 @@ export default function Staging() {
 
   const serverRows = query.data?.assets ?? [];
   const [rows, setRows] = useState<StagedAsset[]>([]);
-  const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
+  // Selection lives in the shared store so the Commit page can offer
+  // "selected rows only" with the same row identities (assetKey-based).
+  const rowSelection = useStore((s) => s.stagingSelection);
+  const setRowSelection = useStore((s) => s.setStagingSelection);
   const [sorting, setSorting] = useState<SortingState>([]);
   const [globalFilter, setGlobalFilter] = useState("");
   const [bulkCategory, setBulkCategory] = useState<string>("");

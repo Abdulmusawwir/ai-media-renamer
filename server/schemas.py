@@ -38,6 +38,15 @@ class CommitRequest(BaseModel):
     skip_metadata: bool = False
 
 
+class CommitPreviewRequest(BaseModel):
+    """Payload to preview commit destinations without moving anything."""
+
+    assets: list[dict[str, Any]] = Field(default_factory=list)
+    target_dir: str | None = None
+    sort_folders: bool = True
+    skip_rename: bool = False
+
+
 class ConfigPutRequest(BaseModel):
     """Partial config patch merged into the engine config."""
 

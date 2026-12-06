@@ -233,20 +233,57 @@ export interface CommitPayload {
   skip_metadata?: boolean;
 }
 
-export function commit(payload: CommitPayload): Promise<{ committed: number; results: string[] }> {
-  return request<{ committed: number; results: string[] }>(
-    "POST",
-    "/api/commit",
-    payload
-  );
+export interface CommitAssetResult {
+  status: "committed" | "moved_metadata_failed" | "already_committed" | "failed" | string;
+  new_path: string | null;
+  error: string | null;
 }
 
-export function rollback(): Promise<Json> {
-  // Route accepts an optional empty body; send no body (safest).
+export interface CommitResponse {
+  committed: number;
+  moved_metadata_failed: number;
+  already_committed: number;
+  failed: number;
+  batch_id: string | null;
+  results: string[];
+  assets: CommitAssetResult[];
+}
+
+export interface CommitPreviewEntry {
+  original_name: string;
+  original_path: string;
+  staged_name: string;
+  category: string;
+  destination: string | null;
+  status: "ready" | "already_committed" | "missing_source" | "invalid" | string;
+  error: string | null;
+}
+
+export interface CommitPreviewResponse {
+  assets: CommitPreviewEntry[];
+  counts: { ready: number; already_committed: number; missing_source: number; invalid: number };
+  total: number;
+}
+
+export function commit(payload: CommitPayload): Promise<CommitResponse> {
+  return request<CommitResponse>("POST", "/api/commit", payload);
+}
+
+export function previewCommit(payload: CommitPayload): Promise<CommitPreviewResponse> {
+  return request<CommitPreviewResponse>("POST", "/api/commit/preview", payload);
+}
+
+export function rollback(batchId?: string): Promise<Json> {
+  // Route accepts an optional empty body; send {batch_id} only when targeted.
   const url = `${API_BASE}/api/rollback`;
   const headers: Record<string, string> = {};
   if (_cachedToken) headers["Authorization"] = `Bearer ${_cachedToken}`;
-  return fetch(url, { method: "POST", headers }).then(async (res) => {
+  const init: RequestInit = { method: "POST", headers };
+  if (batchId) {
+    headers["Content-Type"] = "application/json";
+    init.body = JSON.stringify({ batch_id: batchId });
+  }
+  return fetch(url, init).then(async (res) => {
     if (!res.ok) {
       let detail = `${res.status} ${res.statusText}`;
       try {

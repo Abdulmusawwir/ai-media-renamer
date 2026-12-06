@@ -112,7 +112,7 @@ export function useCommit() {
 export function useRollback() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: () => rollback(),
+    mutationFn: (batchId?: string) => rollback(batchId),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["staging"] });
     },

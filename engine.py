@@ -2981,6 +2981,7 @@ def rollback_last_batch(batch_id: str | None = None) -> dict[str, Any]:
     restored = 0
     failed = 0
     errors: list[str] = []
+    restored_paths: list[str] = []
 
     pending = [rec for rec in records if not rec.get("completed")]
     # Only need ExifTool when there is metadata to strip. A commit made with
@@ -3030,12 +3031,15 @@ def rollback_last_batch(batch_id: str | None = None) -> dict[str, Any]:
 
                     rec["completed"] = True
                     restored += 1
+                    if dest == orig:
+                        restored_paths.append(str(orig))
                     _persist()
                 elif orig.exists():
                     # Already restored by an earlier attempt that crashed
                     # before persisting completion.
                     rec["completed"] = True
                     restored += 1
+                    restored_paths.append(str(orig))
                     _persist()
                 else:
                     failed += 1
@@ -3058,6 +3062,7 @@ def rollback_last_batch(batch_id: str | None = None) -> dict[str, Any]:
         "failed": failed,
         "errors": errors,
         "batch_id": batch_id,
+        "restored_paths": restored_paths,
     }
 
 

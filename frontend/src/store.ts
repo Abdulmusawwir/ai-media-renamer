@@ -44,6 +44,7 @@ interface AppState {
   config: Json | null;
   categories: string[];
   staged: StagedAsset[];
+  stagingSelection: Record<string, boolean>;
   incomingPaths: string[];
   analysisSettings: AnalysisSettings;
   toasts: ToastItem[];
@@ -53,6 +54,9 @@ interface AppState {
   setConfig: (c: Json | null) => void;
   setCategories: (cats: string[]) => void;
   setStaged: (s: StagedAsset[]) => void;
+  setStagingSelection: (
+    next: Record<string, boolean> | ((prev: Record<string, boolean>) => Record<string, boolean>),
+  ) => void;
   pushIncomingPaths: (paths: string[]) => void;
   clearIncomingPaths: () => void;
   pendingUpdateCheck: boolean;
@@ -80,6 +84,7 @@ export const useStore = create<AppState>((set, get) => ({
   config: null,
   categories: [],
   staged: [],
+  stagingSelection: {},
   incomingPaths: [],
   pendingUpdateCheck: false,
   analysisSettings: { ...DEFAULT_ANALYSIS_SETTINGS },
@@ -96,6 +101,10 @@ export const useStore = create<AppState>((set, get) => ({
     }),
   setCategories: (categories) => set({ categories }),
   setStaged: (staged) => set({ staged }),
+  setStagingSelection: (next) =>
+    set((state) => ({
+      stagingSelection: typeof next === "function" ? next(state.stagingSelection) : next,
+    })),
   pushIncomingPaths: (paths) =>
     set((state) => ({
       incomingPaths: Array.from(new Set([...state.incomingPaths, ...paths])),

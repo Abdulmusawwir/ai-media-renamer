@@ -270,6 +270,59 @@ def test_concurrent_commit_rejected(client, tmp_path: Path):
         deps.set_commit_running(False)
 
 
+def test_commit_preview_predicts_collisions_and_missing(client, tmp_path: Path):
+    a_dir = tmp_path / "a"
+    clip = _file(a_dir / "clip one.mp4")
+    dupe = _file(a_dir / "clip two.mp4")
+    _file(a_dir / "renamed.mp4")  # pre-existing collision at destination
+    missing = {"original_name": "ghost.mp4", "original_path": str(a_dir / "ghost.mp4"),
+               "staged_name": "ghost_new", "category": "clips", "tags": []}
+    res = client.post(
+        "/api/commit/preview",
+        json={
+            "assets": [_asset(clip, "renamed"), _asset(dupe, "renamed"), missing],
+            "sort_folders": False,
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    dests = [a["destination"] for a in body["assets"]]
+    assert dests[0].endswith("renamed_1.mp4")  # renamed.mp4 exists on disk
+    assert dests[1].endswith("renamed_2.mp4")  # intra-batch allocation
+    assert body["assets"][2]["status"] == "missing_source"
+    assert body["counts"] == {"ready": 2, "already_committed": 0, "missing_source": 1, "invalid": 0}
+    # Preview must not move anything.
+    assert clip.exists() and dupe.exists()
+
+
+def test_second_commit_skips_already_committed(client, tmp_path: Path):
+    from server import deps
+
+    previous = list(deps.ACTIVE_STAGING)
+    try:
+        a_dir = tmp_path / "a"
+        clip = _file(a_dir / "clip.mp4")
+        asset = _asset(clip, "clip_two")
+        assert client.put("/api/staging", json=[asset]).status_code == 200
+        first = client.post(
+            "/api/commit",
+            json={"assets": [asset], "sort_folders": False, "skip_metadata": True},
+        )
+        assert first.json()["committed"] == 1
+        rows = client.get("/api/staging").json()["assets"]
+        second = client.post(
+            "/api/commit",
+            json={"assets": rows, "sort_folders": False, "skip_metadata": True},
+        )
+        body = second.json()
+        assert body["committed"] == 0
+        assert body["already_committed"] == 1
+        assert body["assets"][0]["status"] == "already_committed"
+        assert (a_dir / "clip_two.mp4").exists()
+    finally:
+        deps.set_active_staging(previous)
+
+
 def test_commit_with_explicit_target_dir(client, tmp_path: Path):
     a_dir = tmp_path / "a"
     out_dir = tmp_path / "out"
