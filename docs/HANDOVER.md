@@ -72,6 +72,10 @@ No E2E suite exists; browser checks were manual Playwright runs. Two blank-windo
 - Because the version stays 2.2.6, existing installs do not auto-update; users must reinstall manually.
 - Setup failures are in `cache\debug.log` and `logs\llamacpp_server.log`; the in-app page shows streamed progress events.
 
+## Release checklist (docs)
+
+At each release, refresh the snapshots before publishing: README Highlights bullets, screenshots and `assets/demo.gif` if the UI changed, the `THIRD-PARTY.md` licence list (regenerate from package metadata), and the published installer filename/digest quoted in the README. These go stale silently — the v2.2.6 pass fixed a wrong installer filename (spaces vs dots), a React version, and a Node requirement that had each drifted unnoticed.
+
 ## Git state to inspect first
 
 `git status -sb` and `git log --oneline -15`. Expect a clean `main` at the latest docs commit.

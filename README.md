@@ -87,17 +87,20 @@ This is the tool that fixes it.
 
 ## Download and install
 
-1. Download the `AI.Media.Renamer_*_x64-setup.exe` installer from the [official Releases page](https://github.com/Abdulmusawwir/ai-media-renamer/releases/latest) — per-user, no admin, no accounts. **Only download from there** — unofficial copies may be tampered with.
+> [!IMPORTANT]
+> **Only download from the official Releases page.** Windows may show an "unknown publisher" warning on first run because the installer is signed for secure in-app updates, but is not code-signed by a certificate authority Microsoft trusts. If you're unsure, compare the download's SHA-256 digest with the one shown for that file on the release page.
+
+1. Download the `AI.Media.Renamer_*_x64-setup.exe` installer from the [official Releases page](https://github.com/Abdulmusawwir/ai-media-renamer/releases/latest) — per-user, no admin, no accounts. It's the largest `.exe` file on the page. **Only download from there** — unofficial copies may be tampered with.
 2. Run it and launch the app. If AI isn't set up yet, a banner offers one-click setup in a dedicated window: it downloads the llama.cpp runtime and a model that fits what you organize (videos, photos, docs, audio). This happens **once**; afterwards everything runs locally.
 3. Add files by drag-and-drop, the native picker, or the folder browser → **Run AI Analysis** → review in the staging table → **Commit** (one-click Rollback reverses the batch).
 
 **Good to know before you install:**
 
-- **Windows may warn about an "unknown publisher" on first run.** The installer is signed for secure in-app updates, but it is not code-signed by a certificate authority Microsoft trusts, so SmartScreen may show a warning. If you're unsure, compare the download's SHA-256 digest with the one shown for that file on the release page.
+- **Windows 10/11 (64-bit).** The installer is built for 64-bit Windows.
 - **First setup needs internet** to download the runtime and model — a few hundred MB for the light choices, several GB for the highest-quality vision model. Analysis itself never uploads anything.
 - **Your files stay put until you Commit.** Closing the app window hides it to the tray instead of quitting — click the tray icon (or choose **Show**) to bring it back, **Quit** to exit.
 - **Your data lives in `%APPDATA%\ai-media-renamer`** (config, models, sessions, logs), overridable with `AMR_DATA_DIR`. Uninstalling the app leaves that folder in place, so a reinstall finds your models and sessions.
-- **Updates are signed and in-app** — "Check for Updates" in Settings or the tray. If you installed an earlier v2.2.6 build, download and reinstall manually: the version number didn't change, so the auto-updater won't offer it.
+- **Updates are signed and in-app** — "Check for Updates" in Settings or the tray. Some builds are published by replacing an existing release's files without changing the version number; if an update you expect isn't offered, download the latest installer and reinstall manually.
 
 ---
 
