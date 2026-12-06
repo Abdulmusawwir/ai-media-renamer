@@ -5,6 +5,7 @@
 - Approved: 2026-11-10
 - Branch: `feat/tauri-desktop`
 - Scope: Windows desktop packaging and shell for the existing React + FastAPI app
+- Superseded in part (2026-12-06): the splash window and Tk-wizard-as-desktop-path described below were replaced by the in-app setup window, visible-on-launch main window, and in-app startup-error page. See `docs/HANDOVER.md` and `docs/DECISIONS.md` for the live architecture.
 - Not in scope: AI pipeline changes, new rename features, macOS/Linux packaging
 
 ## 1. Summary
