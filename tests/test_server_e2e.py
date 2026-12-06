@@ -161,3 +161,42 @@ def test_ws_second_run_rejected_while_running(monkeypatch, tmp_path):
             assert "already running" in event["detail"]
     finally:
         deps.set_analysis_running(False)
+
+
+def test_ws_resume_replays_missed_and_live_events(monkeypatch, tmp_path):
+    """A dropped socket resumes by run_id+after_seq instead of re-running."""
+
+    def slow_extract(p):
+        time.sleep(0.6)
+        return "data:image/jpeg;base64,xxxx"
+
+    monkeypatch.setattr(engine, "process_image_to_base64", slow_extract)
+    monkeypatch.setattr(engine, "analyze_asset_with_ai", _fake_asset)
+    monkeypatch.setattr(engine, "_llamacpp_server_running", lambda: True)
+
+    a = _make_image(tmp_path, "a.jpg")
+    b = _make_image(tmp_path, "b.jpg")
+    client = TestClient(app)
+    with client.websocket_connect("/api/analyze/stream") as ws:
+        ws.send_json({"files": [a, b], "profile": None, "settings": {}})
+        first_events = []
+        for _ in range(10):
+            event = ws.receive_json()
+            first_events.append(event)
+            if event.get("type") == "asset_started":
+                break
+    # Socket dropped mid-extraction of the first file; the run continues.
+    run_id = first_events[0]["run_id"]
+    after_seq = first_events[-1]["seq"]
+    with client.websocket_connect("/api/analyze/stream") as ws:
+        ws.send_json({"action": "resume", "run_id": run_id, "after_seq": after_seq})
+        events = _collect(ws)
+
+    seqs = [e["seq"] for e in events]
+    assert seqs == sorted(seqs)
+    assert len(seqs) == len(set(seqs))
+    assert all(seq > after_seq for seq in seqs)
+    assert all(e.get("run_id") == run_id for e in events)
+    types = [e["type"] for e in events]
+    assert types.count("asset_analyzed") == 2
+    assert types[-1] == "complete"

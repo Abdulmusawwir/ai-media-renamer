@@ -314,6 +314,8 @@ export default function Analysis() {
     runId: string | null;
   }>({ phase: null, runId: null });
   const runIdRef = useRef<string | null>(null);
+  const lastSeqRef = useRef(0);
+  const resumeAttemptsRef = useRef(0);
   const runStartedAtRef = useRef<number>(0);
   const failedCountRef = useRef(0);
   const [cancelRequested, setCancelRequested] = useState(false);
@@ -442,14 +444,27 @@ export default function Analysis() {
     [setStaged, toast],
   );
 
-  const startConnection = () => {
-    const params = lastParamsRef.current;
-    if (!params) return;
-
+  function openConnection(params: AnalysisParams) {
     getAnalysisToken()
       .then((token) => {
         wsRef.current = connectAnalysisWS(params, {
       onEvent: (type, data) => {
+        // Replay de-duplication: resumed sockets re-send events after our
+        // last seq, so anything at or below it was already handled. A seq
+        // advancing also proves the socket is healthy again.
+        const seq = typeof data.seq === "number" ? data.seq : null;
+        if (seq !== null) {
+          if (seq <= lastSeqRef.current) return;
+          lastSeqRef.current = seq;
+          resumeAttemptsRef.current = 0;
+        }
+        if (
+          typeof data.run_id === "string" &&
+          runIdRef.current &&
+          data.run_id !== runIdRef.current
+        ) {
+          return;
+        }
         if (type === "run_started") {
           runIdRef.current = typeof data.run_id === "string" ? data.run_id : null;
           setLostCheck({ phase: null, runId: null });
@@ -563,6 +578,27 @@ export default function Analysis() {
             ],
           }));
           toast.info(`Analysis stopped - ${kept} file(s) kept in Staging.`);
+        } else if (type === "resync_required") {
+          // Some buffered progress expired (or the run is gone): sync the
+          // authoritative staging snapshot, then let the probe finish the
+          // story unless the run is still live on this socket.
+          setLostCheck({ phase: null, runId: runIdRef.current });
+          setProgress((p) => ({
+            ...p,
+            log: [...p.log, "⚠ some progress messages expired - syncing staging…"],
+          }));
+          void getStaging()
+            .then((res) => {
+              if (!res.run || !runIdRef.current || res.run.id === runIdRef.current) {
+                setStaged(res.assets);
+                setResults((prev) => res.assets.reduce(mergeLiveResult, prev));
+              }
+            })
+            .catch(() => {
+              /* probeRun below surfaces the persistent failure */
+            });
+          const runStatus = typeof data.run_status === "string" ? data.run_status : "";
+          if (runStatus !== "running") void probeRun(runIdRef.current);
         } else if (type === "error") {
           cleanEndRef.current = true;
           setLostCheck({ phase: null, runId: null });
@@ -585,11 +621,28 @@ export default function Analysis() {
       },
       onClose: () => {
         // Never re-open the socket with the file list: that would start a
-        // second run. The server keeps the run going after a drop and
-        // publishes staging per asset, so probe GET /staging for THIS run's
-        // id instead (see probeRun). A clean terminal event means done.
+        // second run. First try a resume socket (run_id + last seq) so the
+        // server replays what was missed; if resumes keep failing, fall
+        // back to probing GET /staging for THIS run's id (see probeRun).
+        // A clean terminal event means done.
         if (cleanEndRef.current) return;
-        setLostCheck({ phase: "checking", runId: runIdRef.current });
+        const runId = runIdRef.current;
+        setLostCheck({ phase: "checking", runId });
+        if (runId && resumeAttemptsRef.current < 3) {
+          resumeAttemptsRef.current += 1;
+          const attempt = resumeAttemptsRef.current;
+          const delay = [500, 1500, 4000][attempt - 1] ?? 4000;
+          setProgress((p) => ({
+            ...p,
+            log: [...p.log, "⚠ connection lost - reconnecting to catch up…"],
+          }));
+          window.setTimeout(() => {
+            if (!cleanEndRef.current && runIdRef.current === runId) {
+              resumeConnection(runId, lastSeqRef.current);
+            }
+          }, delay);
+          return;
+        }
         setProgress((p) => ({
           ...p,
           log: [
@@ -597,11 +650,16 @@ export default function Analysis() {
             "⚠ connection lost - checking whether analysis finished on this computer…",
           ],
         }));
-        void probeRun(runIdRef.current);
+        void probeRun(runId);
       },
         }, token);
       })
       .catch(() => {
+        if (params.resume) {
+          // Resume could not even connect: the staging probe is the fallback.
+          void probeRun(runIdRef.current);
+          return;
+        }
         setProgress((p) => ({
           ...p,
           running: false,
@@ -612,7 +670,16 @@ export default function Analysis() {
           "Failed to start the analysis connection. Check that the backend is running, then try again."
         );
       });
-  };
+  }
+
+  function startConnection() {
+    const params = lastParamsRef.current;
+    if (params) openConnection(params);
+  }
+
+  function resumeConnection(runId: string, afterSeq: number) {
+    openConnection({ files: [], resume: { run_id: runId, after_seq: afterSeq } });
+  }
 
   const getRunBlockReason = (runFiles: string[]): string | null => {
     const env = envQuery.data;
@@ -643,6 +710,8 @@ export default function Analysis() {
     };
     cleanEndRef.current = false;
     runIdRef.current = null;
+    lastSeqRef.current = 0;
+    resumeAttemptsRef.current = 0;
     runStartedAtRef.current = Date.now();
     failedCountRef.current = 0;
     setCancelRequested(false);

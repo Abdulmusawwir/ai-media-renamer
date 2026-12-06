@@ -467,10 +467,17 @@ export function cancelSetup(): Promise<Json> {
 // WebSocket: /api/analyze/stream
 // ---------------------------------------------------------------------------
 
+export interface AnalysisResume {
+  run_id: string;
+  after_seq: number;
+}
+
 export interface AnalysisParams {
   files: string[];
   profile?: string | null;
   settings?: Json;
+  /** When set, reattach to an existing run instead of starting a new one. */
+  resume?: AnalysisResume | null;
 }
 
 export interface AnalysisEvent {
@@ -555,13 +562,23 @@ export function connectAnalysisWS(
   const ws = new WebSocket(wsBaseFor(`/api/analyze/stream${suffix}`));
 
   ws.onopen = () => {
-    ws.send(
-      JSON.stringify({
-        files: params.files,
-        profile: params.profile ?? null,
-        settings: params.settings ?? {},
-      })
-    );
+    if (params.resume) {
+      ws.send(
+        JSON.stringify({
+          action: "resume",
+          run_id: params.resume.run_id,
+          after_seq: params.resume.after_seq,
+        })
+      );
+    } else {
+      ws.send(
+        JSON.stringify({
+          files: params.files,
+          profile: params.profile ?? null,
+          settings: params.settings ?? {},
+        })
+      );
+    }
     handlers.onOpen?.();
   };
 

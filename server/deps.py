@@ -11,6 +11,8 @@ import json
 import logging
 import os
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 from fastapi import HTTPException, Request
 
@@ -88,6 +90,104 @@ def update_run_state(**fields) -> None:
         if _run_state is None:
             _run_state = {}
         _run_state.update(fields)
+
+
+# Replay buffer for the current/last analysis run: every emitted event is
+# stored with a monotonic seq (base64 thumbnails stripped by the caller) so
+# a client whose socket dropped can resume with after_seq instead of
+# re-sending the file list (which would start a second run).
+_run_events: list[dict] = []
+_run_event_seq = 0
+_run_events_lock = threading.RLock()
+_run_subscriber = None
+_run_subscriber_send = None
+_RUN_EVENTS_CAP = 5000
+
+
+@contextmanager
+def run_event_route_lock() -> Iterator[None]:
+    """Serialize buffer appends, subscriber changes, and send scheduling.
+
+    A resume snapshot and the replay sends it schedules must not interleave
+    with a live event emitted at the same moment; holding this lock keeps
+    append order == socket order for the resumed client.
+    """
+    with _run_events_lock:
+        yield
+
+
+def reset_run_events() -> None:
+    global _run_event_seq
+    with _run_events_lock:
+        _run_events.clear()
+        _run_event_seq = 0
+
+
+def append_run_event(event: dict) -> dict:
+    global _run_event_seq
+    with _run_events_lock:
+        _run_event_seq += 1
+        stored = {**event, "seq": _run_event_seq}
+        _run_events.append(stored)
+        if len(_run_events) > _RUN_EVENTS_CAP:
+            del _run_events[: len(_run_events) - _RUN_EVENTS_CAP]
+        return stored
+
+
+def get_run_events(after_seq: int = 0) -> list[dict]:
+    with _run_events_lock:
+        return [dict(e) for e in _run_events if e.get("seq", 0) > after_seq]
+
+
+def get_run_event_seq() -> int:
+    with _run_events_lock:
+        return _run_event_seq
+
+
+def get_run_replay(run_id: str, after_seq: int = 0) -> tuple[list[dict], int, int, bool]:
+    """Return (events, earliest_seq, latest_seq, gap) for a resume request.
+
+    ``gap`` is True when the client missed events that have already fallen
+    out of the capped buffer (or claims a seq from the future); the events
+    still buffered after ``after_seq`` are returned for best-effort delivery
+    alongside a resync signal.
+    """
+    after_seq = max(0, int(after_seq or 0))
+    with _run_events_lock:
+        events = [
+            dict(e)
+            for e in _run_events
+            if e.get("run_id") == run_id and e.get("seq", 0) > after_seq
+        ]
+        earliest = int(_run_events[0].get("seq", 1)) if _run_events else _run_event_seq + 1
+        latest = _run_event_seq
+        gap = bool(_run_events and (after_seq < earliest - 1 or after_seq > latest))
+        return events, earliest, latest, gap
+
+
+def set_run_subscriber(websocket, send_cb=None) -> None:
+    global _run_subscriber, _run_subscriber_send
+    with _run_events_lock:
+        _run_subscriber = websocket
+        _run_subscriber_send = send_cb
+
+
+def get_run_subscriber():
+    with _run_events_lock:
+        return _run_subscriber
+
+
+def get_run_subscriber_send():
+    with _run_events_lock:
+        return _run_subscriber_send
+
+
+def clear_run_subscriber(websocket) -> None:
+    global _run_subscriber, _run_subscriber_send
+    with _run_events_lock:
+        if _run_subscriber is websocket:
+            _run_subscriber = None
+            _run_subscriber_send = None
 
 
 def get_cancel_event() -> threading.Event:
