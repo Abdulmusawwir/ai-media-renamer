@@ -1,7 +1,6 @@
 import { PageHeader } from "../components/PageHeader";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { motion } from "framer-motion";
 import { Save, Trash2, FolderOpen, RefreshCw } from "lucide-react";
 import {
   useSessions,
@@ -123,16 +122,13 @@ export default function Sessions() {
             {sessions.map((s) => {
               const id = sessionId(s);
               return (
-                <motion.tr
-                  key={id}
-                  className="border-b border-border/60"
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                >
-                  <td className="px-3 py-1.5">
-                    <span className="flex items-center gap-2">
-                      <FolderOpen size={14} className="text-text-dim" />
-                      {id}
+                <tr key={id} className="border-b border-border/60">
+                  <td className="max-w-[260px] px-3 py-1.5">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <FolderOpen size={14} className="shrink-0 text-text-dim" />
+                      <span className="truncate" title={id}>
+                        {id}
+                      </span>
                     </span>
                   </td>
                   <td className="px-3 py-1.5 text-text-dim">
@@ -158,7 +154,7 @@ export default function Sessions() {
                       </button>
                     </div>
                   </td>
-                </motion.tr>
+                </tr>
               );
             })}
             {sessions.length === 0 && (

@@ -281,8 +281,10 @@ export default function App() {
     <>
       <DesktopBridge />
       <div className="app-shell flex min-h-screen text-text">
+      {/* Width animation is a documented exception to DESIGN.md rule 4:
+          the sidebar has no transform equivalent (labels reflow). */}
       <aside
-        className={`flex shrink-0 flex-col border-r border-border bg-bg-elev p-3 transition-[width] duration-200 ${
+        className={`flex shrink-0 flex-col border-r border-border bg-bg-elev p-3 transition-[width] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] ${
           sidebarCollapsed ? "w-16" : "w-56"
         }`}
       >
@@ -410,7 +412,7 @@ export default function App() {
           <motion.div
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.2 }}
+            transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
             className="mx-auto w-full max-w-[1400px]"
           >
             {/* Keep-alive: visited pages stay mounted (hidden) so switching

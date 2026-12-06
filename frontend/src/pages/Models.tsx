@@ -1,5 +1,4 @@
 import { PageHeader } from "../components/PageHeader";
-import { motion } from "framer-motion";
 import { Download, Cpu, Boxes } from "lucide-react";
 import { useEnvironment, useModels, useDownloadModel } from "../hooks/api";
 import { useToast } from "../store";
@@ -97,11 +96,9 @@ export default function Models() {
           </thead>
           <tbody>
             {(data?.catalog ?? []).map((m, i) => (
-              <motion.tr
+              <tr
                 key={`${m.provider}-${m.name}-${i}`}
                 className="border-b border-border/60"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
               >
                 <td className="px-3 py-1.5">{m.provider}</td>
                 <td className="px-3 py-1.5">
@@ -143,7 +140,7 @@ export default function Models() {
                     </Tooltip>
                   </div>
                 </td>
-              </motion.tr>
+              </tr>
             ))}
             {(data?.catalog ?? []).length === 0 && (
               <tr>
