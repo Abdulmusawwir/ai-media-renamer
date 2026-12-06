@@ -94,6 +94,8 @@ No automated E2E suite exists; browser checks are manual/scripted Playwright run
 
 At each release, refresh the snapshots before publishing: README Highlights bullets, screenshots and `assets/demo.gif` if the UI changed, the `THIRD-PARTY.md` licence list (regenerate from package metadata), and the published installer filename/digest quoted in the README. These go stale silently — the v2.2.6 pass fixed a wrong installer filename (spaces vs dots), a React version, and a Node requirement that had each drifted unnoticed.
 
+Also clean stale build output at each release (all gitignored, so `git status` never shows the growth): delete `src-tauri/target/debug/`, superseded `bundle/nsis/*-setup.exe(.sig)` files (keep the current version's pair), and retired PyInstaller work dirs under `build/` (keep `build_desktop`). A full `cargo clean` also wipes the release intermediates — only when a cold rebuild is acceptable. The 2026-12-06 cleanup along these lines reclaimed ~15 GB (14.2 GB of it `target/debug`).
+
 ## Git state to inspect first
 
-`git status -sb` and `git log --oneline -15`. Expect a clean `main` whose tip is the PR #47 merge (Emil skills pilot + this documentation pass).
+`git status -sb` and `git log --oneline -15`. Expect a clean `main` whose tip is the latest PR merge.
