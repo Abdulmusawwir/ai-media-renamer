@@ -137,7 +137,9 @@ export default function Models() {
   return (
     <div className="space-y-4">
       <div>
-        <h2 className="text-lg font-semibold">Models</h2>
+        <h2 className="text-lg font-semibold" tabIndex={-1}>
+          Models
+        </h2>
         <p className="text-sm text-text-dim">
           Available providers and models. Downloads are handled by the backend
           setup tooling.

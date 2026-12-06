@@ -5,6 +5,7 @@ import { GitCommit, Undo2, Download, ArrowLeft } from "lucide-react";
 import { useStaging, useCommit, useRollback, downloadStagingCsv } from "../hooks/api";
 import { useStore, useToast } from "../store";
 import { middleTruncate } from "../utils/middleTruncate";
+import ConfirmDialog from "../components/ConfirmDialog";
 import { rowIdFor } from "../utils/stagingSelection";
 import {
   previewCommit,
@@ -68,6 +69,10 @@ export default function Commit() {
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewNonce, setPreviewNonce] = useState(0);
 
+  const [pendingRollback, setPendingRollback] = useState<{
+    batchId?: string;
+    label: string;
+  } | null>(null);
   const [summary, setSummary] = useState<CommitResponse | null>(null);
   const [summaryRows, setSummaryRows] = useState<StagedAsset[]>([]);
 
@@ -240,9 +245,7 @@ export default function Commit() {
           </button>
           <button
             className="ui-btn ui-btn-danger"
-            onClick={() => {
-              void doRollback();
-            }}
+            onClick={() => setPendingRollback({ label: "the most recent commit batch" })}
             disabled={rollbackMut.isPending}
           >
             <Undo2 size={16} /> Rollback last batch
@@ -400,9 +403,12 @@ export default function Commit() {
           {summary.batch_id && (
             <button
               className="ui-btn ui-btn-danger mt-3"
-              onClick={() => {
-                void doRollback(summary.batch_id ?? undefined);
-              }}
+              onClick={() =>
+                setPendingRollback({
+                  batchId: summary.batch_id ?? undefined,
+                  label: "this commit batch",
+                })
+              }
               disabled={rollbackMut.isPending}
             >
               <Undo2 size={16} /> Undo this batch
@@ -514,6 +520,20 @@ export default function Commit() {
           </button>
         </div>
       </dialog>
+
+      <ConfirmDialog
+        open={pendingRollback !== null}
+        title="Roll back files?"
+        description={`Files from ${pendingRollback?.label} will move back to their original locations and written tags will be removed.`}
+        confirmLabel="Roll back"
+        danger
+        onConfirm={() => {
+          const batchId = pendingRollback?.batchId;
+          setPendingRollback(null);
+          void doRollback(batchId);
+        }}
+        onCancel={() => setPendingRollback(null)}
+      />
     </div>
   );
 }

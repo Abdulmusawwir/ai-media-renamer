@@ -49,7 +49,7 @@ export default function Toaster() {
                 <button
                   onClick={() => dismiss(t.id)}
                   className="ui-btn-icon shrink-0 opacity-70 hover:opacity-100"
-                  aria-label="Dismiss"
+                  aria-label={`Dismiss notification: ${t.message}`}
                 >
                   <X size={14} />
                 </button>

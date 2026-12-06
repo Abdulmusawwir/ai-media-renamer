@@ -8,6 +8,7 @@ import type { Json } from "../api/client";
 import { desktop, isDesktop } from "../desktop";
 import { formatUpdateError } from "../desktop/updateErrors";
 import { Tooltip } from "../components/Tooltip";
+import ConfirmDialog from "../components/ConfirmDialog";
 
 export default function Settings() {
   const toast = useToast();
@@ -28,6 +29,7 @@ export default function Settings() {
   const [updateInfo, setUpdateInfo] = useState<{ version: string; notes?: string; date?: string } | null>(null);
   const [updateProgress, setUpdateProgress] = useState<number>(0);
   const [updateError, setUpdateError] = useState<string>("");
+  const [showInstallConfirm, setShowInstallConfirm] = useState(false);
   // Guards against a tray event and the Settings button finishing out of order.
   const checkSeq = useRef(0);
 
@@ -87,33 +89,8 @@ export default function Settings() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isDesktop]);
 
-  const installUpdate = async () => {
+  const proceedInstall = async () => {
     if (!updateInfo) return;
-    if (updateState === "downloading" || updateState === "installing") return;
-    // Guard: check backend busy state first.
-    try {
-      const status = await desktop.invoke<{
-        analysis_running: boolean;
-        commit_running: boolean;
-        model_downloads_running: boolean;
-        model_migration_running: boolean;
-        setup_running: boolean;
-      }>("get_backend_status");
-      const busy =
-        status.analysis_running ||
-        status.commit_running ||
-        status.model_downloads_running ||
-        status.model_migration_running ||
-        status.setup_running;
-      if (busy) {
-        const ok = window.confirm(
-          "An operation is still running. Installing the update may interrupt it. Continue?"
-        );
-        if (!ok) return;
-      }
-    } catch {
-      /* backend unreachable — treat as not busy */
-    }
     setUpdateState("downloading");
     setUpdateProgress(0);
     try {
@@ -131,6 +108,35 @@ export default function Settings() {
       setUpdateError(formatUpdateError(err));
       setUpdateState("error");
     }
+  };
+
+  const installUpdate = async () => {
+    if (!updateInfo) return;
+    if (updateState === "downloading" || updateState === "installing") return;
+    // Guard: check backend busy state first; confirm in-app when busy
+    // (replaces the old window.confirm).
+    try {
+      const status = await desktop.invoke<{
+        analysis_running: boolean;
+        commit_running: boolean;
+        model_downloads_running: boolean;
+        model_migration_running: boolean;
+        setup_running: boolean;
+      }>("get_backend_status");
+      const busy =
+        status.analysis_running ||
+        status.commit_running ||
+        status.model_downloads_running ||
+        status.model_migration_running ||
+        status.setup_running;
+      if (busy) {
+        setShowInstallConfirm(true);
+        return;
+      }
+    } catch {
+      /* backend unreachable — treat as not busy */
+    }
+    await proceedInstall();
   };
 
   // Seed the editor when the query resolves with fresh config.
@@ -419,6 +425,19 @@ export default function Settings() {
           </div>
         </div>
       </details>
+
+      <ConfirmDialog
+        open={showInstallConfirm}
+        title="Install update while busy?"
+        description="An operation is still running. Installing the update may interrupt it."
+        confirmLabel="Install anyway"
+        danger
+        onConfirm={() => {
+          setShowInstallConfirm(false);
+          void proceedInstall();
+        }}
+        onCancel={() => setShowInstallConfirm(false)}
+      />
     </div>
   );
 }

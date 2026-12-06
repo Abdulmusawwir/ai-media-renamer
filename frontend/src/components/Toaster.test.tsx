@@ -28,7 +28,9 @@ describe("Toaster", () => {
   it("dismisses a toast from its button", () => {
     render(<Toaster />);
     expect(useStore.getState().toasts).toHaveLength(1);
-    screen.getByRole("button", { name: "Dismiss" }).click();
+    screen
+      .getByRole("button", { name: /Dismiss notification: Session saved\./ })
+      .click();
     expect(useStore.getState().toasts).toHaveLength(0);
   });
 });

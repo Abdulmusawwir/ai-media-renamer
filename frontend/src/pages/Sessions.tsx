@@ -13,6 +13,7 @@ import { useToast } from "../store";
 import { SkeletonRows } from "../components/Skeleton";
 import { relativeFromIso } from "../utils/relativeTime";
 import { sessionKey } from "../utils/analysisResults";
+import ConfirmDialog from "../components/ConfirmDialog";
 
 function sessionId(s: { name?: string; path?: string }): string {
   return sessionKey(s);
@@ -26,6 +27,7 @@ export default function Sessions() {
   const del = useDeleteSession();
   const load = useLoadSession();
   const [notice, setNotice] = useState<string | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const stagingQuery = useStaging();
   const stagedCount = stagingQuery.data?.assets.length ?? 0;
 
@@ -180,8 +182,9 @@ export default function Sessions() {
                       </button>
                       <button
                         className="flex items-center gap-1 rounded-md border border-danger/40 bg-danger/10 px-2.5 py-1 text-xs text-danger hover:bg-danger/20"
-                        onClick={() => onDelete(id)}
+                        onClick={() => setPendingDeleteId(id)}
                         disabled={del.isPending}
+                        title={`Delete session ${id}`}
                       >
                         <Trash2 size={13} /> Delete
                       </button>
@@ -222,6 +225,20 @@ export default function Sessions() {
           </tbody>
         </table>
       </div>
+
+      <ConfirmDialog
+        open={pendingDeleteId !== null}
+        title="Delete session?"
+        description={`Session ${pendingDeleteId} will be permanently deleted. This cannot be undone.`}
+        confirmLabel="Delete session"
+        danger
+        onConfirm={() => {
+          const id = pendingDeleteId;
+          setPendingDeleteId(null);
+          if (id) void onDelete(id);
+        }}
+        onCancel={() => setPendingDeleteId(null)}
+      />
     </div>
   );
 }

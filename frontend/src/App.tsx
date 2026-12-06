@@ -11,7 +11,9 @@ import {
   Cpu,
   PanelLeftClose,
   PanelLeftOpen,
+  Keyboard,
 } from "lucide-react";
+import { ShortcutsHelpPanel } from "./components/ShortcutsHelp";
 import { useEnvironment, useConfig, useSaveSession } from "./hooks/api";
 import { useStore, useToast } from "./store";
 import ErrorBoundary from "./components/ErrorBoundary";
@@ -170,6 +172,8 @@ export default function App() {
   // minimum stays usable. A manual toggle overrides the auto state for
   // this session only.
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const shortcutsButtonRef = useRef<HTMLButtonElement>(null);
   const sidebarManual = useRef(false);
   useEffect(() => {
     const mq = window.matchMedia("(min-width: 1100px)");
@@ -204,6 +208,11 @@ export default function App() {
     const timers: number[] = [];
     const tryFocusHeading = (): boolean => {
       if (prevSegment === null || prevSegment === segment || !mainRef.current) return true;
+      // Never steal focus the user has already moved (e.g. into a dialog
+      // opened within the retry window): only focus when focus is still on
+      // the nav link that was clicked or on <body>.
+      const active = document.activeElement;
+      if (active && active !== document.body && active.tagName !== "A") return true;
       const headings = mainRef.current.querySelectorAll<HTMLElement>('h2[tabindex="-1"]');
       const visible = Array.from(headings).find((el) => el.getClientRects().length > 0);
       if (!visible) return false;
@@ -362,7 +371,7 @@ export default function App() {
             );
           })}
         </nav>
-        <div className={`mt-3 flex ${sidebarCollapsed ? "justify-center" : "px-2"}`}>
+        <div className={`mt-3 flex flex-col gap-1 ${sidebarCollapsed ? "items-center" : "px-2"}`}>
           <Tooltip label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}>
             <button
               type="button"
@@ -373,6 +382,20 @@ export default function App() {
             >
               {sidebarCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
               {!sidebarCollapsed && <span className="text-xs">Collapse</span>}
+            </button>
+          </Tooltip>
+          <Tooltip label="Keyboard shortcuts">
+            <button
+              ref={shortcutsButtonRef}
+              type="button"
+              aria-label="Keyboard shortcuts"
+              aria-haspopup="dialog"
+              aria-expanded={showShortcuts}
+              onClick={() => setShowShortcuts((v) => !v)}
+              className="ui-btn-icon flex items-center gap-2 text-text-dim"
+            >
+              <Keyboard size={16} />
+              {!sidebarCollapsed && <span className="text-xs">Shortcuts</span>}
             </button>
           </Tooltip>
         </div>
@@ -471,6 +494,16 @@ export default function App() {
           </motion.div>
         </main>
       </div>
+      {showShortcuts && (
+        <div className="fixed bottom-4 left-4 z-[70] w-96 max-w-[92vw]">
+          <ShortcutsHelpPanel
+            onClose={() => {
+              setShowShortcuts(false);
+              shortcutsButtonRef.current?.focus();
+            }}
+          />
+        </div>
+      )}
     </div>
     </>
   );
