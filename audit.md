@@ -61,6 +61,8 @@
 - ~~**RTF control words leaked into AI prompts** — `extract_text_plain()` returned raw RTF (`\rtf1`, font tables, `\fs24`) instead of the document text.~~ _Fix: `engine._strip_rtf_control_words()` drops destination groups, maps `\par`/`\tab`, decodes `\'hh` and `\uN?` escapes; plain-text extraction also falls back from UTF-8 to cp1252 so an em dash (0x97) no longer becomes U+FFFD. Covered in `tests/test_text_extraction.py`._
 - ~~**`_classify()` duplicated extension logic** — the analysis route kept its own list of video/audio/document extensions, so it could drift from `engine.asset_kind()` used by profile routing.~~ _Fix: `_classify()` now delegates to `engine.asset_kind()` and maps spreadsheets onto the document extractor._
 
+- **`.doc` files recognised but unreadable (thorough-sweep find, 2026-12-06)** — `.doc` is in `config.json` `document_extensions` (9 total) and in engine fallback extension lists, but `_TEXT_EXTRACTORS` has no `.doc` entry, so `extract_text_from_file()` returns `None` and legacy Word documents fail analysis instead of being read or rejected up front. The readable-format lists in `prd.md`/`README_TECH.md` correctly omit DOC. Needs a product decision: add OLE `.doc` extraction, or remove `.doc` from the extension lists so those files are skipped cleanly.
+
 ## 2. Orphaned Code
 
 - **`dashboard.py`** — Flask-based analytics dashboard that duplicates the Streamlit analytics tab in `app.py`. Not importable from any other module. Requires `flask` which is not in `requirements.txt`. _Resolution: removed._

@@ -38,7 +38,7 @@ Current architectural and UI rules. These are facts for the next session, not su
 ## Repository and release
 
 - `main` is protected by the GitHub ruleset **Protect main**: changes arrive by pull request and the `tests` check must pass.
-- Local checkpoint commits on `pipeline/<date>` are permitted only after Gate A approval; pushing and deploying are never implied.
+- Local checkpoint commits on `pipeline/<date>` branches (the November 2026 pipeline checkpoints still exist on the remote) are permitted only after Gate A approval; pushing and deploying are never implied. Current work uses short-lived feature/docs branches into `main` by pull request.
 - Release v2.2.6 exists on GitHub; its installer, `.sig`, and `latest.json` assets were replaced with the final v2.2.6 build at the user's explicit instruction not to bump the version. Check the release assets for the current file. Because the version did not change, existing installs do not auto-update and must reinstall manually.
 - No database, migrations or cron schedules exist in this project.
 
