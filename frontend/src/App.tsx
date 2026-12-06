@@ -199,20 +199,34 @@ export default function App() {
     setVisited((prev) =>
       prev.includes(segment) ? prev : [...prev, segment]
     );
+    const prevSegment = prevSegmentRef.current;
+    prevSegmentRef.current = segment;
+    const timers: number[] = [];
+    const tryFocusHeading = (): boolean => {
+      if (prevSegment === null || prevSegment === segment || !mainRef.current) return true;
+      const headings = mainRef.current.querySelectorAll<HTMLElement>('h2[tabindex="-1"]');
+      const visible = Array.from(headings).find((el) => el.getClientRects().length > 0);
+      if (!visible) return false;
+      visible.focus({ preventScroll: true });
+      return true;
+    };
     const raf = requestAnimationFrame(() => {
       if (mainRef.current) {
         mainRef.current.scrollTop = scrollBySegment.current[segment] ?? 0;
-        // On user-initiated navigation (not first mount), move focus to the
-        // new page heading so keyboard users don't restart from the sidebar.
-        if (prevSegmentRef.current !== null && prevSegmentRef.current !== segment) {
-          const headings = mainRef.current.querySelectorAll<HTMLElement>('h2[tabindex="-1"]');
-          const visible = Array.from(headings).find((el) => el.getClientRects().length > 0);
-          visible?.focus({ preventScroll: true });
+      }
+      // On user-initiated navigation (not first mount), move focus to the
+      // new page heading so keyboard users don't restart from the sidebar.
+      // Lazy chunks mount after this frame, so retry briefly until it does.
+      if (!tryFocusHeading()) {
+        for (const delay of [50, 150, 300, 600]) {
+          timers.push(window.setTimeout(tryFocusHeading, delay));
         }
       }
-      prevSegmentRef.current = segment;
     });
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      timers.forEach((t) => window.clearTimeout(t));
+    };
   }, [segment]);
 
   // Global keyboard shortcuts. Modals/dialogs close on Escape; Delete removes

@@ -1006,6 +1006,7 @@ export default function Staging() {
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-bg-elev p-3">
         <select
+          aria-label="Bulk category"
           className="rounded-md border border-border bg-bg px-3 py-1.5 text-sm"
           value={bulkCategory}
           onChange={(e) => setBulkCategory(e.target.value)}
@@ -1019,6 +1020,7 @@ export default function Staging() {
         </select>
         <input
           type="text"
+          aria-label="New bulk category"
           value={bulkNewCategory}
           onChange={(e) => setBulkNewCategory(e.target.value)}
           placeholder="or new category"
@@ -1073,6 +1075,7 @@ export default function Staging() {
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <input
             type="text"
+            aria-label="Filter staged assets"
             value={globalFilter}
             onChange={(e) => setGlobalFilter(e.target.value)}
             placeholder="Filter by name / category / tag / description…"
