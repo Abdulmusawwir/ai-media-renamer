@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Tooltip } from "./Tooltip";
@@ -19,7 +19,10 @@ describe("Tooltip", () => {
     );
     const trigger = screen.getByRole("button", { name: "x" });
     fireEvent.mouseEnter(trigger);
-    await vi.advanceTimersByTimeAsync(200);
+    // React 19: timer-driven state updates must flush inside act.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200);
+    });
     expect(screen.getByRole("tooltip").textContent).toContain("Remove file");
     fireEvent.mouseLeave(trigger);
     expect(screen.queryByRole("tooltip")).toBeNull();
@@ -62,7 +65,9 @@ describe("Tooltip", () => {
       </Tooltip>
     );
     fireEvent.mouseEnter(screen.getByRole("button", { name: "hint" }));
-    await vi.advanceTimersByTimeAsync(200);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200);
+    });
     expect(screen.getByRole("tooltip").className).toContain("ui-tooltip-left");
   });
 

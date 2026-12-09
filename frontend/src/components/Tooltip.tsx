@@ -55,7 +55,9 @@ export function Tooltip({ label, children, side = "top", delay = 120 }: TooltipP
     }
   };
 
-  const child = cloneElement(children, {
+  // React 19 types make cloneElement's extra props partial of the child's
+  // own props; cast so the injected aria/event props are accepted.
+  const child = cloneElement(children as ReactElement<Record<string, unknown>>, {
     "aria-describedby": visible ? id : undefined,
     onMouseEnter: (event: unknown) => {
       show();

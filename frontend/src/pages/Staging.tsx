@@ -263,6 +263,7 @@ export default function Staging() {
   const hoverThumbRef = useRef<HTMLDivElement>(null);
   const hoverPosRef = useRef({ x: 0, y: 0 });
   const thumbCacheRef = useRef(new Map<string, string>());
+  const thumbPendingRef = useRef(new Set<string>());
   const hoverPathRef = useRef<string | null>(null);
   // Keyboard grid state (row-level roving tabindex; see focusVisibleRow).
   // The ref mirrors the state so memoized column cells read the CURRENT
@@ -696,6 +697,10 @@ export default function Staging() {
       if (cached) setHoverThumbSrc(cached);
       return;
     }
+    // Video extraction takes ~0.6s: sweeping the pointer over one row must
+    // not queue duplicate FFmpeg jobs for the same file.
+    if (thumbPendingRef.current.has(path)) return;
+    thumbPendingRef.current.add(path);
     void getThumbnail(path)
       .then((res) => {
         thumbCacheRef.current.set(path, res.base64_data);
@@ -705,6 +710,9 @@ export default function Staging() {
       })
       .catch(() => {
         /* no preview available for this file - hover simply shows nothing */
+      })
+      .finally(() => {
+        thumbPendingRef.current.delete(path);
       });
   };
 

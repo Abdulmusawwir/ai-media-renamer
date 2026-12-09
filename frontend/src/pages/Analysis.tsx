@@ -50,8 +50,15 @@ import {
 } from "../utils/analysisResults";
 import { Tooltip } from "../components/Tooltip";
 import { Spinner } from "../components/Skeleton";
-
-const FALLBACK_PROFILES = ["general_broll", "cinematography", "motion_overlays"];
+import {
+  ANALYSIS_STEPS,
+  autoRouteEnabled,
+  classifyFile,
+  profileOptions,
+  stepIndexFor,
+} from "../features/analysis/helpers";
+import { LostConnectionBanner } from "../features/analysis/LostConnectionBanner";
+import { ResultsGrid } from "../features/analysis/ResultsGrid";
 
 const CASE_STYLES = [
   "snake_case",
@@ -89,40 +96,6 @@ const INITIAL_PROGRESS: ProgressState = {
   log: [],
   status: "",
 };
-
-const ANALYSIS_STEPS = [
-  { label: "Add media", statuses: [""] },
-  { label: "Extract", statuses: ["starting", "extracting"] },
-  { label: "Analyze", statuses: ["analyzing"] },
-  { label: "Review & commit", statuses: ["complete"] },
-];
-
-function stepIndexFor(status: string): number {
-  // A failed or cancelled run has no truthful "current" step: the error came
-  // from an unknown phase, so leave the strip neutral and let the log explain.
-  if (status === "error" || status === "cancelled") return -1;
-  const found = ANALYSIS_STEPS.findIndex((step) => step.statuses.includes(status));
-  return found < 0 ? 0 : found;
-}
-
-function profileOptions(config: Record<string, unknown> | null): {
-  value: string;
-  label: string;
-}[] {
-  const pp = (config?.prompt_profiles as
-    | { profiles?: Record<string, { label?: string }> }
-    | undefined)?.profiles;
-  const keys = pp ? Object.keys(pp) : [];
-  if (keys.length === 0) {
-    return FALLBACK_PROFILES.map((p) => ({ value: p, label: p }));
-  }
-  return keys.map((k) => ({ value: k, label: pp?.[k]?.label ?? k }));
-}
-
-function autoRouteEnabled(config: Record<string, unknown> | null): boolean {
-  const pp = config?.prompt_profiles as { auto_route?: boolean } | undefined;
-  return pp?.auto_route !== false;
-}
 
 export default function Analysis() {
   const navigate = useNavigate();
@@ -243,18 +216,7 @@ export default function Analysis() {
       });
   }, [setStaged]);
   const envQuery = useEnvironment();
-  // File-kind classification from the SAME config extension lists the
-  // engine uses (no duplicated hard-coded lists).
-  const classifyFile = (path: string): "visual" | "audio" | "spreadsheet" | "document" => {
-    const m = path.toLowerCase().match(/(\.[a-z0-9]+)$/);
-    const ext = m ? m[1] : "";
-    const setOf = (key: string) =>
-      new Set(((config?.[key] as string[]) ?? []).map((e) => String(e).toLowerCase()));
-    if (setOf("video_extensions").has(ext) || setOf("image_extensions").has(ext)) return "visual";
-    if (setOf("audio_extensions").has(ext)) return "audio";
-    if (ext === ".xlsx" || ext === ".csv") return "spreadsheet";
-    return "document";
-  };
+  const configRecord = config as Record<string, unknown> | null;
   const [profile, setProfile] = useState<string>(() => {
     try {
       return localStorage.getItem("amr:analysis-profile") ?? "";
@@ -688,7 +650,7 @@ export default function Analysis() {
     if (!env.llamacpp_running) return "AI server isn't running.";
     // Profile-aware model gate: visual files need a vision model; a
     // text-only run (documents/spreadsheets/audio) can use a text model.
-    const needsVision = runFiles.some((f) => classifyFile(f) === "visual");
+    const needsVision = runFiles.some((f) => classifyFile(f, configRecord) === "visual");
     if (needsVision && !env.model_available) return "No AI model downloaded yet.";
     if (!needsVision && runFiles.length > 0 && !env.model_available && !env.text_model_available)
       return "No AI model downloaded yet.";
@@ -792,7 +754,7 @@ export default function Analysis() {
     const auto = autoRouteEnabled(config as Record<string, unknown> | null);
     const counts = new Map<string, number>();
     for (const f of files) {
-      const kind = classifyFile(f);
+      const kind = classifyFile(f, configRecord);
       const key = !auto
         ? activeProfile
         : kind === "visual"
@@ -1331,43 +1293,15 @@ export default function Analysis() {
       )}
 
       {/* Lost-connection probe banner (non-blocking) */}
-      {lostCheck.phase === "checking" && (
-        <div
-          className="flex items-center gap-2 rounded-lg border border-warn/40 bg-warn/10 px-4 py-2.5 text-sm text-warn"
-          role="status"
-        >
-          <Spinner size={15} />
-          Connection lost - checking whether analysis finished on this computer…
-        </div>
-      )}
-      {lostCheck.phase === "unconfirmed" && (
-        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-warn/40 bg-warn/10 px-4 py-2.5 text-sm text-warn">
-          <span>
-            Still running on this computer, but we can’t follow it here. Check Staging
-            in a minute, or re-run.
-          </span>
-          <button
-            type="button"
-            className="ui-btn ui-btn-secondary"
-            style={{ padding: "4px 10px" }}
-            onClick={() => {
-              const runId = lostCheck.runId ?? runIdRef.current;
-              setLostCheck({ phase: "checking", runId });
-              void probeRun(runId);
-            }}
-          >
-            Check again
-          </button>
-          <button
-            type="button"
-            className="ui-btn ui-btn-secondary"
-            style={{ padding: "4px 10px" }}
-            onClick={runAnalysis}
-          >
-            Re-run
-          </button>
-        </div>
-      )}
+      <LostConnectionBanner
+        phase={lostCheck.phase}
+        onCheckAgain={() => {
+          const runId = lostCheck.runId ?? runIdRef.current;
+          setLostCheck({ phase: "checking", runId });
+          void probeRun(runId);
+        }}
+        onRerun={runAnalysis}
+      />
 
       {/* Progress */}
       {(progress.running || progress.log.length > 0) && (
@@ -1396,53 +1330,11 @@ export default function Analysis() {
               );
             })}
           </div>
-          {Object.keys(results).length > 0 && (
-            <div className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {(showAllResults
-                ? Object.entries(results)
-                : Object.entries(results).slice(0, 500)
-              ).map(([path, result]) => (
-                <div key={path} className="rounded-md border border-border bg-bg p-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-[11px] text-text-dim" title={path}>
-                      {result.originalName}
-                    </span>
-                    <span className="shrink-0 rounded-full border border-accent/30 bg-accent/10 px-2 py-0.5 text-[10px] font-semibold text-accent">
-                      {result.category}
-                    </span>
-                  </div>
-                  <p
-                    className="mt-1 truncate text-sm font-medium text-text"
-                    title={result.stagedName || undefined}
-                  >
-                    {result.stagedName || "Analyzing..."}
-                  </p>
-                  {result.tags.length > 0 && (
-                    <p
-                      className="mt-1 truncate text-[11px] text-text-dim"
-                      title={result.tags.join(", ")}
-                    >
-                      {result.tags.join(", ")}
-                    </p>
-                  )}
-                  {result.summary && (
-                    <p className="mt-1 truncate text-[11px] text-text-dim" title={result.summary}>
-                      {result.summary}
-                    </p>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-          {!showAllResults && Object.keys(results).length > 500 && (
-            <button
-              type="button"
-              className="mb-3 text-xs text-accent hover:underline"
-              onClick={() => setShowAllResults(true)}
-            >
-              Show all {Object.keys(results).length} result cards
-            </button>
-          )}
+          <ResultsGrid
+            results={results}
+            showAll={showAllResults}
+            onShowAll={() => setShowAllResults(true)}
+          />
           <div className="mb-2 flex items-center justify-between text-sm">
             <span className="font-medium">
               Progress — {progress.processed}/{progress.total}
