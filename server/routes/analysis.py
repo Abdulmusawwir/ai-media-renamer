@@ -22,7 +22,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 
 import engine
-from server import auth, deps, desktop
+from server import auth, deps, desktop, events
 from server.schemas import AnalyzeRequest
 from server.ws import make_event, manager
 
@@ -161,6 +161,15 @@ def run_analysis(
             # attaches mid-run; with no explicit callback (POST runs) a
             # resumed subscriber's sender receives live events too.
             event = _strip_base64_data({**event, "run_id": run_id})
+            # Warn (never fail) when an event drifts from the typed contract
+            # in server/events.py; the generated frontend union mirrors it.
+            problem = events.validate_event(event)
+            if problem:
+                logger.warning(
+                    "analysis event %r drifted from its schema: %s",
+                    event.get("type"),
+                    problem,
+                )
             with deps.run_event_route_lock():
                 stored = deps.append_run_event(event)
                 # Prefer the CURRENT subscriber's sender (a resumed socket
