@@ -88,7 +88,7 @@ No automated E2E suite exists; browser checks are manual/scripted Playwright run
 
 - The UX reliability pipeline branch (`pipeline/2026-12-06`) is finished locally and waits for the Gate B handover decision; pushing and merging require explicit user approval. Documentation-only updates land by pull request like everything else.
 - Cross-drive commit test exists but skips on this machine (one drive); run it from a machine with two drives, or plug in an external drive, to close it.
-- Scheduled dependency upgrades to clear the remaining npm advisories: vite 5→6, vitest 2→3, react-router 6→7 (major versions, so a dedicated upgrade PR with full regression testing; the Rust `glib` advisory is pinned by Tauri's GTK stack on the Linux-only path and cannot move without upstream).
+- Dependency advisories are cleared: frontend now runs vite 6.4.6, vitest 5.1.2, react-router-dom 7.18.7 and @vitejs/plugin-react 4.7.0 (`npm audit`: 0). The Rust `glib` advisory is dismissed as not used (Linux-only GTK path in a Windows build).
 - Gated pilot follow-ups (evidence-based, not started): a Staging interaction prototype only if a future audit questions the interaction model itself; a Sonner toast swap only if the patched custom toaster proves insufficient (try on a throwaway branch first); cursor-based `/api/browse` enumeration only if a pathological folder still matters (it now supports `limit`/`q`/`offset`/`recursive` with a scanned-entries cap).
 - The NVDA/JAWS ear pass for the staging grid (human gate) remains open; grid semantics ship on the CDP accessibility-tree evidence with a recorded fallback.
 
