@@ -15,11 +15,12 @@ router = APIRouter(prefix="/api", tags=["assets"])
 
 
 def _normalised(path: str | Path) -> str:
-    """Case-normalised absolute path for identity comparisons (Windows-safe)."""
-    try:
-        return os.path.normcase(str(Path(path).resolve()))
-    except OSError:
-        return os.path.normcase(str(path))
+    """Case-normalised path for identity comparisons (Windows-safe).
+
+    Pure string normalisation on purpose: resolving the request path would
+    itself touch the filesystem before the staged-row check has run.
+    """
+    return os.path.normcase(os.path.normpath(str(path)))
 
 
 def _staged_row(path: str) -> dict | None:
