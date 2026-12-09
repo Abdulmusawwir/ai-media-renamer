@@ -7,6 +7,8 @@
 ### Modernization
 - **React 19:** `react`/`react-dom` upgraded to 19.3 (with the React 19 type packages). One `Tooltip` `cloneElement` typing fix and two fake-timer tests wrapped in `act`; all 59 frontend tests, the type check, the production build and the browser journey pass.
 - **Committed browser E2E check:** the repeated throwaway Playwright journeys are now `tests/test_e2e_browser.py` (opt-in with `AMR_E2E=1`): fresh temp data dir, staging grid accessibility tree, keyboard selection, edit/Escape round-trip, and the 960px overflow check.
+- **Hover previews de-duplicated:** sweeping the pointer over a row while its video frame is still extracting no longer queues duplicate FFmpeg jobs for the same file (measured: a video thumbnail takes ~0.6 s on a real library; images ~0.1 s).
+- **Profiled on a real library** (95 media files, 3.4 GB): browse 37 ms, 95-row staging save 29 ms, slim staging load 24 ms, first Staging row 264 ms with 26 virtualized DOM rows. No performance work was warranted beyond the hover de-duplication.
 
 ### Security triage
 - **Thumbnail endpoint hardened:** `/api/assets/thumbnail` now only reads files already in staging instead of any local path (it existed for Staging hover previews, so the wider access was unnecessary).
