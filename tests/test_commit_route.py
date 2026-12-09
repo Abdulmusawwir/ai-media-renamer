@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -380,3 +381,107 @@ def test_commit_with_explicit_target_dir(client, tmp_path: Path):
     assert res.status_code == 200
     assert (out_dir / "drone" / "clip_two.mp4").exists()
     assert not clip.exists()
+
+
+def test_commit_after_preview_race_lands_suffixed(client, tmp_path: Path):
+    """A file created between preview and commit must not be overwritten."""
+    a_dir = tmp_path / "a"
+    clip = _file(a_dir / "clip.mp4")
+    preview = client.post(
+        "/api/commit/preview",
+        json={"assets": [_asset(clip, "clip_two")], "sort_folders": False},
+    )
+    dest = Path(preview.json()["assets"][0]["destination"])
+    _file(dest)  # another process takes the predicted name after the preview
+
+    res = client.post(
+        "/api/commit",
+        json={
+            "assets": [_asset(clip, "clip_two")],
+            "sort_folders": False,
+            "skip_metadata": True,
+        },
+    )
+
+    body = res.json()
+    assert body["committed"] == 1
+    new_path = Path(body["assets"][0]["new_path"])
+    assert new_path != dest
+    assert new_path.name.startswith("clip_two")
+    # The unrelated file that won the race is untouched.
+    assert dest.read_bytes() == b"\x00" * 32
+    assert not clip.exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows share-lock semantics")
+def test_locked_source_file_fails_cleanly_and_retry_succeeds(client, tmp_path: Path):
+    """A file open in another app (no FILE_SHARE_DELETE) must fail per row,
+    leave no stray copy behind, and succeed once released."""
+    a_dir = tmp_path / "a"
+    clip = _file(a_dir / "clip.mp4")
+
+    with open(clip, "rb"):
+        res = client.post(
+            "/api/commit",
+            json={
+                "assets": [_asset(clip, "clip_two")],
+                "sort_folders": False,
+                "skip_metadata": True,
+            },
+        )
+        body = res.json()
+        assert body["committed"] == 0
+        assert body["failed"] == 1
+        assert body["assets"][0]["status"] == "failed"
+        assert body["assets"][0]["error"]
+        assert clip.exists()
+        # No half-moved copy may be left at the destination.
+        assert not (a_dir / "clip_two.mp4").exists()
+
+    retry = client.post(
+        "/api/commit",
+        json={
+            "assets": [_asset(clip, "clip_two")],
+            "sort_folders": False,
+            "skip_metadata": True,
+        },
+    )
+    assert retry.json()["committed"] == 1
+    assert (a_dir / "clip_two.mp4").exists()
+    assert not clip.exists()
+
+
+def test_cross_drive_commit_moves_file(client, tmp_path: Path):
+    """Copy+delete across volumes (shutil.move path) still commits and undoes."""
+    import tempfile
+
+    other = Path(tempfile.gettempdir())
+    if other.drive.lower() == tmp_path.drive.lower():
+        pytest.skip("needs two drives; temp and tmp_path share one here")
+    a_dir = tmp_path / "a"
+    clip = _file(a_dir / "clip.mp4")
+    out_dir = Path(tempfile.mkdtemp(prefix="amr-crossdrive-", dir=other))
+    try:
+        res = client.post(
+            "/api/commit",
+            json={
+                "assets": [_asset(clip, "clip_two")],
+                "target_dir": str(out_dir),
+                "sort_folders": False,
+                "skip_metadata": True,
+            },
+        )
+        body = res.json()
+        assert body["committed"] == 1
+        moved = Path(body["assets"][0]["new_path"])
+        assert moved.exists() and moved.drive.lower() != tmp_path.drive.lower()
+        assert not clip.exists()
+
+        rollback = client.post("/api/rollback")
+        assert rollback.status_code == 200
+        assert clip.exists()
+        assert not moved.exists()
+    finally:
+        import shutil
+
+        shutil.rmtree(out_dir, ignore_errors=True)

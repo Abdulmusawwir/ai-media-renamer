@@ -65,6 +65,10 @@ pub fn log(message: &str) {
 pub struct ShellSettings {
     #[serde(default = "default_close_to_tray")]
     pub close_to_tray: bool,
+    /// Last main-window geometry, restored at startup. Not exposed to the
+    /// SPA (the settings UI only needs `close_to_tray`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<WindowGeometry>,
 }
 
 fn default_close_to_tray() -> bool {
@@ -75,7 +79,29 @@ impl Default for ShellSettings {
     fn default() -> Self {
         Self {
             close_to_tray: true,
+            window: None,
         }
+    }
+}
+
+/// Main-window size/position in physical pixels, plus maximized state.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WindowGeometry {
+    pub width: u32,
+    pub height: u32,
+    pub x: Option<i32>,
+    pub y: Option<i32>,
+    pub maximized: bool,
+}
+
+impl WindowGeometry {
+    /// Reject corrupt or hand-edited values that would strand the window
+    /// off-screen or at an unusable size.
+    pub fn is_sane(&self) -> bool {
+        (400..=16384).contains(&self.width)
+            && (300..=16384).contains(&self.height)
+            && self.x.is_none_or(|x| (-32768..=32767).contains(&x))
+            && self.y.is_none_or(|y| (-32768..=32767).contains(&y))
     }
 }
 
@@ -144,10 +170,45 @@ mod tests {
     fn round_trip_preserves_value() {
         let settings = ShellSettings {
             close_to_tray: false,
+            window: None,
         };
         let json = serde_json::to_string(&settings).expect("serialize");
         let parsed: ShellSettings = serde_json::from_str(&json).expect("deserialize");
         assert!(!parsed.close_to_tray);
         assert_eq!(settings, parsed);
+    }
+
+    #[test]
+    fn window_geometry_round_trips_and_validates() {
+        let geometry = WindowGeometry {
+            width: 1600,
+            height: 900,
+            x: Some(40),
+            y: Some(60),
+            maximized: false,
+        };
+        assert!(geometry.is_sane());
+        let mut settings = ShellSettings::default();
+        settings.window = Some(geometry.clone());
+        let json = serde_json::to_string(&settings).expect("serialize");
+        let parsed: ShellSettings = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(parsed.window, Some(geometry));
+
+        let absurd = WindowGeometry {
+            width: 0,
+            height: 99999,
+            x: Some(999_999),
+            y: None,
+            maximized: true,
+        };
+        assert!(!absurd.is_sane());
+    }
+
+    #[test]
+    fn window_field_is_optional_for_older_files() {
+        let settings: ShellSettings =
+            serde_json::from_str(r#"{"close_to_tray":false}"#).expect("deserialize");
+        assert!(!settings.close_to_tray);
+        assert_eq!(settings.window, None);
     }
 }

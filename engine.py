@@ -2492,6 +2492,20 @@ def _safe_stem(raw: str) -> str:
     return cleaned or "unnamed"
 
 
+def _remove_partial_copy(old_path: Path, target: Path) -> None:
+    """Delete ``target`` when it is only a leftover copy of ``old_path``.
+
+    Called after a failed move/copy: the source still existing proves the
+    move never completed, so the destination is ours to clean up. Errors
+    are swallowed - the original failure is the one worth reporting.
+    """
+    try:
+        if old_path.exists() and target.exists() and target != old_path:
+            os.unlink(str(target))
+    except OSError:
+        pass
+
+
 def _commit_move(old_path: Path, final_folder: Path, base_stem: str, suffix: str, skip_rename: bool) -> Path:
     """Move (or copy) ``old_path`` into ``final_folder`` using an unused name.
 
@@ -2511,7 +2525,11 @@ def _commit_move(old_path: Path, final_folder: Path, base_stem: str, suffix: str
         if not target.exists():
             try:
                 if skip_rename:
-                    shutil.copy2(str(old_path), str(target))
+                    try:
+                        shutil.copy2(str(old_path), str(target))
+                    except OSError:
+                        _remove_partial_copy(old_path, target)
+                        raise
                 else:
                     try:
                         os.rename(str(old_path), str(target))
@@ -2520,8 +2538,16 @@ def _commit_move(old_path: Path, final_folder: Path, base_stem: str, suffix: str
                         # fall back to copy + delete the source.
                         if target.exists():
                             raise FileExistsError(str(target))
-                        shutil.copy2(str(old_path), str(target))
-                        os.unlink(str(old_path))
+                        try:
+                            shutil.copy2(str(old_path), str(target))
+                            os.unlink(str(old_path))
+                        except OSError:
+                            # A failed move must not leave a half-moved
+                            # copy behind that looks committed (e.g. the
+                            # source is open in another app, so copy
+                            # succeeds but delete fails).
+                            _remove_partial_copy(old_path, target)
+                            raise
                 return target
             except FileExistsError:
                 counter += 1
