@@ -23,6 +23,28 @@ export const DEFAULT_ANALYSIS_SETTINGS: AnalysisSettings = {
   skip_metadata: false,
 };
 
+const SETTINGS_STORAGE_KEY = "amr:analysis-settings";
+
+/** Persisted analysis settings survive restarts (per-shell localStorage). */
+function loadPersistedSettings(): AnalysisSettings {
+  try {
+    if (typeof localStorage === "undefined") return { ...DEFAULT_ANALYSIS_SETTINGS };
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_ANALYSIS_SETTINGS };
+    return { ...DEFAULT_ANALYSIS_SETTINGS, ...(JSON.parse(raw) as Partial<AnalysisSettings>) };
+  } catch {
+    return { ...DEFAULT_ANALYSIS_SETTINGS };
+  }
+}
+
+function persistSettings(settings: AnalysisSettings): void {
+  try {
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    /* storage unavailable (private mode / tests): settings stay in memory */
+  }
+}
+
 export type ToastKind = "success" | "error" | "info";
 
 export interface ToastItem {
@@ -44,6 +66,7 @@ interface AppState {
   config: Json | null;
   categories: string[];
   staged: StagedAsset[];
+  stagingSelection: Record<string, boolean>;
   incomingPaths: string[];
   analysisSettings: AnalysisSettings;
   toasts: ToastItem[];
@@ -53,6 +76,9 @@ interface AppState {
   setConfig: (c: Json | null) => void;
   setCategories: (cats: string[]) => void;
   setStaged: (s: StagedAsset[]) => void;
+  setStagingSelection: (
+    next: Record<string, boolean> | ((prev: Record<string, boolean>) => Record<string, boolean>),
+  ) => void;
   pushIncomingPaths: (paths: string[]) => void;
   clearIncomingPaths: () => void;
   pendingUpdateCheck: boolean;
@@ -80,9 +106,10 @@ export const useStore = create<AppState>((set, get) => ({
   config: null,
   categories: [],
   staged: [],
+  stagingSelection: {},
   incomingPaths: [],
   pendingUpdateCheck: false,
-  analysisSettings: { ...DEFAULT_ANALYSIS_SETTINGS },
+  analysisSettings: loadPersistedSettings(),
   toasts: [],
   wsProgress: { running: false, processed: 0, total: 0, log: [], status: "" },
 
@@ -96,6 +123,10 @@ export const useStore = create<AppState>((set, get) => ({
     }),
   setCategories: (categories) => set({ categories }),
   setStaged: (staged) => set({ staged }),
+  setStagingSelection: (next) =>
+    set((state) => ({
+      stagingSelection: typeof next === "function" ? next(state.stagingSelection) : next,
+    })),
   pushIncomingPaths: (paths) =>
     set((state) => ({
       incomingPaths: Array.from(new Set([...state.incomingPaths, ...paths])),
@@ -103,7 +134,11 @@ export const useStore = create<AppState>((set, get) => ({
   clearIncomingPaths: () => set({ incomingPaths: [] }),
   setPendingUpdateCheck: (pendingUpdateCheck) => set({ pendingUpdateCheck }),
   setAnalysisSettings: (s) =>
-    set((state) => ({ analysisSettings: { ...state.analysisSettings, ...s } })),
+    set((state) => {
+      const next = { ...state.analysisSettings, ...s };
+      persistSettings(next);
+      return { analysisSettings: next };
+    }),
   pushToast: (kind, message) => {
     const id = ++toastSeq;
     set((state) => {

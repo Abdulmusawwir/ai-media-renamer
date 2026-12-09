@@ -29,6 +29,8 @@ export function authHeaders(): Record<string, string> {
 interface RequestOptions {
   /** Skip waiting for the startup auth probe (used by the probe itself). */
   skipAuthWait?: boolean;
+  /** Internal: this request is already the one-shot 401 retry. */
+  _retried?: boolean;
 }
 
 async function request<T = any>(
@@ -62,10 +64,29 @@ async function request<T = any>(
     );
   }
   if (!res.ok) {
+    // One-shot token refresh on 401 (LAN tokens expire after 12h; the
+    // cached token is otherwise only refreshed when a new WS run starts).
+    if (res.status === 401 && !opts._retried && !_isDesktopToken && path !== "/api/auth/token") {
+      const fresh = await getAnalysisToken(true);
+      if (fresh) {
+        return request<T>(method, path, body, { ...opts, _retried: true });
+      }
+    }
     let detail = `${res.status} ${res.statusText}`;
     try {
       const err = await res.json();
-      detail = err.detail || err.message || detail;
+      if (Array.isArray(err.detail)) {
+        // FastAPI validation shape: [{type, loc, msg, input}]
+        detail = err.detail
+          .map((d: { loc?: unknown[]; msg?: string }) =>
+            d && typeof d === "object"
+              ? `${(d.loc ?? []).join(".")}: ${d.msg ?? JSON.stringify(d)}`
+              : String(d),
+          )
+          .join("; ");
+      } else {
+        detail = err.detail || err.message || detail;
+      }
     } catch {
       /* keep default detail */
     }
@@ -87,6 +108,8 @@ export type Json = Record<string, unknown>;
 
 export interface StagedAsset {
   original_path: string;
+  /** mtime captured at analysis time; preview warns when it has changed. */
+  source_mtime?: number | null;
   /** Server-assigned row identity for path-less (CSV-imported) assets. */
   asset_id?: string;
   original_name: string;
@@ -110,6 +133,7 @@ export interface EnvironmentResponse {
   exiftool: boolean;
   llamacpp_running: boolean;
   model_available: boolean;
+  text_model_available?: boolean;
   vision_models: string[];
   text_models: string[];
   errors: string[];
@@ -133,9 +157,18 @@ export interface SessionInfo {
   [key: string]: unknown;
 }
 
+export interface AnalysisRunState {
+  id: string;
+  status: "running" | "complete" | "cancelled" | "failed" | string;
+  processed: number;
+  total: number;
+  errors: { name: string; error: string }[];
+}
+
 export interface StagingList {
   assets: StagedAsset[];
   count: number;
+  run?: AnalysisRunState | null;
 }
 
 export interface BrowseEntry {
@@ -157,6 +190,8 @@ export interface BrowseResponse {
   total_files?: number;
   /** True when `limit` cut the lists short — use `q` to search the rest. */
   truncated?: boolean;
+  /** True when a recursive search hit the scanned-entries cap. */
+  scanned_capped?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -183,18 +218,39 @@ export function putConfig(patch: Json): Promise<Json> {
 
 export function browseFolder(
   path?: string,
-  opts?: { limit?: number; q?: string },
+  opts?: { limit?: number; q?: string; offset?: number; recursive?: boolean },
 ): Promise<BrowseResponse> {
   const params = new URLSearchParams();
   if (path) params.set("path", path);
   if (opts?.limit !== undefined) params.set("limit", String(opts.limit));
   if (opts?.q) params.set("q", opts.q);
+  if (opts?.offset !== undefined) params.set("offset", String(opts.offset));
+  if (opts?.recursive) params.set("recursive", "true");
   const qs = params.toString();
   return request<BrowseResponse>("GET", qs ? `/api/browse?${qs}` : "/api/browse");
 }
 
-export function getStaging(): Promise<StagingList> {
-  return request<StagingList>("GET", "/api/staging");
+export interface DiagnosticsResponse {
+  version: string;
+  environment: EnvironmentResponse & Record<string, unknown>;
+  config: Json;
+  disk_free_bytes: number | null;
+  recent_logs: { file: string; lines: string[] }[];
+}
+
+export function getDiagnostics(): Promise<DiagnosticsResponse> {
+  return request<DiagnosticsResponse>("GET", "/api/diagnostics");
+}
+
+export function getThumbnail(path: string): Promise<{ path: string; base64_data: string }> {
+  return request<{ path: string; base64_data: string }>("POST", "/api/assets/thumbnail", {
+    path,
+  });
+}
+
+export function getStaging(includeThumbs = false): Promise<StagingList> {
+  const qs = includeThumbs ? "?include_thumbs=true" : "";
+  return request<StagingList>("GET", `/api/staging${qs}`);
 }
 
 // PUT /api/staging expects the full list (array) as the body.
@@ -233,20 +289,74 @@ export interface CommitPayload {
   skip_metadata?: boolean;
 }
 
-export function commit(payload: CommitPayload): Promise<{ committed: number; results: string[] }> {
-  return request<{ committed: number; results: string[] }>(
-    "POST",
-    "/api/commit",
-    payload
-  );
+export interface CommitAssetResult {
+  status: "committed" | "moved_metadata_failed" | "already_committed" | "failed" | string;
+  new_path: string | null;
+  error: string | null;
 }
 
-export function rollback(): Promise<Json> {
-  // Route accepts an optional empty body; send no body (safest).
+export interface CommitResponse {
+  committed: number;
+  moved_metadata_failed: number;
+  already_committed: number;
+  failed: number;
+  batch_id: string | null;
+  results: string[];
+  assets: CommitAssetResult[];
+}
+
+export interface CommitPreviewEntry {
+  original_name: string;
+  original_path: string;
+  staged_name: string;
+  category: string;
+  destination: string | null;
+  status: "ready" | "already_committed" | "missing_source" | "invalid" | string;
+  error: string | null;
+}
+
+export interface CommitPreviewResponse {
+  assets: CommitPreviewEntry[];
+  counts: {
+    ready: number;
+    already_committed: number;
+    missing_source: number;
+    invalid: number;
+    source_changed: number;
+  };
+  total: number;
+}
+
+export interface RollbackBatchSummary {
+  batch_id: string;
+  timestamp: string;
+  target_dir: string;
+  count: number;
+}
+
+export function getRollbackBatches(): Promise<{ batches: RollbackBatchSummary[] }> {
+  return request<{ batches: RollbackBatchSummary[] }>("GET", "/api/rollback/batches");
+}
+
+export function commit(payload: CommitPayload): Promise<CommitResponse> {
+  return request<CommitResponse>("POST", "/api/commit", payload);
+}
+
+export function previewCommit(payload: CommitPayload): Promise<CommitPreviewResponse> {
+  return request<CommitPreviewResponse>("POST", "/api/commit/preview", payload);
+}
+
+export function rollback(batchId?: string): Promise<Json> {
+  // Route accepts an optional empty body; send {batch_id} only when targeted.
   const url = `${API_BASE}/api/rollback`;
   const headers: Record<string, string> = {};
   if (_cachedToken) headers["Authorization"] = `Bearer ${_cachedToken}`;
-  return fetch(url, { method: "POST", headers }).then(async (res) => {
+  const init: RequestInit = { method: "POST", headers };
+  if (batchId) {
+    headers["Content-Type"] = "application/json";
+    init.body = JSON.stringify({ batch_id: batchId });
+  }
+  return fetch(url, init).then(async (res) => {
     if (!res.ok) {
       let detail = `${res.status} ${res.statusText}`;
       try {
@@ -296,11 +406,26 @@ export function downloadModel(name: string): Promise<Json> {
   return request<Json>("POST", "/api/models/download", { model: name });
 }
 
+export interface ModelDownloadStatus {
+  state: "downloading" | "done" | "error" | "idle" | string;
+  downloaded: number;
+  total: number | null;
+  error: string | null;
+}
+
+export function getModelDownloadStatus(name: string): Promise<ModelDownloadStatus> {
+  return request<ModelDownloadStatus>(
+    "GET",
+    `/api/models/${encodeURIComponent(name)}/download-status`,
+  );
+}
+
 export interface SetupPlan {
   use_cases: { key: string; label: string; desc: string; needs?: string[] }[];
   needs: string[];
   recommendations: Record<string, string>;
   installed: Record<string, boolean>;
+  disk_free_bytes?: number | null;
 }
 
 export interface SetupEvent {
@@ -342,10 +467,17 @@ export function cancelSetup(): Promise<Json> {
 // WebSocket: /api/analyze/stream
 // ---------------------------------------------------------------------------
 
+export interface AnalysisResume {
+  run_id: string;
+  after_seq: number;
+}
+
 export interface AnalysisParams {
   files: string[];
   profile?: string | null;
   settings?: Json;
+  /** When set, reattach to an existing run instead of starting a new one. */
+  resume?: AnalysisResume | null;
 }
 
 export interface AnalysisEvent {
@@ -376,10 +508,12 @@ function wsBaseFor(path: string): string {
 
 let _cachedToken: string | null = null;
 let _tokenFetchedAt = 0;
+let _isDesktopToken = false;
 
 export function setDesktopToken(token: string | null): void {
   _cachedToken = token;
   _tokenFetchedAt = Date.now();
+  _isDesktopToken = Boolean(token);
 }
 // JWT lifetime is 12h; refresh a bit earlier to avoid sending an expired token.
 const TOKEN_TTL_MS = 11 * 60 * 60 * 1000;
@@ -391,9 +525,12 @@ const TOKEN_TTL_MS = 11 * 60 * 60 * 1000;
  * local app). Returns null when auth is disabled or the endpoint is
  * unreachable, so callers can proceed unauthenticated in the default mode.
  */
-export async function getAnalysisToken(): Promise<string | null> {
+export async function getAnalysisToken(force = false): Promise<string | null> {
   const now = Date.now();
-  if (_cachedToken && now - _tokenFetchedAt < TOKEN_TTL_MS) {
+  // Desktop shell tokens live for the process lifetime - never TTL-expire or
+  // replace them via the LAN token endpoint (which 404s in desktop mode).
+  if (_isDesktopToken) return _cachedToken;
+  if (_cachedToken && !force && now - _tokenFetchedAt < TOKEN_TTL_MS) {
     return _cachedToken;
   }
   try {
@@ -425,13 +562,23 @@ export function connectAnalysisWS(
   const ws = new WebSocket(wsBaseFor(`/api/analyze/stream${suffix}`));
 
   ws.onopen = () => {
-    ws.send(
-      JSON.stringify({
-        files: params.files,
-        profile: params.profile ?? null,
-        settings: params.settings ?? {},
-      })
-    );
+    if (params.resume) {
+      ws.send(
+        JSON.stringify({
+          action: "resume",
+          run_id: params.resume.run_id,
+          after_seq: params.resume.after_seq,
+        })
+      );
+    } else {
+      ws.send(
+        JSON.stringify({
+          files: params.files,
+          profile: params.profile ?? null,
+          settings: params.settings ?? {},
+        })
+      );
+    }
     handlers.onOpen?.();
   };
 

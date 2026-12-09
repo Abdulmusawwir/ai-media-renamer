@@ -38,6 +38,15 @@ class CommitRequest(BaseModel):
     skip_metadata: bool = False
 
 
+class CommitPreviewRequest(BaseModel):
+    """Payload to preview commit destinations without moving anything."""
+
+    assets: list[dict[str, Any]] = Field(default_factory=list)
+    target_dir: str | None = None
+    sort_folders: bool = True
+    skip_rename: bool = False
+
+
 class ConfigPutRequest(BaseModel):
     """Partial config patch merged into the engine config."""
 
@@ -48,6 +57,12 @@ class StagingImportRequest(BaseModel):
     """Import staging rows from CSV text."""
 
     csv: str = ""
+
+
+class ThumbnailRequest(BaseModel):
+    """Request a regenerated preview thumbnail for a staged file."""
+
+    path: str = ""
 
 
 class ModelsDownloadRequest(BaseModel):
@@ -63,7 +78,9 @@ class SetupStartRequest(BaseModel):
 
 
 class RollbackRequest(BaseModel):
-    """Rollback request — no fields; body is optional."""
+    """Rollback request — body is optional; batch_id targets a specific batch."""
+
+    batch_id: str | None = None
 
 
 class SessionCreateRequest(BaseModel):

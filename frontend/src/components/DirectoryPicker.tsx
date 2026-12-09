@@ -37,6 +37,21 @@ function isPlausiblePath(value: unknown): value is string {
   return /^[A-Za-z]:[\\/]/.test(value) || value.startsWith("\\") || value.startsWith("/");
 }
 
+/** Record a recently-used folder (shared by the picker and Analysis add paths). */
+export function recordRecentDir(dir: string): RecentDir[] {
+  if (!isPlausiblePath(dir)) return readRecentDirs();
+  const next = [
+    { path: dir, at: Date.now() },
+    ...readRecentDirs().filter((entry) => entry.path !== dir),
+  ].slice(0, MAX_RECENTS);
+  try {
+    localStorage.setItem(RECENTS_KEY, JSON.stringify(next));
+  } catch {
+    /* ignore persistence failures */
+  }
+  return next;
+}
+
 export function readRecentDirs(): RecentDir[] {
   try {
     const raw = localStorage.getItem(RECENTS_KEY);
@@ -60,45 +75,45 @@ export function readRecentDirs(): RecentDir[] {
 
 interface DirectoryPickerProps {
   onAddFile: (entry: BrowseEntry) => void;
+  onAddFiles?: (entries: BrowseEntry[]) => void;
+  /** When set, folder rows pick that folder instead of navigating into it. */
+  onPickFolder?: (path: string) => void;
 }
 
-export default function DirectoryPicker({ onAddFile }: DirectoryPickerProps) {
+export default function DirectoryPicker({ onAddFile, onAddFiles, onPickFolder }: DirectoryPickerProps) {
   const [browse, setBrowse] = useState<BrowseResponse | null>(null);
   const [path, setPath] = useState<string>("");
   const [busy, setBusy] = useState(false);
   const [recents, setRecents] = useState<RecentDir[]>(() => readRecentDirs());
   const [filter, setFilter] = useState("");
   const [showAllEntries, setShowAllEntries] = useState(false);
+  const [entryOffset, setEntryOffset] = useState(0);
+  const [serverQ, setServerQ] = useState("");
+  const [serverRecursive, setServerRecursive] = useState(false);
+  const [recursiveSearch, setRecursiveSearch] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const toast = useToast();
 
   const pushRecent = useCallback((dir: string) => {
-    if (!isPlausiblePath(dir)) return;
-    setRecents((prev) => {
-      const next = [
-        { path: dir, at: Date.now() },
-        ...prev.filter((entry) => entry.path !== dir),
-      ].slice(0, MAX_RECENTS);
-      try {
-        localStorage.setItem(RECENTS_KEY, JSON.stringify(next));
-      } catch {
-        /* ignore persistence failures */
-      }
-      return next;
-    });
+    setRecents(recordRecentDir(dir));
   }, []);
 
   const searchTimer = useRef<number | null>(null);
 
   const doBrowse = useCallback(
-    async (target?: string, opts?: { q?: string; keepFilter?: boolean }) => {
+    async (target?: string, opts?: { q?: string; keepFilter?: boolean; recursive?: boolean }) => {
       setBusy(true);
       try {
         const res = await browseFolder(target, {
           limit: BROWSE_LIMIT,
           ...(opts?.q ? { q: opts.q } : {}),
+          ...(opts?.recursive ? { recursive: true } : {}),
         });
         setBrowse(res);
         setPath(res.path);
+        setEntryOffset(0);
+        setServerQ(opts?.q ?? "");
+        setServerRecursive(Boolean(opts?.recursive));
         if (!opts?.keepFilter) setFilter("");
         setShowAllEntries(false);
         // Record user-initiated navigations (skip the initial empty load).
@@ -147,8 +162,44 @@ export default function DirectoryPicker({ onAddFile }: DirectoryPickerProps) {
     if (searchTimer.current !== null) window.clearTimeout(searchTimer.current);
     const q = value.trim();
     searchTimer.current = window.setTimeout(() => {
-      void doBrowse(path, q ? { q, keepFilter: true } : undefined);
+      void doBrowse(
+        path,
+        q ? { q, keepFilter: true, recursive: recursiveSearch || undefined } : undefined,
+      );
     }, 300);
+  };
+
+  const loadMoreEntries = async () => {
+    if (!browse || loadingMore) return;
+    setLoadingMore(true);
+    const nextOffset = entryOffset + BROWSE_LIMIT;
+    try {
+      const res = await browseFolder(path, {
+        limit: BROWSE_LIMIT,
+        offset: nextOffset,
+        ...(serverQ ? { q: serverQ } : {}),
+        ...(serverRecursive ? { recursive: true } : {}),
+      });
+      setEntryOffset(nextOffset);
+      setShowAllEntries(true);
+      setBrowse((prev) => {
+        if (!prev) return res;
+        const merge = <T extends { path: string }>(a: T[], b: T[]): T[] => {
+          const byPath = new Map(a.map((x) => [x.path, x]));
+          b.forEach((x) => byPath.set(x.path, x));
+          return [...byPath.values()];
+        };
+        return {
+          ...res,
+          folders: merge(prev.folders, res.folders),
+          files: merge(prev.files, res.files),
+        };
+      });
+    } catch (err) {
+      toast.error(String(err));
+    } finally {
+      setLoadingMore(false);
+    }
   };
 
   useEffect(
@@ -215,7 +266,30 @@ export default function DirectoryPicker({ onAddFile }: DirectoryPickerProps) {
     <div className="rounded-lg border border-border bg-bg-elev p-4">
       <div className="mb-3 flex items-center gap-2 text-sm font-medium text-text-dim">
         <FolderOpen size={16} />
-        Folder picker (backend host)
+        <span className="flex-1">Folder picker (backend host)</span>
+        {onAddFiles && (
+          <button
+            type="button"
+            className="ui-btn ui-btn-secondary text-xs"
+            style={{ padding: "4px 10px" }}
+            disabled={visibleFiles.filter((f) => f.is_media).length === 0}
+            onClick={() => onAddFiles(visibleFiles.filter((f) => f.is_media))}
+            title="Adds every media file matching the current filter on this page of results"
+          >
+            Add all visible ({visibleFiles.filter((f) => f.is_media).length})
+          </button>
+        )}
+        {onPickFolder && (
+          <button
+            type="button"
+            className="ui-btn ui-btn-primary text-xs"
+            style={{ padding: "4px 10px" }}
+            disabled={!browse}
+            onClick={() => browse && onPickFolder(browse.path)}
+          >
+            Use this folder
+          </button>
+        )}
       </div>
 
       {recents.length > 0 && (
@@ -299,15 +373,31 @@ export default function DirectoryPicker({ onAddFile }: DirectoryPickerProps) {
       <div className="mb-3 flex gap-2">
         <input
           type="text"
+          aria-label="Filter this folder by name"
           className="flex-1 rounded-md border border-border bg-bg px-2 py-1.5 text-xs"
           placeholder="Filter this folder by name"
           value={filter}
           onChange={(e) => onFilterInput(e.target.value)}
         />
+        <label className="flex shrink-0 items-center gap-1 text-xs text-text-dim">
+          <input
+            type="checkbox"
+            checked={recursiveSearch}
+            onChange={(e) => {
+              const v = e.target.checked;
+              setRecursiveSearch(v);
+              if (browse?.truncated && filter.trim()) {
+                void doBrowse(path, { q: filter.trim(), keepFilter: true, recursive: v || undefined });
+              }
+            }}
+          />
+          Include subfolders
+        </label>
       </div>
       <div className="mb-3 flex gap-2">
         <input
           type="text"
+          aria-label="Paste a folder path"
           className="flex-1 rounded-md border border-border bg-bg px-2 py-1.5 text-xs"
           placeholder="Paste a folder path and press Enter"
           onKeyDown={(e) => {
@@ -326,19 +416,28 @@ export default function DirectoryPicker({ onAddFile }: DirectoryPickerProps) {
           {BROWSE_LIMIT} of each). Type in the filter to search the whole folder.
         </p>
       )}
+      {browse?.scanned_capped && (
+        <p className="mb-2 text-xs text-warn">
+          Search stopped after scanning 20,000 entries - narrow the filter.
+        </p>
+      )}
 
       <div className="max-h-72 overflow-auto rounded-md border border-border bg-bg p-1">
-        {busy && <div className="p-3 text-xs text-text-dim">Loading…</div>}
+        {busy && (
+          <div className="p-3 text-xs text-text-dim" role="status">
+            Loading…
+          </div>
+        )}
         {!busy && browse && (
           <ul>
             {renderedFolders.map((f) => (
               <li key={f.path}>
                 <button
                   className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm text-accent hover:bg-bg-elev-2"
-                  onClick={() => doBrowse(f.path)}
+                  onClick={() => (onPickFolder ? onPickFolder(f.path) : void doBrowse(f.path))}
                 >
                   <Folder size={15} />
-                  <span className="flex-1 truncate" title={f.path}>
+                  <span className="flex-1 truncate" dir="auto" title={f.path}>
                     {middleTruncate(f.name)}
                   </span>
                   <ChevronRight size={14} className="opacity-60" />
@@ -370,7 +469,7 @@ export default function DirectoryPicker({ onAddFile }: DirectoryPickerProps) {
                         : File;
                     return <Icon size={15} className="shrink-0 text-text-dim" />;
                   })()}
-                  <span className="flex-1 truncate" title={f.path}>
+                  <span className="flex-1 truncate" dir="auto" title={f.path}>
                     {middleTruncate(f.name)}
                   </span>
                   <span className="text-[10px] uppercase text-text-dim">
@@ -408,6 +507,18 @@ export default function DirectoryPicker({ onAddFile }: DirectoryPickerProps) {
           </ul>
         )}
       </div>
+      {browse?.truncated && (
+        <button
+          type="button"
+          className="ui-btn ui-btn-secondary mt-2 w-full"
+          disabled={loadingMore}
+          onClick={() => {
+            void loadMoreEntries();
+          }}
+        >
+          {loadingMore ? "Loading more…" : "Load more entries"}
+        </button>
+      )}
     </div>
   );
 }

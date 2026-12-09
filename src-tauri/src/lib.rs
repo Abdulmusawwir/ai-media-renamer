@@ -9,11 +9,12 @@ use std::error::Error;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use backend::BackendProcess;
 use tauri::{
-    AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, RunEvent, WebviewUrl,
+    WebviewWindow, WebviewWindowBuilder,
 };
 
 /// Shared shell state consumed by the command bridge and later lifecycle tasks.
@@ -28,6 +29,8 @@ pub struct ShellState {
     pub startup_error: Mutex<Option<String>>,
     pub quitting: AtomicBool,
     pub data_dir: Mutex<Option<PathBuf>>,
+    /// Throttles geometry writes while the user drags the window.
+    pub geometry_saved_at: Mutex<Option<Instant>>,
 }
 
 /// Build and run the desktop shell.
@@ -63,7 +66,22 @@ pub fn run() {
             if window.label() != "main" {
                 return;
             }
+            // Geometry persistence: throttled writes while dragging, and a
+            // forced write when the window closes/hides/is destroyed so the
+            // last resting position is what the next launch restores.
+            if matches!(
+                event,
+                tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Moved(_)
+            ) {
+                maybe_save_window_geometry(window);
+            } else if matches!(
+                event,
+                tauri::WindowEvent::Destroyed | tauri::WindowEvent::Focused(false)
+            ) {
+                save_window_geometry(window);
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                save_window_geometry(window);
                 let app = window.app_handle();
                 let state = app.state::<ShellState>();
                 if state.quitting.load(Ordering::SeqCst) {
@@ -331,7 +349,69 @@ fn create_main_window(
         builder = builder.initialization_script(script.as_str());
     }
 
-    Ok(builder.build()?)
+    let window = builder.build()?;
+    apply_saved_geometry(&window);
+    Ok(window)
+}
+
+/// Restore the main window's last size/position/maximized state. The window
+/// is created hidden (`visible: false`), so this lands before first show.
+/// Invalid saved values are ignored (config defaults apply).
+fn apply_saved_geometry(window: &WebviewWindow) {
+    let settings = settings::load_shell_settings(window.app_handle());
+    let Some(geometry) = settings.window.filter(|geometry| geometry.is_sane()) else {
+        return;
+    };
+    // `set_size` sets the inner (client) size, so it round-trips with the
+    // `inner_size` captured in save_window_geometry.
+    let _ = window.set_size(PhysicalSize::new(geometry.width, geometry.height));
+    if let (Some(x), Some(y)) = (geometry.x, geometry.y) {
+        let _ = window.set_position(PhysicalPosition::new(x, y));
+    }
+    if geometry.maximized {
+        let _ = window.maximize();
+    }
+}
+
+/// Persist the main window's current geometry into `desktop.json`,
+/// preserving the other shell settings.
+fn save_window_geometry(window: &tauri::Window) {
+    let (Ok(size), Ok(position)) = (window.inner_size(), window.outer_position()) else {
+        return;
+    };
+    let mut settings = settings::load_shell_settings(window.app_handle());
+    settings.window = Some(settings::WindowGeometry {
+        width: size.width,
+        height: size.height,
+        x: Some(position.x),
+        y: Some(position.y),
+        maximized: window.is_maximized().unwrap_or(false),
+    });
+    if let Err(err) = settings::save_shell_settings(window.app_handle(), &settings) {
+        settings::log(&format!("could not save window geometry: {err}"));
+    }
+    if let Ok(mut slot) = window
+        .app_handle()
+        .state::<ShellState>()
+        .geometry_saved_at
+        .lock()
+    {
+        *slot = Some(Instant::now());
+    }
+}
+
+/// Write geometry at most once every two seconds (drag events fire rapidly);
+/// close/hide/destroy force a final write via `save_window_geometry`.
+fn maybe_save_window_geometry(window: &tauri::Window) {
+    let state = window.app_handle().state::<ShellState>();
+    let now = Instant::now();
+    if let Ok(mut slot) = state.geometry_saved_at.lock() {
+        if slot.is_some_and(|saved| now.duration_since(saved) < Duration::from_secs(2)) {
+            return;
+        }
+        *slot = Some(now);
+    }
+    save_window_geometry(window);
 }
 
 pub(crate) fn open_setup_window(app: &AppHandle) -> Result<(), Box<dyn Error>> {

@@ -4,10 +4,11 @@ import { Save, RefreshCw, Cpu, Sparkles, FolderOpen, FileText, Download, Externa
 import { useConfig, usePutConfig } from "../hooks/api";
 import { useStore, useToast } from "../store";
 import { Skeleton } from "../components/Skeleton";
-import type { Json } from "../api/client";
+import { getDiagnostics, type Json } from "../api/client";
 import { desktop, isDesktop } from "../desktop";
 import { formatUpdateError } from "../desktop/updateErrors";
 import { Tooltip } from "../components/Tooltip";
+import ConfirmDialog from "../components/ConfirmDialog";
 
 export default function Settings() {
   const toast = useToast();
@@ -28,6 +29,7 @@ export default function Settings() {
   const [updateInfo, setUpdateInfo] = useState<{ version: string; notes?: string; date?: string } | null>(null);
   const [updateProgress, setUpdateProgress] = useState<number>(0);
   const [updateError, setUpdateError] = useState<string>("");
+  const [showInstallConfirm, setShowInstallConfirm] = useState(false);
   // Guards against a tray event and the Settings button finishing out of order.
   const checkSeq = useRef(0);
 
@@ -87,33 +89,8 @@ export default function Settings() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isDesktop]);
 
-  const installUpdate = async () => {
+  const proceedInstall = async () => {
     if (!updateInfo) return;
-    if (updateState === "downloading" || updateState === "installing") return;
-    // Guard: check backend busy state first.
-    try {
-      const status = await desktop.invoke<{
-        analysis_running: boolean;
-        commit_running: boolean;
-        model_downloads_running: boolean;
-        model_migration_running: boolean;
-        setup_running: boolean;
-      }>("get_backend_status");
-      const busy =
-        status.analysis_running ||
-        status.commit_running ||
-        status.model_downloads_running ||
-        status.model_migration_running ||
-        status.setup_running;
-      if (busy) {
-        const ok = window.confirm(
-          "An operation is still running. Installing the update may interrupt it. Continue?"
-        );
-        if (!ok) return;
-      }
-    } catch {
-      /* backend unreachable — treat as not busy */
-    }
     setUpdateState("downloading");
     setUpdateProgress(0);
     try {
@@ -131,6 +108,35 @@ export default function Settings() {
       setUpdateError(formatUpdateError(err));
       setUpdateState("error");
     }
+  };
+
+  const installUpdate = async () => {
+    if (!updateInfo) return;
+    if (updateState === "downloading" || updateState === "installing") return;
+    // Guard: check backend busy state first; confirm in-app when busy
+    // (replaces the old window.confirm).
+    try {
+      const status = await desktop.invoke<{
+        analysis_running: boolean;
+        commit_running: boolean;
+        model_downloads_running: boolean;
+        model_migration_running: boolean;
+        setup_running: boolean;
+      }>("get_backend_status");
+      const busy =
+        status.analysis_running ||
+        status.commit_running ||
+        status.model_downloads_running ||
+        status.model_migration_running ||
+        status.setup_running;
+      if (busy) {
+        setShowInstallConfirm(true);
+        return;
+      }
+    } catch {
+      /* backend unreachable — treat as not busy */
+    }
+    await proceedInstall();
   };
 
   // Seed the editor when the query resolves with fresh config.
@@ -173,6 +179,31 @@ export default function Settings() {
           <Skeleton className="h-20" />
         </div>
         <Skeleton className="h-96" />
+      </div>
+    );
+  }
+
+  if (query.isError) {
+    return (
+      <div className="space-y-4">
+        <PageHeader
+          icon={Cpu}
+          title="Settings"
+          description="View and edit the engine configuration (saved to config.json on the backend)."
+        />
+        <div className="ui-inline-error flex flex-wrap items-center justify-between gap-2" role="alert">
+          <span>Failed to load settings: {String(query.error)}</span>
+          <button
+            type="button"
+            className="ui-btn ui-btn-secondary"
+            style={{ padding: "4px 10px" }}
+            onClick={() => {
+              void query.refetch();
+            }}
+          >
+            Retry
+          </button>
+        </div>
       </div>
     );
   }
@@ -370,6 +401,7 @@ export default function Settings() {
         </summary>
         <div className="mt-3">
           <textarea
+            aria-label="Raw config JSON"
             className="h-80 w-full rounded-md border border-border bg-bg px-3 py-2 font-mono text-xs"
             value={text}
             onChange={(e) => {
@@ -388,12 +420,39 @@ export default function Settings() {
             <button className="ui-btn ui-btn-secondary" onClick={reload}>
               <RefreshCw size={14} /> Reload
             </button>
+            <button
+              className="ui-btn ui-btn-secondary"
+              onClick={async () => {
+                try {
+                  const data = await getDiagnostics();
+                  await navigator.clipboard.writeText(JSON.stringify(data, null, 2));
+                  toast.success("Diagnostics copied - paste it into your bug report.");
+                } catch (err) {
+                  toast.error(`Could not copy diagnostics: ${String(err)}`);
+                }
+              }}
+            >
+              Copy diagnostics
+            </button>
             {dirty && (
               <span className="text-xs text-warn">Unsaved changes</span>
             )}
           </div>
         </div>
       </details>
+
+      <ConfirmDialog
+        open={showInstallConfirm}
+        title="Install update while busy?"
+        description="An operation is still running. Installing the update may interrupt it."
+        confirmLabel="Install anyway"
+        danger
+        onConfirm={() => {
+          setShowInstallConfirm(false);
+          void proceedInstall();
+        }}
+        onCancel={() => setShowInstallConfirm(false)}
+      />
     </div>
   );
 }

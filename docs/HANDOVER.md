@@ -4,12 +4,21 @@ Facts on disk, not conversation history. Read this before making changes.
 
 ## Current work
 
+- **UX reliability pipeline** on the local branch `pipeline/2026-12-06` (not pushed): a combined UX/a11y/data-safety pass from a 20-agent audit plus assistant gap checks, executed against `prd.md`/`AGENTS.md`/`DESIGN.md`. It covers commit safety and receipts, staging autosave + draft persistence, analysis run resume after a dropped socket, the front-door/recovery states, keyboard/screen-reader work (grid semantics verified via the CDP accessibility tree; NVDA ear pass still pending), window geometry persistence, diagnostics bundle, browse paging/recursive search, native folder add, commit destination picker, bulk tags, and session settings restore. Gate B handover decision is pending; nothing is pushed or merged.
 - `main` is the v2.2.6 release line. The 2026-12-06 ship run (CI documentation checker, `.doc` removal, UI accessibility essentials, collapsible sidebar) is merged to `main` via PR #45; the pipeline branch was deleted after merge. The same-day **Emil skills pilot** (PR #47: vendored pinned agent skills + root `DESIGN.md`, motion subtraction/reduced-motion coverage, duplicate-basename staging identity, capped/searchable folder browsing) merges to `main` with this documentation pass. Start navigation at `docs/README.md`.
 - Version stays **2.2.6**. The release assets were replaced with the ship-run build after installed verification; the pilot is **not** yet in the published assets (next release/replacement decision pending — see Warnings).
 - Task complete: minimal setup window, visible launch, instant sidebar navigation, keep-alive pages, resumable downloads, custom setup title bar, an in-app startup-error page, the CI documentation checker, `.doc` removal, UI accessibility essentials, the collapsible sidebar, and the Emil skills pilot. Tray Show/Quit confirmed working by the user.
 
 ## Completed
 
+- UX reliability pipeline (`pipeline/2026-12-06`, 2026-12-07, unpushed):
+  - Commit safety: structured per-file results (`assets[]` alongside legacy `results[]`), every moved file (including metadata-failed ones) in the undo batch, rollback never overwrites a recreated original (suffix-or-skip, per-record completion, retryable partials, clear consumed-batch message), per-row errors for path-less rows, already-committed rows skipped, `POST /api/commit/preview` with predicted destinations/collisions/missing sources, an always-on confirmation dialog (Cancel first), stale-source warning, CSV receipt export, and undo history per batch.
+  - Staging integrity: visible-order selection keyed on path/asset id, single-flight autosave with an honest status slot, disk-persisted draft (thumbnails excluded) restored at startup, hidden-row confirmations for delete/bulk/tag.
+  - Analysis runs: `run_id` on every event, `asset_started`, honest cancel (terminal row with kept/failed/not started), concurrent-run guard, ETA, a WebSocket replay buffer with resume by `run_id`+`after_seq` (live-drop integration test), and the run-id staging probe as fallback.
+  - Front door: setup Done/Failed states, in-place Models download polling, picker bulk add/clear, distinct error-vs-empty states, one-shot 401 refresh, persisted analysis settings/profile, filter-aware category chart, re-run failed only.
+  - Keyboard/screen readers: labelled filename controls, skip link, heading focus on navigation, focus restore after delete/undo, shortcuts help (Staging + sidebar), grid semantics with roving tabindex and Shift/Space/Page/Home/End keys, chart text alternative. CDP accessibility-tree verification passed (1 grid, 4 rows, 18 gridcells, named region, DOM/AX selection agree, Enter/Escape round-trip).
+  - Desktop/diagnostics: manual window geometry persistence in `desktop.json` (no new dependency; Rust unit-tested), silent startup update check, redacted diagnostics bundle copy, setup disk-space warning, browse `offset`/`recursive` search + Load more, native whole-folder add with recents from every add path, commit destination picker, bulk add-tag, session settings save/restore.
+  - Fixed a real engine bug the locked-file test exposed: a failed move left a half-moved copy at the destination; `_commit_move()` now removes the partial copy before re-raising.
 - Emil skills pilot (PR #47): three upstream motion skills (`review-animations`, `remove-animations`, `improve-animations` from emilkowalski/skills, MIT) vendored pinned at commit `f2a50de016` under `.opencode/skills/` with `PROVENANCE.md`; root `DESIGN.md` holds the local UI rules (ranked below `prd.md`/`AGENTS.md`, pointer in `AGENTS.md` for UI work). No new app dependencies, no library swaps.
 - Motion subtraction + correctness: page stagger and table-row/panel fade-ins deleted, entrances 200ms on the shared `--ease-out` token, progress bars animate `scaleX` (not `width`), the Analysis settings `height` animation deleted, the Staging hover thumbnail positioned via ref instead of per-mousemove state, button press feedback, tooltip skip-delay grace, `<MotionConfig reducedMotion="user">` so JS motion honours reduced-motion (CSS kill-switch unchanged and deliberately not weakened), toasts capped at 5 with oldest-non-error eviction, success/info auto-dismiss (errors persist), and an explicit z-ladder (tooltip 50 < hover preview 60 < toaster 70).
 - Staging identity data-safety fix: selection/delete/bulk key on `original_path`, falling back to a server-assigned `asset_id` for path-less rows, then filename — same-named files in different folders can no longer be edited/deleted together. CSV export/import carries an optional trailing `original_path` column; legacy 5-column CSVs import unchanged and the import route stamps each row a unique `asset_id`. Bare-name bulk matching remains server-side for older clients only.
@@ -63,32 +72,46 @@ Facts on disk, not conversation history. Read this before making changes.
 | Documentation checker | `python scripts/check_doc_links.py` | passed (32 files, 64 links, 23 CLI flags, 44 config keys); broken-link negative case exits 1 |
 | Browser break-it (ship run) | Playwright scripted checks against the backend-served build with AI ready | 14/14 passed including picker keyboard add, staging Delete/Ctrl+Z restore, and Settings typing undo; screenshots reviewed at 1440px and 960px widths |
 | Emil skills pilot gate (PR #47) | `npx tsc --noEmit`; Vitest; `npm run build`; `ruff check .`; `py_compile`; doc checker; full pytest | all passed (467 Python / 51 frontend) — code-level verification only; no recorded visual/narrow-window human pass for the pilot |
+| UX pipeline backend | `python -m pytest -q` at the final pipeline head | 496 passed, 2 skipped |
+| UX pipeline frontend | `npx tsc --noEmit`; `npm test`; `npm run build` | clean; 59 passed (12 files); build passed |
+| UX pipeline lint | `ruff check .` on changed Python | clean |
+| WS resume integration | live drop mid-run, then resume by `run_id`/`after_seq` | missed + live events replayed in seq order, no duplicates, ends at `complete` |
+| Locked-file commit | Windows share lock held on the source during commit | failed per row, no stray copy, retry succeeds after release (found + fixed a real bug) |
+| Preview race | destination created between preview and commit | commit lands suffixed; the racing file is untouched |
+| Accessibility tree | Playwright + CDP `Accessibility.getFullAXTree` on the staging grid | 1 grid, 4 rows, 18 gridcells, region named, DOM/AX selection agree (2), Enter→field→Escape→row |
+| Fresh-data-dir first run | backend with a temp `AMR_DATA_DIR`, real `%APPDATA%` untouched | default config loads, setup banner shows, staging grid renders, no console/page errors, no 960px overflow |
+| Rust shell | `cargo check`; GNU `cargo test` harness | compiles; 20 unit tests passed (incl. geometry round-trip/validation) |
 
 No automated E2E suite exists; browser checks are manual/scripted Playwright runs (the ship-run script was a throwaway, not committed). Two blank-window defects were found by installed testing and fixed before the final build: external windows need an explicit navigate after the webview is ready, and the window must be built off the main thread on Windows.
 
 ## Pending / uncommitted
 
-- No functional work pending in this document. Documentation-only updates land by pull request like everything else; the only outstanding checks are under "Waiting on the user".
-- Gated pilot follow-ups (evidence-based, not started): a Staging interaction prototype only if a future audit questions the interaction model itself; a Sonner toast swap only if the patched custom toaster proves insufficient (try on a throwaway branch first); true cursor pagination for `/api/browse` only if server-side enumeration of a pathological folder ever matters (today's `limit`/`q` bounds payload and rendering).
+- The UX reliability pipeline branch (`pipeline/2026-12-06`) is finished locally and waits for the Gate B handover decision; pushing and merging require explicit user approval. Documentation-only updates land by pull request like everything else.
+- Cross-drive commit test exists but skips on this machine (one drive); run it from a machine with two drives, or plug in an external drive, to close it.
+- Gated pilot follow-ups (evidence-based, not started): a Staging interaction prototype only if a future audit questions the interaction model itself; a Sonner toast swap only if the patched custom toaster proves insufficient (try on a throwaway branch first); cursor-based `/api/browse` enumeration only if a pathological folder still matters (it now supports `limit`/`q`/`offset`/`recursive` with a scanned-entries cap).
+- The NVDA/JAWS ear pass for the staging grid (human gate) remains open; grid semantics ship on the CDP accessibility-tree evidence with a recorded fallback.
 
 ## Waiting on the user
 
-- Clean-machine first-run setup (in-app `/setup` window) with an empty `%APPDATA%\ai-media-renamer` and no network cache.
-- Optional visual pass for the pilot: real long/unicode filenames and a many-row Staging scroll on a narrow (960px) window.
-- The next release (or asset replacement) decision: PR #47's pilot is on `main` only and not in the published v2.2.6 assets. Version stays 2.2.6 until that decision.
+- Gate B handover decision for the UX reliability pipeline (`pipeline/2026-12-06`): handover / pause / change; push and merge need explicit approval.
+- NVDA (or JAWS) ear pass in WebView2 against the staging grid acceptance list: the only thing that can override the CDP-verified grid semantics (recorded fallback: native table semantics with labelled controls).
+- Clean-machine first-run observations: the user already installed after clearing `%APPDATA%`, so real network/antivirus/WebView2 behaviour is theirs to observe; the fresh-data-dir run here used a temp `AMR_DATA_DIR` and never touched the real profile.
+- Cross-drive commit run on a machine with two drives (the test skips when there is only one).
+- The next release (or asset replacement) decision: PR #47's pilot is on `main` only and not in the published v2.2.6 assets; the UX pipeline is not even merged yet. Version stays 2.2.6 until that decision.
 
 ## Warnings and hard stops
 
 - No database, SQL migrations, cron schedules or live database exist.
 - CI needs `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; local updater key is `C:\Users\AMQB\.tauri\ai-media-renamer.key`.
 - `main` is protected by the **Protect main** ruleset: pull request required, `tests` check required.
-- Session restore returns staged assets and an asset count only — not the AI profile or settings.
+- Session restore returns staged assets, an asset count, and the saved analysis settings (the profile plus the whitelisted settings are applied by the Sessions page; older session files without settings still load).
 - Because the version stays 2.2.6, existing installs do not auto-update; users must reinstall manually.
 - Setup failures are in `cache\debug.log` and `logs\llamacpp_server.log`; the in-app page shows streamed progress events.
 - `.doc` files now skip as unsupported by design (removed 2026-12-06; there is no `.doc` extractor). Do not re-add the extension without adding extraction.
 - Sidebar collapse is session-only: the manual toggle does not persist across restarts, and auto-collapse re-applies below 1100px on each launch.
 - The published v2.2.6 release assets still contain the ship-run build; the ship run and the Emil skills pilot (PR #47) merged to `main` only (no asset replacement for the pilot), so existing installs receive the pilot changes only at the next release/replacement decision.
-- Deferred optional UI work from the ship audit (not done): in-app confirmation dialog (Settings still uses `window.confirm` for the one busy-update warning), shortcuts help popover, persisted window geometry, and splitting the `Analysis.tsx`/`Staging.tsx` monoliths. A lawyer review of the Community License is likewise optional before enforcement reliance.
+- Deferred optional work (not done): splitting the `Analysis.tsx`/`Staging.tsx` monoliths, and field-level autosave patches (whole-row patches are deliberate: payload is dieted and the transport is loopback). The in-app confirmation dialog, shortcuts help, and persisted window geometry from the ship audit are now done on `pipeline/2026-12-06`. A lawyer review of the Community License is likewise optional before enforcement reliance.
+- There is no telemetry, so "how often does a real user hit X" is an estimate from audits and tests, not measured usage; treat frequency-based priorities as accepted risk until real-user reports arrive. Diagnostics are opt-in: the user copies the redacted bundle from Settings into a bug report.
 
 ## Release checklist (docs)
 

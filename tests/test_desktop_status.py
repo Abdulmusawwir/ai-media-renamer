@@ -93,7 +93,8 @@ def test_commit_flag_cleared_on_exception(client, monkeypatch, tmp_path):
         raise RuntimeError("commit exploded")
 
     monkeypatch.setattr(engine, "ExifToolSession", lambda: _DummyExif())
-    monkeypatch.setattr(engine, "execute_commit_batch", _boom)
+    # The route calls the structured batch directly (legacy wrapper kept for CLI).
+    monkeypatch.setattr(engine, "_execute_commit_batch_structured", _boom)
 
     resp = client.post(
         "/api/commit",

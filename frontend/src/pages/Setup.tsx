@@ -84,22 +84,26 @@ export default function Setup() {
   const toast = useToast();
   const [plan, setPlan] = useState<Awaited<ReturnType<typeof getSetupPlan>> | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
-  const [phase, setPhase] = useState<"select" | "confirm" | "running">("select");
+  const [phase, setPhase] = useState<"select" | "confirm" | "running" | "done" | "failed">("select");
   const [status, setStatus] = useState<SetupStatus>(INITIAL_STATUS);
   const [busy, setBusy] = useState(false);
+  const [planError, setPlanError] = useState<string | null>(null);
+
+  const loadPlan = async () => {
+    setPlanError(null);
+    try {
+      const data = await getSetupPlan();
+      setPlan(data);
+    } catch (err) {
+      setPlanError(String(err));
+    }
+  };
 
   // Load once. useToast() returns a fresh object on every render, so depending
   // on a callback built from it would refetch in a loop.
   useEffect(() => {
     let cancelled = false;
-    getSetupPlan()
-      .then((data) => {
-        if (cancelled) return;
-        setPlan(data);
-      })
-      .catch((err) => {
-        if (!cancelled) toast.error(`Could not load the setup plan: ${String(err)}`);
-      });
+    loadPlan().catch(() => undefined); // errors surface in the inline panel
     void getSetupStatus()
       .then((next) => {
         if (!cancelled) setStatus(next);
@@ -117,7 +121,7 @@ export default function Setup() {
       void getSetupStatus()
         .then((next) => {
           setStatus(next);
-          if (!next.running) setPhase("select");
+          if (!next.running) setPhase(next.success ? "done" : "failed");
         })
         .catch(() => undefined);
     }, 1000);
@@ -156,7 +160,8 @@ export default function Setup() {
       toast.error(`Could not cancel setup: ${String(err)}`);
     } finally {
       setBusy(false);
-      setPhase("select");
+      // Phase transition happens via status polling (done/failed), so a
+      // cancelled run lands on the failure screen with Try again.
     }
   };
 
@@ -193,6 +198,21 @@ export default function Setup() {
 
       {phase === "select" && (
         <>
+          {planError && (
+            <div className="ui-inline-error flex flex-wrap items-center justify-between gap-2" role="alert">
+              <span>Could not load the setup plan: {planError}</span>
+              <button
+                type="button"
+                className="ui-btn ui-btn-secondary"
+                style={{ padding: "4px 10px" }}
+                onClick={() => {
+                  void loadPlan();
+                }}
+              >
+                Retry
+              </button>
+            </div>
+          )}
           <div className="ui-surface">
             <div className="mb-3 text-sm font-medium">What do you plan to rename?</div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -234,6 +254,9 @@ export default function Setup() {
                 : `${selected.length} selected — we will show the download plan first.`}
             </div>
             <div className="flex gap-2">
+              <button className="ui-btn ui-btn-secondary" onClick={onClose}>
+                Not now
+              </button>
               {finished && (
                 <button className="ui-btn ui-btn-secondary" onClick={onClose}>
                   Back to app
@@ -241,7 +264,7 @@ export default function Setup() {
               )}
               <button
                 className="ui-btn ui-btn-primary"
-                disabled={!selected.length}
+                disabled={!selected.length || !plan}
                 onClick={() => setPhase("confirm")}
               >
                 Review plan
@@ -301,6 +324,26 @@ export default function Setup() {
               "A text model is about 2.1 GB. "}
             Downloads use the local AI server and stay on this machine.
           </p>
+          {plan?.disk_free_bytes != null &&
+            plan.disk_free_bytes <
+              selectedNeeds.reduce(
+                (sum, need) =>
+                  sum +
+                  (need === "vision_model"
+                    ? 5.4e9
+                    : need === "text_model"
+                      ? 2.1e9
+                      : need === "llamacpp"
+                        ? 0.3e9
+                        : 0),
+                0,
+              ) && (
+              <p className="text-sm text-warn" role="alert">
+                Only {(plan.disk_free_bytes / 1e9).toFixed(1)} GB free on this drive - this
+                download needs more than that. Free up space first, or downloads will fail
+                part-way (they can resume).
+              </p>
+            )}
           <div className="flex flex-wrap justify-end gap-2">
             <button className="ui-btn ui-btn-secondary" onClick={() => setPhase("select")}>
               Change selection
@@ -356,6 +399,44 @@ export default function Setup() {
                 <FolderOpen size={14} /> Back to app
               </button>
             )}
+          </div>
+        </div>
+      )}
+
+      {phase === "done" && (
+        <div className="ui-surface space-y-3" role="status">
+          <div className="flex items-center gap-2 text-sm font-medium">
+            <Check size={16} className="text-ok" /> AI is ready
+          </div>
+          <p className="text-sm text-text-dim">
+            {status.info || status.label || "Setup completed. Your AI workspace is ready."}
+          </p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <button className="ui-btn ui-btn-secondary" onClick={() => setPhase("select")}>
+              Run setup again
+            </button>
+            <button className="ui-btn ui-btn-primary" onClick={onClose}>
+              <FolderOpen size={16} /> Back to Analysis
+            </button>
+          </div>
+        </div>
+      )}
+
+      {phase === "failed" && (
+        <div className="ui-surface space-y-3" role="alert">
+          <div className="flex items-center gap-2 text-sm font-medium">
+            <X size={16} className="text-danger" /> Setup didn’t finish
+          </div>
+          <p className="text-sm text-danger">
+            {status.error || "Setup stopped before finishing. Check cache/debug.log for details."}
+          </p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <button className="ui-btn ui-btn-secondary" onClick={() => navigate("/models")}>
+              Open Models
+            </button>
+            <button className="ui-btn ui-btn-primary" onClick={() => setPhase("select")}>
+              Try again
+            </button>
           </div>
         </div>
       )}

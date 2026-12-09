@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from engine import ALLOWED_CATEGORIES, export_staging_csv, export_staging_json, import_staging_csv
 from server import deps
 from server.main import app
+from server.routes import sessions as sessions_routes
 
 SAMPLE_ASSETS = [
     {
@@ -140,6 +141,21 @@ class TestImportStagingCsv:
         assets, _ = import_staging_csv(csv_data, ALLOWED_CATEGORIES)
         assert assets[0]["original_path"] == ""
 
+    def test_garbage_header_yields_no_assets_and_warning(self):
+        assets, warnings = import_staging_csv("not,a,valid\n1,2,3\n", ALLOWED_CATEGORIES)
+        assert assets == []
+        assert any("header" in w.lower() for w in warnings)
+
+    def test_blank_original_name_rows_are_skipped_with_warning(self):
+        csv_data = (
+            "original_name,proposed_filename,category,tags,summary\n"
+            ",blank_name,landscapes_broll,t,desc\n"
+            "real.mp4,real_one,landscapes_broll,t,desc\n"
+        )
+        assets, warnings = import_staging_csv(csv_data, ALLOWED_CATEGORIES)
+        assert [a["original_name"] for a in assets] == ["real.mp4"]
+        assert any("original_name" in w for w in warnings)
+
     def test_case_insensitive_category_normalization(self):
         csv_data = "original_name,proposed_filename,category,tags,summary\nf.mov,clip,Aerial_Drone,test,desc\n"
         assets, _ = import_staging_csv(csv_data, ALLOWED_CATEGORIES)
@@ -196,6 +212,126 @@ class TestCsvFormulaInjection:
         assert "plain.mp4" in result
         assert "normal_name" in result
         assert "'plain.mp4" not in result
+
+
+class TestStagingDraftAndPayload:
+    """PUT /api/staging merge-preserves thumbnails; draft file persists
+    staging (without base64) across a backend restart."""
+
+    ROW = {
+        "original_path": "D:\\a\\clip.mp4",
+        "original_name": "clip.mp4",
+        "staged_name": "one",
+        "category": "clips",
+        "tags": [],
+        "base64_data": "AAAA",
+    }
+
+    def test_put_preserves_thumbnails_when_client_strips_them(self, tmp_path, monkeypatch):
+        import copy as _copy
+
+        from server import deps as _deps
+
+        monkeypatch.setattr(_deps, "DRAFT_FILE", tmp_path / "staging-draft.json")
+        previous = _copy.deepcopy(_deps.ACTIVE_STAGING)
+        try:
+            client = TestClient(app)
+            assert client.put("/api/staging", json=[self.ROW]).status_code == 200
+            stripped = {k: v for k, v in self.ROW.items() if k != "base64_data"}
+            assert client.put("/api/staging", json=[stripped]).status_code == 200
+            # Default GET strips thumbnails (slim payload); opt-in returns them.
+            plain = client.get("/api/staging").json()["assets"]
+            assert plain[0]["base64_data"] == ""
+            staged = client.get(
+                "/api/staging", params={"include_thumbs": "true"}
+            ).json()["assets"]
+            assert staged[0]["base64_data"] == "AAAA"
+        finally:
+            _deps.set_active_staging(previous)
+
+    def test_draft_roundtrip_excludes_base64(self, tmp_path, monkeypatch):
+        import copy as _copy
+
+        from server import deps as _deps
+
+        monkeypatch.setattr(_deps, "DRAFT_FILE", tmp_path / "staging-draft.json")
+        previous = _copy.deepcopy(_deps.ACTIVE_STAGING)
+        try:
+            _deps.set_active_staging([dict(self.ROW)])
+            _deps.write_staging_draft()
+            _deps.set_active_staging([])
+            assert _deps.load_staging_draft() == 1
+            loaded = _deps.get_active_staging()
+            assert loaded[0]["original_name"] == "clip.mp4"
+            assert "base64_data" not in loaded[0]
+        finally:
+            _deps.set_active_staging(previous)
+
+
+class TestDiagnosticsAndThumbnail:
+    def test_diagnostics_bundle_has_no_raw_data_dir(self):
+        import engine as _engine
+
+        resp = TestClient(app).get("/api/diagnostics")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["version"] == _engine.VERSION
+        assert isinstance(body["disk_free_bytes"], int)
+        assert str(_engine.USER_DATA_DIR) not in json.dumps(body)
+        assert "config" in body and "environment" in body
+
+    def test_setup_plan_reports_disk_free(self):
+        resp = TestClient(app).get("/api/setup/plan")
+        assert resp.status_code == 200
+        assert isinstance(resp.json()["disk_free_bytes"], int)
+
+    def test_thumbnail_regenerates_for_image(self, tmp_path, monkeypatch):
+        import engine as _engine
+
+        monkeypatch.setattr(
+            _engine, "process_image_to_base64", lambda p: "data:image/jpeg;base64,zz"
+        )
+        img = tmp_path / "pic.jpg"
+        img.write_bytes(b"x")
+        resp = TestClient(app).post("/api/assets/thumbnail", json={"path": str(img)})
+        assert resp.status_code == 200
+        assert resp.json()["base64_data"].startswith("data:image")
+
+    def test_thumbnail_missing_file_404(self, tmp_path):
+        resp = TestClient(app).post(
+            "/api/assets/thumbnail", json={"path": str(tmp_path / "nope.jpg")}
+        )
+        assert resp.status_code == 404
+
+
+class TestSessionSettingsRoundtrip:
+    def test_save_then_load_returns_settings(self, tmp_path, monkeypatch):
+        import copy as _copy
+        from pathlib import Path as _Path
+
+        import engine as _engine
+
+        monkeypatch.setattr(_engine, "SESSION_DIR", tmp_path)
+        monkeypatch.setattr(sessions_routes, "SESSION_DIR", tmp_path)
+        previous = _copy.deepcopy(deps.ACTIVE_STAGING)
+        try:
+            client = TestClient(app)
+            real_file = tmp_path / "clip.mp4"
+            real_file.write_bytes(b"x")
+            row = {**TestStagingDraftAndPayload.ROW, "original_path": str(real_file)}
+            assert client.put("/api/staging", json=[row]).status_code == 200
+            saved = client.post(
+                "/api/sessions",
+                json={"settings": {"case_style": "kebab-case", "profile": "cinematography"}},
+            )
+            assert saved.status_code == 200
+            filename = _Path(saved.json()["path"]).name
+            loaded = client.get(f"/api/sessions/{filename}").json()
+            assert loaded["asset_count"] == 1
+            assert loaded["settings"]["case_style"] == "kebab-case"
+            assert loaded["settings"]["profile"] == "cinematography"
+        finally:
+            deps.set_active_staging(previous)
 
 
 class TestBulkEditRoute:
@@ -279,7 +415,42 @@ class TestBulkEditRoute:
         finally:
             deps.set_active_staging(previous)
 
-    def test_bare_name_still_matches_for_older_clients(self):
+    def test_headers_only_import_does_not_wipe_staging(self):
+        previous = copy.deepcopy(deps.ACTIVE_STAGING)
+        try:
+            client = TestClient(app)
+            keep = {**self.ASSETS[0]}
+            assert client.put("/api/staging", json=[keep]).status_code == 200
+            resp = client.post(
+                "/api/staging/import",
+                json={"csv": "original_name,proposed_filename,category,tags,summary\n"},
+            )
+            assert resp.status_code == 400
+            staged = client.get("/api/staging").json()["assets"]
+            assert [a["original_name"] for a in staged] == ["clip.mp4"]
+        finally:
+            deps.set_active_staging(previous)
+
+    def test_bare_name_does_not_match_pathed_rows(self):
+        # The frontend sends path/id keys only; a bare basename must never
+        # hit pathed duplicates (that was the original duplicate bug).
         body, staged = self._run_bulk(["clip.mp4"])
+        assert body["applied"] == 0
+        assert all(a["category"] == "uncategorized" for a in staged)
+
+    def test_bare_name_still_matches_legacy_pathless_rows(self):
+        assets = [
+            {"original_path": "", "original_name": "clip.mp4", "staged_name": "one",
+             "category": "uncategorized", "tags": []},
+            {"original_path": "", "original_name": "clip.mp4", "staged_name": "two",
+             "category": "uncategorized", "tags": []},
+        ]
+        body, staged = self._run_bulk(["clip.mp4"], assets)
         assert body["applied"] == 2
         assert all(a["category"] == "landscapes_broll" for a in staged)
+
+    def test_path_matching_is_case_insensitive(self):
+        body, staged = self._run_bulk(["d:\\A\\CLIP.MP4"])
+        assert body["applied"] == 1
+        categories = {a["original_path"]: a["category"] for a in staged}
+        assert categories["D:\\a\\clip.mp4"] == "landscapes_broll"

@@ -16,6 +16,7 @@ import asyncio
 import logging
 import os
 import threading
+import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
@@ -86,8 +87,13 @@ def _build_asset(path: Path, ai_data: dict, is_text: bool, kind: str, preview: s
     safe_name = engine.sanitize_name(ai_data.get("new_filename") or path.stem)
     category, _fallback = engine.validate_category(ai_data.get("suggested_category"))
     staged_name = safe_name
+    try:
+        source_mtime = path.stat().st_mtime
+    except OSError:
+        source_mtime = None
     return {
         "original_path": str(path),
+        "source_mtime": source_mtime,
         "original_name": path.name,
         "staged_name": staged_name,
         "category": category,
@@ -99,6 +105,18 @@ def _build_asset(path: Path, ai_data: dict, is_text: bool, kind: str, preview: s
         "audio_transcription": preview if (is_text and kind == "audio") else "",
         "commit_status": "pending",
     }
+
+
+def _strip_base64_data(value):
+    """Copy an event without thumbnail payloads (asset / complete staged)."""
+    if isinstance(value, dict):
+        return {
+            key: ("" if key == "base64_data" else _strip_base64_data(item))
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_strip_base64_data(item) for item in value]
+    return value
 
 
 def run_analysis(
@@ -114,6 +132,7 @@ def run_analysis(
     ``cancel_event`` (optional) aborts the run when set.
     """
     deps.set_analysis_running(True)
+    run_errors: list[dict] = []
     try:
         if profile:
             engine.set_active_profile(profile)
@@ -124,20 +143,53 @@ def run_analysis(
 
         staging: list[dict] = []
         total = len(files)
+        cancelled = False
+        run_id = uuid.uuid4().hex
+        run_errors: list[dict] = []
+        deps.set_run_state(
+            {"id": run_id, "status": "running", "processed": 0, "total": total, "errors": []}
+        )
+        deps.reset_run_events()
 
         def emit(event: dict) -> None:
-            if send_cb is not None:
-                send_cb(event)
+            # Every event of this run carries run_id + a monotonic seq
+            # (additive) so a client recovering after a drop can replay
+            # missed events by run_id/after_seq. Buffered (and live-sent)
+            # copies strip base64 thumbnails - cards do not need them and
+            # the buffer stays small; staging persists server-side. The
+            # route lock keeps append order == send order when a resume
+            # attaches mid-run; with no explicit callback (POST runs) a
+            # resumed subscriber's sender receives live events too.
+            event = _strip_base64_data({**event, "run_id": run_id})
+            with deps.run_event_route_lock():
+                stored = deps.append_run_event(event)
+                # Prefer the CURRENT subscriber's sender (a resumed socket
+                # may live on a different event loop than the starter's);
+                # fall back to this run's own callback. A dead sender must
+                # never kill the run - the event stays buffered for resume.
+                callback = deps.get_run_subscriber_send() or send_cb
+                if callback is not None:
+                    try:
+                        callback(stored)
+                    except Exception:
+                        pass
+
+        def note_error(name: str, error: str, index: int) -> None:
+            run_errors.append({"name": name, "error": error})
+            deps.update_run_state(processed=index, errors=list(run_errors))
+
+        emit(make_event("run_started", total=total))
 
         # Upfront check: if the local AI server is not running, fail fast with a
         # clear error instead of silently erroring on every file.
         if not engine._llamacpp_server_running():
-            emit(make_event("error", detail=(
+            detail = (
                 "The llama.cpp server is not running on "
                 f"{engine._llamacpp_host_port()[0]}:{engine._llamacpp_host_port()[1]}. "
-                "Run the setup wizard (python bootstrap.py) or start llama-server manually."
-            )))
-            emit(make_event("complete", staged=[], count=0))
+                "AI isn't set up yet - open AI setup from the banner at the top of the app."
+            )
+            deps.update_run_state(status="failed", errors=[{"name": "", "error": detail}])
+            emit(make_event("error", detail=detail))
             return staging
 
         emit(make_event("extraction_progress", processed=0, total=total))
@@ -150,7 +202,7 @@ def run_analysis(
 
         for idx, raw in enumerate(files, 1):
             if cancel_event is not None and cancel_event.is_set():
-                emit(make_event("cancelled"))
+                cancelled = True
                 break
 
             path = _resolve_input_path(raw)
@@ -172,13 +224,16 @@ def run_analysis(
                     index=idx,
                     total=total,
                 ))
+                note_error(path.name, f"file not found: {path}", idx)
                 continue
 
             kind, is_text = _classify(path)
+            emit(make_event("asset_started", name=path.name, path=str(path), index=idx, total=total, kind=kind))
             try:
                 preview = _extract(path, kind)
             except Exception as exc:  # extraction can fail (missing ffmpeg etc.)
                 emit(make_event("asset_error", name=path.name, path=str(path), error=str(exc), index=idx, total=total))
+                note_error(path.name, str(exc), idx)
                 continue
 
             if not preview:
@@ -186,6 +241,7 @@ def run_analysis(
                     "asset_error", name=path.name, path=str(path),
                     error="extraction failed", index=idx, total=total,
                 ))
+                note_error(path.name, "extraction failed", idx)
                 continue
 
             # Text assets (documents/spreadsheets/audio) are analyzed with their own
@@ -202,11 +258,13 @@ def run_analysis(
                         emit(make_event(
                             "asset_error", name=path.name, path=str(path), error=str(detail), index=idx, total=total,
                         ))
+                        note_error(path.name, str(detail), idx)
                         continue
                     # Build inside the scope so category validation uses this profile.
                     asset = _build_asset(path, ai.get("data", {}), is_text, kind, preview)
             except Exception as exc:
                 emit(make_event("asset_error", name=path.name, path=str(path), error=str(exc), index=idx, total=total))
+                note_error(path.name, str(exc), idx)
                 continue
 
             asset["profile"] = asset_profile
@@ -226,11 +284,36 @@ def run_analysis(
                 asset["staged_name"] = rendered
 
             staging.append(asset)
+            # Publish per asset so a dropped socket can recover this run's
+            # partial staging by run_id probe (disconnect no longer cancels).
+            deps.set_active_staging(staging)
+            deps.update_run_state(processed=idx)
             emit(make_event("asset_analyzed", asset=asset, index=idx, total=total))
 
-        emit(make_event("complete", staged=staging, count=len(staging)))
         deps.set_active_staging(staging)
+        if staging:
+            # Persist the finished/cancelled run's results immediately so a
+            # backend crash after analysis does not lose reviewed work
+            # before the user's first edit-save.
+            deps.write_staging_draft(staging)
+        if cancelled:
+            # Terminal state + draft persistence happen BEFORE the cancelled
+            # event (state first, event second, as on the complete path):
+            # a client probing GET /staging on receipt sees the terminal
+            # state, and the still-running flag clears right after this
+            # emit instead of after a draft fsync.
+            deps.update_run_state(status="cancelled", processed=len(staging))
+            emit(make_event("cancelled", kept=len(staging), total=total))
+            return staging
+        deps.update_run_state(status="complete", processed=total)
+        emit(make_event("complete", staged=staging, count=len(staging), failed=len(run_errors)))
         return staging
+    except Exception as exc:
+        deps.update_run_state(
+            status="failed",
+            errors=[*run_errors, {"name": "", "error": str(exc)}],
+        )
+        raise
     finally:
         deps.set_analysis_running(False)
 
@@ -244,8 +327,11 @@ def post_analyze(req: AnalyzeRequest) -> dict:
     """
     if not req.files:
         return {"accepted": False, "detail": "no files provided"}
+    if deps.analysis_running():
+        return {"accepted": False, "detail": "analysis already running"}
 
     cancel_event = deps.reset_cancel_event()
+    deps.set_analysis_running(True)
 
     def _worker() -> None:
         try:
@@ -257,6 +343,14 @@ def post_analyze(req: AnalyzeRequest) -> dict:
     thread = threading.Thread(target=_worker, daemon=True)
     thread.start()
     return {"accepted": True, "files": len(req.files)}
+
+
+@router.post("/analyze/cancel", dependencies=[Depends(deps.require_auth)])
+def cancel_analysis() -> dict:
+    """Stop the current run after the in-flight file finishes (HTTP path for
+    clients whose WebSocket dropped)."""
+    deps.get_cancel_event().set()
+    return {"cancelled": True}
 
 
 @router.websocket("/analyze/stream")
@@ -275,12 +369,20 @@ async def ws_analyze(websocket: WebSocket) -> None:
             await websocket.close(code=1008)
             return
     await manager.connect(websocket)
-    cancel_event = deps.reset_cancel_event()
+    cancel_event = deps.get_cancel_event()
     loop = asyncio.get_running_loop()
 
     def _send(event: dict) -> None:
+        # Always route to the CURRENT run subscriber: after a drop + resume
+        # that is the new socket, not the one the worker thread started with.
+        target = deps.get_run_subscriber() or websocket
         asyncio.run_coroutine_threadsafe(
-            manager.send_personal_json(event, websocket), loop
+            manager.send_personal_json(event, target), loop
+        )
+
+    def _schedule(event: dict, target) -> asyncio.Future:
+        return asyncio.run_coroutine_threadsafe(
+            manager.send_personal_json(event, target), loop
         )
 
     analysis_thread: threading.Thread | None = None
@@ -292,6 +394,54 @@ async def ws_analyze(websocket: WebSocket) -> None:
                 cancel_event.set()
                 continue
 
+            if data.get("action") == "resume":
+                # Reattach to the existing run instead of starting a second
+                # one: replay buffered events after the client's last seq,
+                # then route live events to this socket. Scheduling the
+                # replay under the route lock prevents a live event from
+                # interleaving ahead of the replayed ones.
+                run_id = str(data.get("run_id") or "")
+                try:
+                    after_seq = max(0, int(data.get("after_seq") or 0))
+                except (TypeError, ValueError):
+                    after_seq = 0
+                replay_futures: list[asyncio.Future] = []
+                with deps.run_event_route_lock():
+                    state = deps.get_run_state() or {}
+                    if not run_id or state.get("id") != run_id:
+                        replay_futures.append(
+                            _schedule(
+                                {
+                                    "type": "resync_required",
+                                    "run_id": run_id,
+                                    "latest_seq": 0,
+                                    "run_status": "missing",
+                                },
+                                websocket,
+                            )
+                        )
+                    else:
+                        events, _earliest, latest, gap = deps.get_run_replay(
+                            run_id, after_seq
+                        )
+                        deps.set_run_subscriber(websocket, _send)
+                        if gap:
+                            replay_futures.append(
+                                _schedule(
+                                    {
+                                        "type": "resync_required",
+                                        "run_id": run_id,
+                                        "latest_seq": latest,
+                                        "run_status": state.get("status", "running"),
+                                    },
+                                    websocket,
+                                )
+                            )
+                        replay_futures.extend(_schedule(event, websocket) for event in events)
+                for future in replay_futures:
+                    await asyncio.wrap_future(future)
+                continue
+
             files = data.get("files", [])
             profile = data.get("profile")
             settings = data.get("settings", {})
@@ -300,6 +450,14 @@ async def ws_analyze(websocket: WebSocket) -> None:
                     make_event("error", detail="no files provided"), websocket
                 )
                 continue
+            if deps.analysis_running():
+                await manager.send_personal_json(
+                    make_event("error", detail="analysis already running"), websocket
+                )
+                continue
+            cancel_event = deps.reset_cancel_event()
+            deps.set_analysis_running(True)
+            deps.set_run_subscriber(websocket, _send)
 
             # Run the (blocking) engine pipeline on a worker thread so this
             # async loop stays free to receive a possible cancel message.
@@ -308,13 +466,33 @@ async def ws_analyze(websocket: WebSocket) -> None:
             ) -> None:
                 try:
                     run_analysis(files, profile, settings, _send, cancel_event)
+                except Exception as exc:
+                    # Never leave the client waiting on a dead thread: run_analysis
+                    # already marked run_state failed, now tell the socket too.
+                    # Buffer the error as well so a resumed client replays it.
+                    try:
+                        state = deps.get_run_state() or {}
+                        event = deps.append_run_event(
+                            {
+                                **make_event("error", detail=f"analysis failed: {exc}"),
+                                "run_id": state.get("id"),
+                            }
+                        )
+                        (deps.get_run_subscriber_send() or _send)(event)
+                    except Exception:
+                        pass
                 finally:
                     deps.set_analysis_running(False)
 
             analysis_thread = threading.Thread(target=_run_thread, daemon=True)
             analysis_thread.start()
     except WebSocketDisconnect:
+        # A dropped socket no longer cancels the run: analysis continues on
+        # this machine and publishes staging per asset, and the client
+        # recovers by matching run_state.run.id (see GET /staging). Explicit
+        # Cancel (WS action or POST /api/analyze/cancel) is the only cancel.
+        deps.clear_run_subscriber(websocket)
         manager.disconnect(websocket)
-        cancel_event.set()
     except Exception:
+        deps.clear_run_subscriber(websocket)
         manager.disconnect(websocket)
