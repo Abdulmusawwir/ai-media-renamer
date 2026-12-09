@@ -383,6 +383,28 @@ def test_commit_with_explicit_target_dir(client, tmp_path: Path):
     assert not clip.exists()
 
 
+def test_rollback_errors_hide_raw_exception_text(client, tmp_path: Path, monkeypatch):
+    """The rollback result is API-visible: exception detail must stay in the log."""
+    a_dir = tmp_path / "a"
+    clip = _file(a_dir / "clip.mp4")
+    assert client.post(
+        "/api/commit",
+        json={"assets": [_asset(clip, "clip_two")], "sort_folders": False, "skip_metadata": True},
+    ).json()["committed"] == 1
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("SECRET internal detail")
+
+    monkeypatch.setattr(engine.shutil, "move", boom)
+    res = client.post("/api/rollback")
+    body = res.json()
+    assert body["ok"] is False
+    assert body["failed"] == 1
+    joined = " ".join(body["errors"])
+    assert "RuntimeError" in joined
+    assert "SECRET" not in joined
+
+
 def test_commit_after_preview_race_lands_suffixed(client, tmp_path: Path):
     """A file created between preview and commit must not be overwritten."""
     a_dir = tmp_path / "a"
