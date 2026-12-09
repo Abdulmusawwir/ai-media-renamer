@@ -53,6 +53,13 @@ Current architectural and UI rules. These are facts for the next session, not su
 - Autosave sends whole-row patches, not field-level diffs: the payload is already dieted (thumbnails stripped) and the transport is local loopback, so field-level patching would add merge complexity for no measurable gain. Revisit only if a remote/LAN deployment makes payload size matter.
 - Staging grid semantics ship on the CDP accessibility-tree evidence (one grid, named rows, selected states, Enter/Escape round-trip) with the NVDA ear pass still a human gate; if that pass fails, the recorded fallback is native table semantics with labelled controls.
 
+## Security triage (2026-12-09)
+
+- Code scanning alerts are triaged by category, never bulk-dismissed silently. Path-injection alerts on commit/staging/browse/analysis are dismissed "won't fix" with a threat-model comment: this is a local single-user file manager operating on paths the authenticated user chose (no privilege boundary). Session-file alerts are dismissed as false positives citing the existing traversal/symlink guards and their tests.
+- Two alert classes were fixed for real instead: the thumbnail endpoint now only serves files already in staging (it was a read-any-file oracle), and commit/rollback route errors return a generic message with the exception type while the detail goes to the app log (stack-trace exposure).
+- Command-line-injection alerts: subprocess runs with `shell=False`, a fixed executable and list arguments, so the tainted value is only a path argument; dismissed "won't fix" with that reasoning, to be revisited if the executable ever becomes configurable.
+- Dependency alerts: `npm audit fix` in `frontend/` addressed the in-range npm issues; the remainder need major upgrades (vite 5→6, vitest 2→3, react-router 6→7) and are scheduled as a separate upgrade task instead of being forced into a security branch. Rust: `cookie` bumped to 0.18.3; `glib` stays 0.18.5 because Tauri's GTK stack pins it (Linux-only path; the advisory fix needs a gtk-rs 0.20 major).
+
 ## Repository and release
 
 - `main` is protected by the GitHub ruleset **Protect main**: changes arrive by pull request and the `tests` check must pass.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import uuid
 from collections import OrderedDict
@@ -14,6 +15,7 @@ from server import deps
 from server.schemas import CommitPreviewRequest, CommitRequest, RollbackRequest
 
 router = APIRouter(prefix="/api", tags=["commit"])
+logger = logging.getLogger(__name__)
 
 _XMP_TAGS = ["XMP-dc:Title", "XMP-dc:Description", "Microsoft:Category", "XMP-dc:Subject"]
 _VIDEO_TAGS = [
@@ -284,7 +286,11 @@ def commit(req: CommitRequest) -> dict:
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"commit failed: {exc}")
+        logger.exception("commit failed")
+        raise HTTPException(
+            status_code=500,
+            detail=f"commit failed ({type(exc).__name__}) - details are in the app log",
+        ) from exc
     finally:
         deps.set_commit_running(False)
         if exif is not None:
@@ -388,7 +394,13 @@ def rollback(req: RollbackRequest | None = None) -> dict:
         batch_id = req.batch_id if req else None
         result = engine.rollback_last_batch(batch_id=batch_id)
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"rollback failed: {exc}")
+        # Keep the detail in the log: raw exception text can leak paths and
+        # internals over the API (CodeQL py/stack-trace-exposure).
+        logger.exception("rollback failed")
+        raise HTTPException(
+            status_code=500,
+            detail=f"rollback failed ({type(exc).__name__}) - details are in the app log",
+        ) from exc
     restored_paths = {
         os.path.normcase(str(p)) for p in (result.get("restored_paths") or [])
     }

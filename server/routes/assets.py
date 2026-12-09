@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -11,6 +12,28 @@ from server import deps
 from server.schemas import ThumbnailRequest
 
 router = APIRouter(prefix="/api", tags=["assets"])
+
+
+def _normalised(path: str | Path) -> str:
+    """Case-normalised absolute path for identity comparisons (Windows-safe)."""
+    try:
+        return os.path.normcase(str(Path(path).resolve()))
+    except OSError:
+        return os.path.normcase(str(path))
+
+
+def _staged_row(path: str) -> dict | None:
+    """The staging row whose ``original_path`` matches ``path``, if any.
+
+    The request path is used only as a lookup key: callers must take the
+    filesystem path from the returned row (server-owned state), never from
+    the request itself.
+    """
+    wanted = _normalised(path)
+    for row in deps.get_active_staging():
+        if row.get("original_path") and _normalised(row["original_path"]) == wanted:
+            return row
+    return None
 
 
 @router.get("/assets", dependencies=[Depends(deps.require_auth)])
@@ -24,9 +47,23 @@ def post_thumbnail(req: ThumbnailRequest) -> dict:
     """Regenerate a preview thumbnail for a staged file (e.g. after a
     backend restart dropped the cached base64 thumbnails from drafts).
     Returns an empty preview for document/audio kinds, which have none.
+
+    Only files already in staging are accepted: the endpoint exists for the
+    Staging page's hover previews, so serving arbitrary local files would be
+    an unnecessary read-any-file surface (CodeQL py/path-injection on the
+    unrestricted version was a fair warning).
     """
-    path = Path(req.path or "")
-    if not req.path or not path.exists() or not path.is_file():
+    if not req.path:
+        raise HTTPException(status_code=404, detail="file not found")
+    row = _staged_row(req.path)
+    if row is None:
+        raise HTTPException(
+            status_code=403, detail="thumbnails are only served for files in staging"
+        )
+    # The request path only selected the row; the filesystem path below is
+    # the server-owned staging value.
+    path = Path(row["original_path"])
+    if not path.exists() or not path.is_file():
         raise HTTPException(status_code=404, detail="file not found")
     kind = engine.asset_kind(path)
     try:
