@@ -5,6 +5,13 @@
 // dev` the /api/* paths are proxied to the backend (see vite.config.ts), so the
 // empty default "just works" against `uvicorn server.main:app --port 8000`.
 
+import type { components } from "./schema";
+
+// Generated from the backend's OpenAPI schema (see frontend/openapi.json).
+// After changing a server model: `python scripts/export_openapi.py` at the
+// repo root, then `npm run gen:api` here.
+export type BrowseResponse = components["schemas"]["BrowseResponse"];
+
 const RAW_BASE = (import.meta.env.VITE_API_BASE ?? "").trim();
 export const API_BASE = RAW_BASE === "" ? "" : RAW_BASE.replace(/\/$/, "");
 
@@ -179,20 +186,9 @@ export interface BrowseEntry {
   size?: number;
 }
 
-export interface BrowseResponse {
-  path: string;
-  parent: string | null;
-  drives?: string[];
-  folders: BrowseEntry[];
-  files: BrowseEntry[];
-  /** Matching counts before any server-side `limit` (absent on older APIs). */
-  total_folders?: number;
-  total_files?: number;
-  /** True when `limit` cut the lists short — use `q` to search the rest. */
-  truncated?: boolean;
-  /** True when a recursive search hit the scanned-entries cap. */
-  scanned_capped?: boolean;
-}
+// BrowseResponse is generated (see the alias at the top of this file). The
+// hand-written BrowseEntry stays a structural view type so folder and file
+// entries can share it where only name/path are read.
 
 // ---------------------------------------------------------------------------
 // REST endpoints
