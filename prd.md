@@ -137,7 +137,7 @@ Processes bulk deliveries from multiple shooters. Needs to enforce consistent na
 ### Stack
 | Layer | Technology | Rationale |
 |---|---|---|
-| **Frontend / UI** | React 18 + Vite + TypeScript + Tailwind | Editable staging matrix, live WebSocket progress, SPA routing |
+| **Frontend / UI** | React 19 + Vite + TypeScript + Tailwind | Editable staging matrix, live WebSocket progress, SPA routing |
 | **Backend** | FastAPI + uvicorn (Python 3.10+) | REST routes + WebSocket analysis streaming; no engine logic duplicated |
 | **AI Model / Runtime** | llama.cpp only (`llama-server`, OpenAI-compatible API) | Fully local vision/text models; vision requires the `mmproj` projector. Multiple prompt profiles with per-type auto-routing |
 | **Metadata Engine** | ExifTool 12+ | Industry standard for cross-format metadata; `-stay_open` mode for persistent subprocess performance |

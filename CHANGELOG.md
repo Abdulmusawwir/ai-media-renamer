@@ -4,6 +4,10 @@
 
 > Note (2026-12-06): the fixes below shipped in the v2.2.6 asset replacements (Nov–Dec 2026) and are kept here for traceability; the version number intentionally stayed at 2.2.6. The **Emil skills pilot** entries at the top of the list below are newer: they are on `main` via PR #47 and are **not** yet in the published v2.2.6 assets (next release/replacement decision pending), still at version 2.2.6. The **UX reliability pipeline** section below is newer still and lives on the local `pipeline/2026-12-06` branch, not yet merged or released.
 
+### Modernization
+- **React 19:** `react`/`react-dom` upgraded to 19.3 (with the React 19 type packages). One `Tooltip` `cloneElement` typing fix and two fake-timer tests wrapped in `act`; all 59 frontend tests, the type check, the production build and the browser journey pass.
+- **Committed browser E2E check:** the repeated throwaway Playwright journeys are now `tests/test_e2e_browser.py` (opt-in with `AMR_E2E=1`): fresh temp data dir, staging grid accessibility tree, keyboard selection, edit/Escape round-trip, and the 960px overflow check.
+
 ### Security triage
 - **Thumbnail endpoint hardened:** `/api/assets/thumbnail` now only reads files already in staging instead of any local path (it existed for Staging hover previews, so the wider access was unnecessary).
 - **Commit/rollback errors no longer echo raw exception text** to the API client; the detail is logged and the response carries the exception type only.

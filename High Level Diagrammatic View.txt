@@ -12,7 +12,7 @@ AI Media Renamer v2.2.6 - high-level architecture
         |
         +-- Serves the built React SPA and the REST/WS API
 
-[ Client layer ]  React 18 + TypeScript + Vite (frontend/src/pages/)
+[ Client layer ]  React 19 + TypeScript + Vite (frontend/src/pages/)
         |
         +-- Analysis, Staging, Commit & Export, Sessions, Settings, Models
         +-- REST with optional bearer token (AMR_AUTH_ENABLED=1) + WS /api/analyze/stream?token=
