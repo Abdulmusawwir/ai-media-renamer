@@ -73,6 +73,20 @@ stricter than the skills' gentler-opacity approach. Do not regress it.
     row heights, stable scrollbar gutters). Prove layout fixes with a
     before/after recording on a narrow window, not by feel.
 
+## Recovery and destructive actions
+
+16. **Destructive or irreversible actions confirm first**, with the
+    concrete scope (count, destinations, collisions) in the dialog and
+    Cancel focused first. Rows hidden by a filter get an explicit
+    "all vs visible only" choice, never a silent guess.
+17. **Never silently restart work to recover from a drop.** Reattach to
+    the existing run (run id + last event sequence) and show what is
+    happening ("reconnecting to catch up…"); if history expired, sync the
+    authoritative server state instead of guessing from local state.
+18. **Long-running work stays honest when it stops:** a terminal row
+    states kept / failed / not started, and a cancel button disables with
+    the reason ("stopping after this file") instead of pretending.
+
 ## When in doubt
 
 Run the vendored skills as read-only audits first

@@ -45,6 +45,14 @@ Current architectural and UI rules. These are facts for the next session, not su
 - Staged-row identity is `original_path || asset_id || original_name` everywhere selection, delete/undo capture, and bulk edit need it (`Staging.tsx`, `POST /api/staging/bulk`): same-named files in different folders are distinct rows. CSV export carries an optional trailing `original_path` column; the import route stamps path-less rows with a unique `asset_id`. Bare-name bulk matching exists server-side only as a legacy fallback.
 - Long lists are capped, not rendered whole: DOM rendering caps at 500 rows/cards with explicit expand controls (folder picker, Analysis selected files/results), virtualized Staging rows stay single-line or measured, and `GET /api/browse` supports optional `limit`/`q` with additive `total_*`/`truncated` fields (no-limit callers unchanged). Long names middle-truncate end-preserving (`middleTruncate()`) with the full text available on hover/`title`.
 
+## UX pipeline (2026-12-06/07, branch `pipeline/2026-12-06`)
+
+- Disconnect recovery is layered: the socket first resumes by `run_id` + last `seq` (the server keeps a capped, thumbnail-stripped replay buffer of the current run and routes live events to the current subscriber), and only when resumes fail does the client fall back to probing `GET /staging` by run id. The original D3 decision (probe, not replay) was revisited at the user's request; the probe remains the safety net, and a resume never re-sends the file list (that would start a second run).
+- Terminal run state and the staging draft are written *before* the terminal event (`complete`/`cancelled`) is emitted, so a client that probes on receipt always sees the final state and the busy flag clears immediately after the event.
+- Window geometry is persisted manually in the shell's `desktop.json` (size/position/maximized, sanity-checked on restore, throttled while dragging, forced on close/hide/destroy) instead of adding a Tauri window-state plugin: no new dependency, and the file already exists for `close_to_tray`.
+- Autosave sends whole-row patches, not field-level diffs: the payload is already dieted (thumbnails stripped) and the transport is local loopback, so field-level patching would add merge complexity for no measurable gain. Revisit only if a remote/LAN deployment makes payload size matter.
+- Staging grid semantics ship on the CDP accessibility-tree evidence (one grid, named rows, selected states, Enter/Escape round-trip) with the NVDA ear pass still a human gate; if that pass fails, the recorded fallback is native table semantics with labelled controls.
+
 ## Repository and release
 
 - `main` is protected by the GitHub ruleset **Protect main**: changes arrive by pull request and the `tests` check must pass.
