@@ -3016,9 +3016,15 @@ def rollback_last_batch(batch_id: str | None = None) -> dict[str, Any]:
     if any(rec.get("injected_tags") for rec in pending):
         try:
             exif = ExifToolSession()
-        except RuntimeError as exc:
+        except RuntimeError:
+            # Never return exception text to the API client (it may carry
+            # paths/internals); the detail goes to the log instead.
+            logging.getLogger("video_renamer").exception(
+                "rollback: ExifTool could not be started"
+            )
             return {"ok": False, "restored": 0, "failed": len(pending),
-                    "errors": [str(exc)], "batch_id": batch_id}
+                    "errors": ["Could not start ExifTool to strip metadata - details are in the app log."],
+                    "batch_id": batch_id}
 
     def _persist() -> None:
         if failed == 0 and all(rec.get("completed") for rec in records):
@@ -3072,7 +3078,13 @@ def rollback_last_batch(batch_id: str | None = None) -> dict[str, Any]:
                     errors.append(f"File not found: {new}")
             except Exception as e:
                 failed += 1
-                errors.append(f"{orig.name}: {e}")
+                # The API returns this list: keep exception text out of it.
+                logging.getLogger("video_renamer").exception(
+                    "rollback failed for %s", orig
+                )
+                errors.append(
+                    f"{orig.name}: rollback failed ({type(e).__name__}) - details are in the app log"
+                )
     finally:
         if exif is not None:
             try:
