@@ -7,7 +7,7 @@
 ### Security triage
 - **Thumbnail endpoint hardened:** `/api/assets/thumbnail` now only reads files already in staging instead of any local path (it existed for Staging hover previews, so the wider access was unnecessary).
 - **Commit/rollback errors no longer echo raw exception text** to the API client; the detail is logged and the response carries the exception type only.
-- **Dependency updates:** in-range npm advisories fixed in `frontend/` and `cookie` bumped in the Rust lockfile; remaining advisories need major upgrades and are tracked as a separate task.
+- **Dependency updates:** `frontend/` upgraded to vite 6.4.6, vitest 5.1.2, react-router-dom 7.18.7 and @vitejs/plugin-react 4.7.0 (`npm audit`: 0 advisories); `cookie` bumped to 0.18.3 in the Rust lockfile; the `glib` advisory dismissed as not used (Linux-only GTK path).
 
 ### UX reliability pipeline (branch `pipeline/2026-12-06` — pending merge)
 - **Commits are safer and more honest.** Every file gets a structured result (committed / moved but metadata failed / failed with a plain-English error). Undo records every file that moved, even when its metadata write failed. Rollback never overwrites a file recreated at the original path (it suffixes and says so), partial rollbacks can be retried, and a batch that was already consumed says so clearly. Rows already committed are skipped and reported. A confirmation dialog shows the exact destinations (with predicted collisions) before anything moves, Cancel is focused first, and a source file changed since analysis is flagged with a warning. After committing you get a summary card, a CSV receipt export, and an undo-history list per batch.
