@@ -4,6 +4,11 @@
 
 > Note (2026-12-06): the fixes below shipped in the v2.2.6 asset replacements (Nov–Dec 2026) and are kept here for traceability; the version number intentionally stayed at 2.2.6. The **Emil skills pilot** entries at the top of the list below are newer: they are on `main` via PR #47 and are **not** yet in the published v2.2.6 assets (next release/replacement decision pending), still at version 2.2.6. The **UX reliability pipeline** section below is newer still and lives on the local `pipeline/2026-12-06` branch, not yet merged or released.
 
+### Security triage
+- **Thumbnail endpoint hardened:** `/api/assets/thumbnail` now only reads files already in staging instead of any local path (it existed for Staging hover previews, so the wider access was unnecessary).
+- **Commit/rollback errors no longer echo raw exception text** to the API client; the detail is logged and the response carries the exception type only.
+- **Dependency updates:** in-range npm advisories fixed in `frontend/` and `cookie` bumped in the Rust lockfile; remaining advisories need major upgrades and are tracked as a separate task.
+
 ### UX reliability pipeline (branch `pipeline/2026-12-06` — pending merge)
 - **Commits are safer and more honest.** Every file gets a structured result (committed / moved but metadata failed / failed with a plain-English error). Undo records every file that moved, even when its metadata write failed. Rollback never overwrites a file recreated at the original path (it suffixes and says so), partial rollbacks can be retried, and a batch that was already consumed says so clearly. Rows already committed are skipped and reported. A confirmation dialog shows the exact destinations (with predicted collisions) before anything moves, Cancel is focused first, and a source file changed since analysis is flagged with a warning. After committing you get a summary card, a CSV receipt export, and an undo-history list per batch.
 - **Staging can no longer lose your edits.** Autosave is single-flight with a visible state (Saving / Saved / Unsaved / failed with Retry), and the staging draft is written to disk (without thumbnails) so a backend restart no longer silently discards "saved" work. Selection keys on the full path, shift-select follows the visible order, and bulk/delete actions warn before touching rows hidden by a filter.

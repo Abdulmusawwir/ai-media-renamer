@@ -285,6 +285,15 @@ class TestDiagnosticsAndThumbnail:
         assert resp.status_code == 200
         assert isinstance(resp.json()["disk_free_bytes"], int)
 
+    def _with_staged(self, path: str):
+        import copy as _copy
+
+        previous = _copy.deepcopy(deps.ACTIVE_STAGING)
+        deps.set_active_staging(
+            [{"original_name": "pic.jpg", "original_path": path, "staged_name": "x"}]
+        )
+        return previous
+
     def test_thumbnail_regenerates_for_image(self, tmp_path, monkeypatch):
         import engine as _engine
 
@@ -293,15 +302,29 @@ class TestDiagnosticsAndThumbnail:
         )
         img = tmp_path / "pic.jpg"
         img.write_bytes(b"x")
-        resp = TestClient(app).post("/api/assets/thumbnail", json={"path": str(img)})
-        assert resp.status_code == 200
-        assert resp.json()["base64_data"].startswith("data:image")
+        previous = self._with_staged(str(img))
+        try:
+            resp = TestClient(app).post("/api/assets/thumbnail", json={"path": str(img)})
+            assert resp.status_code == 200
+            assert resp.json()["base64_data"].startswith("data:image")
+        finally:
+            deps.set_active_staging(previous)
+
+    def test_thumbnail_rejects_unstaged_path(self, tmp_path):
+        """The endpoint must not become a read-any-file oracle."""
+        outside = tmp_path / "outside.jpg"
+        outside.write_bytes(b"x")
+        resp = TestClient(app).post("/api/assets/thumbnail", json={"path": str(outside)})
+        assert resp.status_code == 403
 
     def test_thumbnail_missing_file_404(self, tmp_path):
-        resp = TestClient(app).post(
-            "/api/assets/thumbnail", json={"path": str(tmp_path / "nope.jpg")}
-        )
-        assert resp.status_code == 404
+        missing = str(tmp_path / "nope.jpg")
+        previous = self._with_staged(missing)
+        try:
+            resp = TestClient(app).post("/api/assets/thumbnail", json={"path": missing})
+            assert resp.status_code == 404
+        finally:
+            deps.set_active_staging(previous)
 
 
 class TestSessionSettingsRoundtrip:
