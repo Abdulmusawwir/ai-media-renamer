@@ -48,6 +48,15 @@ jobs:
         working-directory: frontend
         run: npm ci
 
+      # The pytest snapshot keeps frontend/openapi.json in sync with the
+      # backend; this step fails if src/api/schema.d.ts was not regenerated
+      # from it (anti-drift for the typed API client).
+      - name: Generated API types are current
+        working-directory: frontend
+        run: |
+          npm run gen:api
+          git diff --exit-code -- src/api/schema.d.ts
+
       - name: Frontend typecheck and build
         working-directory: frontend
         run: npm run build

@@ -85,6 +85,7 @@ Facts on disk, not conversation history. Read this before making changes.
 | Rust shell | `cargo check`; GNU `cargo test` harness | compiles; 20 unit tests passed (incl. geometry round-trip/validation) |
 | Real-workload profile | `D:\TestFootages` (95 media files, 3.4 GB) through the real backend + Chromium, temp data dir | browse 37 ms · staging save 29 ms · slim load 24 ms / 22.5 KB · autosave 20 ms · first Staging row 264 ms (26 virtualized rows) · image thumb 93 ms · video thumb 623 ms (cached + de-duplicated) |
 | Modernization frontend | `npx tsc --noEmit`; `npm test`; `npm run build`; `AMR_E2E=1 pytest tests/test_e2e_browser.py` | clean; 59 passed; build passed; browser journey passed on React 19 |
+| API contract snapshot | `pytest tests/test_openapi_contract.py`; `npm run gen:api` + `git diff --exit-code -- src/api/schema.d.ts` | passes; CI step added to `tests.yml`. Regenerate after changing a server model: `python scripts/export_openapi.py` then `npm run gen:api` in `frontend/` |
 
 No automated E2E suite exists; browser checks are manual/scripted Playwright runs (the ship-run script was a throwaway, not committed). Two blank-window defects were found by installed testing and fixed before the final build: external windows need an explicit navigate after the webview is ready, and the window must be built off the main thread on Windows.
 

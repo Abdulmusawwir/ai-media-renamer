@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 import engine
 from server import deps
+from server.schemas import BrowseResponse
 
 router = APIRouter(prefix="/api", tags=["browse"])
 
@@ -57,7 +58,7 @@ def browse(
     recursive: bool = Query(
         default=False, description="Search subfolders too (scanned-entry capped)"
     ),
-) -> dict:
+) -> BrowseResponse:
     """List files and subfolders of ``path`` (default: the user's home dir).
 
     This endpoint can enumerate any folder the backend process can read, so it
@@ -145,14 +146,14 @@ def browse(
     except PermissionError:
         raise HTTPException(status_code=403, detail="permission denied")
 
-    return {
-        "path": str(target),
-        "parent": str(target.parent) if target != target.parent else None,
-        "drives": logical_drives(),
-        "folders": folders,
-        "files": files,
-        "total_folders": total_folders,
-        "total_files": total_files,
-        "truncated": total_folders > offset + len(folders) or total_files > offset + len(files),
-        "scanned_capped": scanned_capped,
-    }
+    return BrowseResponse(
+        path=str(target),
+        parent=str(target.parent) if target != target.parent else None,
+        drives=logical_drives(),
+        folders=folders,
+        files=files,
+        total_folders=total_folders,
+        total_files=total_files,
+        truncated=total_folders > offset + len(folders) or total_files > offset + len(files),
+        scanned_capped=scanned_capped,
+    )

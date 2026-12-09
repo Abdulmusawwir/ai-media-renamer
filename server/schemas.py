@@ -108,3 +108,39 @@ class ModelsResponse(BaseModel):
     current_provider: str = ""
     models: list[str] = Field(default_factory=list)
     catalog: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class BrowseFolderEntry(BaseModel):
+    """One subfolder in a browse listing."""
+
+    name: str
+    path: str
+    kind: str
+
+
+class BrowseFileEntry(BaseModel):
+    """One file in a browse listing, with media-kind flags."""
+
+    name: str
+    path: str
+    kind: str
+    is_media: bool
+    size: int
+
+
+class BrowseResponse(BaseModel):
+    """GET /api/browse - one folder's listing (optionally paged/searched).
+
+    Fields are required (no defaults) on purpose: the route always sends them,
+    and defaults would make every property optional in the generated TS types.
+    """
+
+    path: str
+    parent: str | None
+    drives: list[str]
+    folders: list[BrowseFolderEntry]
+    files: list[BrowseFileEntry]
+    total_folders: int
+    total_files: int
+    truncated: bool
+    scanned_capped: bool
