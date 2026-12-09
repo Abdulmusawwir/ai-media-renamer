@@ -6,6 +6,7 @@
 // empty default "just works" against `uvicorn server.main:app --port 8000`.
 
 import type { components } from "./schema";
+import type { WsEvent } from "./wsEvents";
 
 // Generated from the backend's OpenAPI schema (see frontend/openapi.json).
 // After changing a server model: `python scripts/export_openapi.py` at the
@@ -476,13 +477,17 @@ export interface AnalysisParams {
   resume?: AnalysisResume | null;
 }
 
+/** Known event names from the generated union (server/events.py), while the
+ *  payload stays open-ended for the UI's incremental reads. */
+export type AnalysisEventType = WsEvent["type"] | (string & {});
+
 export interface AnalysisEvent {
-  type: string;
+  type: AnalysisEventType;
   [key: string]: unknown;
 }
 
 export interface WSHandlers {
-  onEvent?: (type: string, data: AnalysisEvent) => void;
+  onEvent?: (type: AnalysisEventType, data: AnalysisEvent) => void;
   onOpen?: () => void;
   onClose?: () => void;
   onError?: (event: Event) => void;
