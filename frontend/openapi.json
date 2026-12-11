@@ -159,6 +159,136 @@
         "title": "BrowseResponse",
         "type": "object"
       },
+      "CommitAssetResult": {
+        "description": "One per-asset outcome in POST /api/commit (aligned with request order).",
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "new_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Path"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "new_path",
+          "error"
+        ],
+        "title": "CommitAssetResult",
+        "type": "object"
+      },
+      "CommitPreviewCounts": {
+        "description": "Per-status totals in a commit preview.",
+        "properties": {
+          "already_committed": {
+            "title": "Already Committed",
+            "type": "integer"
+          },
+          "invalid": {
+            "title": "Invalid",
+            "type": "integer"
+          },
+          "missing_source": {
+            "title": "Missing Source",
+            "type": "integer"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "integer"
+          },
+          "source_changed": {
+            "title": "Source Changed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ready",
+          "already_committed",
+          "missing_source",
+          "invalid",
+          "source_changed"
+        ],
+        "title": "CommitPreviewCounts",
+        "type": "object"
+      },
+      "CommitPreviewEntry": {
+        "description": "One predicted commit destination in POST /api/commit/preview.",
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "destination": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "original_name": {
+            "title": "Original Name",
+            "type": "string"
+          },
+          "original_path": {
+            "title": "Original Path",
+            "type": "string"
+          },
+          "staged_name": {
+            "title": "Staged Name",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "original_name",
+          "original_path",
+          "staged_name",
+          "category",
+          "destination",
+          "status",
+          "error"
+        ],
+        "title": "CommitPreviewEntry",
+        "type": "object"
+      },
       "CommitPreviewRequest": {
         "description": "Payload to preview commit destinations without moving anything.",
         "properties": {
@@ -193,6 +323,32 @@
           }
         },
         "title": "CommitPreviewRequest",
+        "type": "object"
+      },
+      "CommitPreviewResponse": {
+        "description": "POST /api/commit/preview - predicted destinations and status counts.",
+        "properties": {
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/CommitPreviewEntry"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/CommitPreviewCounts"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "assets",
+          "counts",
+          "total"
+        ],
+        "title": "CommitPreviewResponse",
         "type": "object"
       },
       "CommitRequest": {
@@ -236,6 +392,63 @@
         "title": "CommitRequest",
         "type": "object"
       },
+      "CommitResponse": {
+        "description": "POST /api/commit - summary counts plus structured per-asset results.\n\n``results`` keeps the legacy per-asset strings for older clients; ``assets``\nis the structured truth (status/new_path/error) in the same order.",
+        "properties": {
+          "already_committed": {
+            "title": "Already Committed",
+            "type": "integer"
+          },
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/CommitAssetResult"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "batch_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Id"
+          },
+          "committed": {
+            "title": "Committed",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "moved_metadata_failed": {
+            "title": "Moved Metadata Failed",
+            "type": "integer"
+          },
+          "results": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "committed",
+          "moved_metadata_failed",
+          "already_committed",
+          "failed",
+          "batch_id",
+          "results",
+          "assets"
+        ],
+        "title": "CommitResponse",
+        "type": "object"
+      },
       "ConfigPutRequest": {
         "description": "Partial config patch merged into the engine config.",
         "properties": {
@@ -246,6 +459,72 @@
           }
         },
         "title": "ConfigPutRequest",
+        "type": "object"
+      },
+      "DiagnosticsLogFile": {
+        "description": "Tail of one log file inside the diagnostics bundle.",
+        "properties": {
+          "file": {
+            "title": "File",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Lines",
+            "type": "array"
+          }
+        },
+        "required": [
+          "file",
+          "lines"
+        ],
+        "title": "DiagnosticsLogFile",
+        "type": "object"
+      },
+      "DiagnosticsResponse": {
+        "description": "GET /api/diagnostics - paste-safe support bundle.",
+        "properties": {
+          "config": {
+            "additionalProperties": true,
+            "title": "Config",
+            "type": "object"
+          },
+          "disk_free_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disk Free Bytes"
+          },
+          "environment": {
+            "$ref": "#/components/schemas/EnvironmentResponse"
+          },
+          "recent_logs": {
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticsLogFile"
+            },
+            "title": "Recent Logs",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "environment",
+          "config",
+          "disk_free_bytes",
+          "recent_logs"
+        ],
+        "title": "DiagnosticsResponse",
         "type": "object"
       },
       "EnvironmentResponse": {
@@ -338,6 +617,49 @@
         "title": "ModelCatalogEntry",
         "type": "object"
       },
+      "ModelDownloadStatus": {
+        "description": "GET /api/models/{name}/download-status - progress for one model.",
+        "properties": {
+          "downloaded": {
+            "title": "Downloaded",
+            "type": "integer"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "state",
+          "downloaded",
+          "total",
+          "error"
+        ],
+        "title": "ModelDownloadStatus",
+        "type": "object"
+      },
       "ModelsDownloadRequest": {
         "description": "Request to download a model by name.",
         "properties": {
@@ -388,6 +710,52 @@
         "title": "ModelsResponse",
         "type": "object"
       },
+      "RollbackBatchSummary": {
+        "description": "One undoable commit batch in GET /api/rollback/batches.",
+        "properties": {
+          "batch_id": {
+            "title": "Batch Id",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "target_dir": {
+            "title": "Target Dir",
+            "type": "string"
+          },
+          "timestamp": {
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "batch_id",
+          "timestamp",
+          "target_dir",
+          "count"
+        ],
+        "title": "RollbackBatchSummary",
+        "type": "object"
+      },
+      "RollbackBatchesResponse": {
+        "description": "GET /api/rollback/batches - undoable batches (newest first).",
+        "properties": {
+          "batches": {
+            "items": {
+              "$ref": "#/components/schemas/RollbackBatchSummary"
+            },
+            "title": "Batches",
+            "type": "array"
+          }
+        },
+        "required": [
+          "batches"
+        ],
+        "title": "RollbackBatchesResponse",
+        "type": "object"
+      },
       "RollbackRequest": {
         "description": "Rollback request \u2014 body is optional; batch_id targets a specific batch.",
         "properties": {
@@ -404,6 +772,58 @@
           }
         },
         "title": "RollbackRequest",
+        "type": "object"
+      },
+      "RollbackResponse": {
+        "description": "POST /api/rollback - restored/failed counts and per-file errors.",
+        "properties": {
+          "batch_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Id"
+          },
+          "errors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "restored": {
+            "title": "Restored",
+            "type": "integer"
+          },
+          "restored_paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Restored Paths",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ok",
+          "restored",
+          "failed",
+          "errors",
+          "batch_id",
+          "restored_paths"
+        ],
+        "title": "RollbackResponse",
         "type": "object"
       },
       "RunError": {
@@ -540,6 +960,79 @@
         "title": "SessionsListResponse",
         "type": "object"
       },
+      "SetupInstalled": {
+        "description": "Which setup dependencies are already present on this machine.",
+        "properties": {
+          "exiftool": {
+            "title": "Exiftool",
+            "type": "boolean"
+          },
+          "ffmpeg": {
+            "title": "Ffmpeg",
+            "type": "boolean"
+          },
+          "llamacpp": {
+            "title": "Llamacpp",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "llamacpp",
+          "ffmpeg",
+          "exiftool"
+        ],
+        "title": "SetupInstalled",
+        "type": "object"
+      },
+      "SetupPlanResponse": {
+        "description": "GET /api/setup/plan - use cases, needs, recommendations, disk space.",
+        "properties": {
+          "disk_free_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disk Free Bytes"
+          },
+          "installed": {
+            "$ref": "#/components/schemas/SetupInstalled"
+          },
+          "needs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Needs",
+            "type": "array"
+          },
+          "recommendations": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Recommendations",
+            "type": "object"
+          },
+          "use_cases": {
+            "items": {
+              "$ref": "#/components/schemas/SetupUseCase"
+            },
+            "title": "Use Cases",
+            "type": "array"
+          }
+        },
+        "required": [
+          "use_cases",
+          "needs",
+          "recommendations",
+          "installed",
+          "disk_free_bytes"
+        ],
+        "title": "SetupPlanResponse",
+        "type": "object"
+      },
       "SetupStartRequest": {
         "description": "Use cases selected in the in-app setup wizard.",
         "properties": {
@@ -552,6 +1045,38 @@
           }
         },
         "title": "SetupStartRequest",
+        "type": "object"
+      },
+      "SetupUseCase": {
+        "description": "One selectable use case in GET /api/setup/plan.",
+        "properties": {
+          "desc": {
+            "title": "Desc",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "needs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Needs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "desc",
+          "needs"
+        ],
+        "title": "SetupUseCase",
         "type": "object"
       },
       "StagingBulkRequest": {
@@ -573,6 +1098,20 @@
         "title": "StagingBulkRequest",
         "type": "object"
       },
+      "StagingBulkResponse": {
+        "description": "POST /api/staging/bulk - number of staged rows the edit matched.",
+        "properties": {
+          "applied": {
+            "title": "Applied",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "applied"
+        ],
+        "title": "StagingBulkResponse",
+        "type": "object"
+      },
       "StagingImportRequest": {
         "description": "Import staging rows from CSV text.",
         "properties": {
@@ -583,6 +1122,28 @@
           }
         },
         "title": "StagingImportRequest",
+        "type": "object"
+      },
+      "StagingImportResponse": {
+        "description": "POST /api/staging/import - rows imported plus CSV warnings.",
+        "properties": {
+          "imported": {
+            "title": "Imported",
+            "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "imported",
+          "warnings"
+        ],
+        "title": "StagingImportResponse",
         "type": "object"
       },
       "StagingResponse": {
@@ -1019,9 +1580,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Commit Api Commit Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/CommitResponse"
                 }
               }
             },
@@ -1063,9 +1622,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Commit Preview Api Commit Preview Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/CommitPreviewResponse"
                 }
               }
             },
@@ -1211,9 +1768,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Diagnostics Api Diagnostics Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/DiagnosticsResponse"
                 }
               }
             },
@@ -1334,9 +1889,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Download Status Api Models  Name  Download Status Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ModelDownloadStatus"
                 }
               }
             },
@@ -1385,9 +1938,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Rollback Api Rollback Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/RollbackResponse"
                 }
               }
             },
@@ -1419,9 +1970,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Rollback Batches Api Rollback Batches Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/RollbackBatchesResponse"
                 }
               }
             },
@@ -1617,9 +2166,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Setup Plan Api Setup Plan Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SetupPlanResponse"
                 }
               }
             },
@@ -1808,9 +2355,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Bulk Edit Api Staging Bulk Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/StagingBulkResponse"
                 }
               }
             },
@@ -1872,9 +2417,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Import Staging Api Staging Import Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/StagingImportResponse"
                 }
               }
             },

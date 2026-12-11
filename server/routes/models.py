@@ -13,7 +13,12 @@ from fastapi import APIRouter, Depends, HTTPException
 
 import engine
 from server import deps
-from server.schemas import ModelCatalogEntry, ModelsDownloadRequest, ModelsResponse
+from server.schemas import (
+    ModelCatalogEntry,
+    ModelDownloadStatus,
+    ModelsDownloadRequest,
+    ModelsResponse,
+)
 
 router = APIRouter(prefix="/api", tags=["models"])
 
@@ -116,7 +121,7 @@ def download_model(req: ModelsDownloadRequest) -> dict:
 @router.get(
     "/models/{name}/download-status", dependencies=[Depends(deps.require_auth)]
 )
-def download_status(name: str) -> dict:
+def download_status(name: str) -> ModelDownloadStatus:
     """Return the download progress/state for ``name``.
 
     ``state`` is one of ``downloading``, ``done``, ``error`` (or ``idle`` when no
@@ -125,9 +130,9 @@ def download_status(name: str) -> dict:
     with _STATE_LOCK:
         state = dict(_DOWNLOAD_STATE.get(name, {}))
     if not state:
-        return {"state": "idle", "downloaded": 0, "total": None, "error": None}
+        return ModelDownloadStatus(state="idle", downloaded=0, total=None, error=None)
     state.setdefault("state", "downloading")
     state.setdefault("downloaded", 0)
     state.setdefault("total", None)
     state.setdefault("error", None)
-    return state
+    return ModelDownloadStatus.model_validate(state)
