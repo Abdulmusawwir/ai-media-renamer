@@ -14,7 +14,7 @@ export function InlineError({ message, onRetry, retryLabel, busy }: InlineErrorP
     <div className="ui-inline-error flex flex-wrap items-center justify-between gap-2" role="alert">
       <span>{message}</span>
       {onRetry && (
-        <SmallButton onClick={onRetry} disabled={busy}>
+        <SmallButton type="button" onClick={onRetry} disabled={busy}>
           {retryLabel ?? "Retry"}
         </SmallButton>
       )}

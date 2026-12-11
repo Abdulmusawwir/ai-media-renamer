@@ -8,6 +8,15 @@ import { Skeleton, SkeletonRows, Spinner } from "../components/Skeleton";
 import { Tooltip } from "../components/Tooltip";
 import { getModelDownloadStatus, type ModelDownloadStatus } from "../api/client";
 import { InlineError } from "../ui/InlineError";
+import { ProgressBar } from "../ui/ProgressBar";
+import { EmptyState } from "../ui/EmptyState";
+import {
+  TABLE_CLASS,
+  TABLE_HEAD_CLASS,
+  TABLE_HEAD_RIGHT_CLASS,
+  TABLE_HEAD_ROW_CLASS,
+  TABLE_SHELL_CLASS,
+} from "../ui/table";
 
 const fmtMB = (n: number) => `${(n / 1048576).toFixed(1)} MB`;
 
@@ -157,19 +166,13 @@ export default function Models() {
         </div>
       </div>
 
-      <div className="ui-scroll overflow-x-auto rounded-lg border border-border bg-bg-elev">
-        <table className="ui-table w-full border-collapse text-sm">
+      <div className={TABLE_SHELL_CLASS}>
+        <table className={TABLE_CLASS}>
           <thead>
-            <tr className="border-b border-border">
-              <th className="px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-text-dim">
-                Provider
-              </th>
-              <th className="px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-text-dim">
-                Model
-              </th>
-              <th className="px-3 py-2 text-right text-[11px] font-semibold uppercase tracking-wide text-text-dim">
-                Actions
-              </th>
+            <tr className={TABLE_HEAD_ROW_CLASS}>
+              <th className={TABLE_HEAD_CLASS}>Provider</th>
+              <th className={TABLE_HEAD_CLASS}>Model</th>
+              <th className={TABLE_HEAD_RIGHT_CLASS}>Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -202,29 +205,14 @@ export default function Models() {
                   <div className="flex flex-col items-end gap-1.5">
                     {downloads[m.name] && (
                       <div className="w-44">
-                        <div
-                          className="h-2 w-full overflow-hidden rounded-full bg-bg-elev-2"
-                          role="progressbar"
-                          aria-label={`Downloading ${m.name}`}
-                          aria-valuemin={0}
-                          aria-valuemax={100}
-                          aria-valuenow={
+                        <ProgressBar
+                          value={
                             downloads[m.name].total
-                              ? Math.round(
-                                  (downloads[m.name].downloaded / downloads[m.name].total!) * 100,
-                                )
-                              : undefined
+                              ? (downloads[m.name].downloaded / downloads[m.name].total!) * 100
+                              : 33
                           }
-                        >
-                          <div
-                            className="h-full bg-accent transition-[width] duration-200"
-                            style={{
-                              width: downloads[m.name].total
-                                ? `${Math.min(100, (downloads[m.name].downloaded / downloads[m.name].total!) * 100)}%`
-                                : "33%",
-                            }}
-                          />
-                        </div>
+                          ariaLabel={`Downloading ${m.name}`}
+                        />
                         <div className="mt-0.5 text-right text-[10px] text-text-dim">
                           {downloads[m.name].total
                             ? `${fmtMB(downloads[m.name].downloaded)} / ${fmtMB(downloads[m.name].total!)}`
@@ -260,17 +248,12 @@ export default function Models() {
                 <td
                   colSpan={3}
                 >
-                  <div className="ui-empty">
-                    <span className="ui-empty-icon"><Boxes size={18} /></span>
-                    <span>No models in catalog. Run setup to install a local model.</span>
-                    <button
-                      type="button"
-                      className="ui-btn ui-btn-primary ui-empty-action"
-                      onClick={() => navigate("/setup")}
-                    >
-                      Open AI setup
-                    </button>
-                  </div>
+                  <EmptyState
+                    icon={Boxes}
+                    message="No models in catalog. Run setup to install a local model."
+                    actionLabel="Open AI setup"
+                    onAction={() => navigate("/setup")}
+                  />
                 </td>
               </tr>
             )}

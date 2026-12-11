@@ -19,6 +19,13 @@ import {
 } from "../api/client";
 import { InlineError } from "../ui/InlineError";
 import { SmallButton } from "../ui/SmallButton";
+import { EmptyState } from "../ui/EmptyState";
+import {
+  TABLE_CLASS,
+  TABLE_HEAD_CLASS,
+  TABLE_HEAD_ROW_CLASS,
+  TABLE_SHELL_CLASS,
+} from "../ui/table";
 
 /** Commit/preview payloads do not need thumbnails - keep them off the wire. */
 const stripThumbs = (rowsToSend: StagedAsset[]): StagedAsset[] =>
@@ -355,22 +362,14 @@ export default function Commit() {
         </div>
       )}
 
-      <div className="ui-scroll overflow-x-auto rounded-lg border border-border bg-bg-elev">
-        <table className="ui-table w-full border-collapse text-sm">
+      <div className={TABLE_SHELL_CLASS}>
+        <table className={TABLE_CLASS}>
           <thead>
-            <tr className="border-b border-border">
-              <th className="px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-text-dim">
-                Original
-              </th>
-              <th className="px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-text-dim">
-                Proposed
-              </th>
-              <th className="px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-text-dim">
-                Category
-              </th>
-              <th className="px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-text-dim">
-                Status
-              </th>
+            <tr className={TABLE_HEAD_ROW_CLASS}>
+              <th className={TABLE_HEAD_CLASS}>Original</th>
+              <th className={TABLE_HEAD_CLASS}>Proposed</th>
+              <th className={TABLE_HEAD_CLASS}>Category</th>
+              <th className={TABLE_HEAD_CLASS}>Status</th>
             </tr>
           </thead>
           <tbody>
@@ -410,13 +409,13 @@ export default function Commit() {
             {rows.length === 0 && (
               <tr>
                 <td colSpan={4}>
-                  <div className="ui-empty">
-                    <span className="ui-empty-icon"><GitCommit size={18} /></span>
-                    <span>Nothing is staged for commit yet.</span>
-                    <button className="ui-btn ui-btn-secondary ui-empty-action" onClick={() => navigate("/staging")}>
-                      Back to Staging
-                    </button>
-                  </div>
+                  <EmptyState
+                    icon={GitCommit}
+                    message="Nothing is staged for commit yet."
+                    actionLabel="Back to Staging"
+                    onAction={() => navigate("/staging")}
+                    actionVariant="secondary"
+                  />
                 </td>
               </tr>
             )}
