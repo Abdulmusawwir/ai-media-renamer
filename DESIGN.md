@@ -87,6 +87,21 @@ stricter than the skills' gentler-opacity approach. Do not regress it.
     states kept / failed / not started, and a cancel button disables with
     the reason ("stopping after this file") instead of pretending.
 
+## Shared UI primitives
+
+Use these instead of re-inlining the same markup (`frontend/src/ui/` unless noted):
+
+- `SmallButton` - compact button (4px/10px padding; secondary, primary, danger).
+- `InlineError` - error row with optional Retry.
+- `EmptyState` - empty table/section body; callers keep their own wrapper.
+- `ProgressBar` - clamped values, `scaleX` animation only (never width).
+- Table class constants in `ui/table.ts` - shell, head row, head cell.
+- `ConfirmDialog`, `ShortcutsHelp`, `Tooltip`, `Skeleton`, `PageHeader`,
+  `RouteSkeleton` (`components/`).
+
+When a new duplicate of one of these patterns appears, extend the primitive
+rather than copy its classes.
+
 ## When in doubt
 
 Run the vendored skills as read-only audits first
