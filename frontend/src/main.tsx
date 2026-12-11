@@ -8,6 +8,7 @@ import App from "./App";
 import { queryClient } from "./lib/query";
 import Toaster from "./components/Toaster";
 import ErrorBoundary from "./components/ErrorBoundary";
+import RouteSkeleton from "./components/RouteSkeleton";
 import Analysis from "./pages/Analysis";
 import StartupError from "./pages/StartupError";
 import { getAnalysisToken, setAuthReady, setDesktopToken } from "./api/client";
@@ -21,14 +22,6 @@ const Sessions = lazy(() => import("./pages/Sessions"));
 const Settings = lazy(() => import("./pages/Settings"));
 const Models = lazy(() => import("./pages/Models"));
 const Setup = lazy(() => import("./pages/Setup"));
-
-const RouteFallback = () => (
-  <div className="space-y-4" role="status" aria-label="Loading page">
-    <div className="h-12 animate-pulse rounded-lg bg-bg-elev-2" />
-    <div className="h-40 animate-pulse rounded-lg bg-bg-elev-2" />
-    <div className="h-24 animate-pulse rounded-lg bg-bg-elev-2" />
-  </div>
-);
 
 // Warm the lazy route chunks after first paint so sidebar switches are
 // instant instead of showing the fallback on first visit.
@@ -77,7 +70,7 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
           <StartupError />
         ) : (
         <BrowserRouter>
-          <Suspense fallback={<RouteFallback />}>
+          <Suspense fallback={<RouteSkeleton />}>
             <Routes>
               {/* Setup is intentionally outside the app shell: a focused,
                   minimal window with no sidebar, header or banners. */}
