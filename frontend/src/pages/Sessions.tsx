@@ -14,6 +14,7 @@ import { SkeletonRows } from "../components/Skeleton";
 import { relativeFromIso } from "../utils/relativeTime";
 import { sessionKey } from "../utils/analysisResults";
 import ConfirmDialog from "../components/ConfirmDialog";
+import { InlineError } from "../ui/InlineError";
 
 function sessionId(s: { name?: string; path?: string }): string {
   return sessionKey(s);
@@ -62,19 +63,12 @@ export default function Sessions() {
           title="Sessions"
           description="Save, restore, and delete staging sessions."
         />
-        <div className="ui-inline-error flex flex-wrap items-center justify-between gap-2" role="alert">
-          <span>Failed to load sessions: {String(query.error)}</span>
-          <button
-            type="button"
-            className="ui-btn ui-btn-secondary"
-            style={{ padding: "4px 10px" }}
-            onClick={() => {
-              void query.refetch();
-            }}
-          >
-            Retry
-          </button>
-        </div>
+        <InlineError
+          message={<>Failed to load sessions: {String(query.error)}</>}
+          onRetry={() => {
+            void query.refetch();
+          }}
+        />
       </div>
     );
   }

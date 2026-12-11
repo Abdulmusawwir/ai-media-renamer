@@ -17,6 +17,8 @@ import {
   type RollbackBatchSummary,
   type StagedAsset,
 } from "../api/client";
+import { InlineError } from "../ui/InlineError";
+import { SmallButton } from "../ui/SmallButton";
 
 /** Commit/preview payloads do not need thumbnails - keep them off the wire. */
 const stripThumbs = (rowsToSend: StagedAsset[]): StagedAsset[] =>
@@ -263,19 +265,12 @@ export default function Commit() {
       />
 
       {query.isError && (
-        <div className="ui-inline-error flex flex-wrap items-center justify-between gap-2" role="alert">
-          <span>Failed to load staging: {String(query.error)}</span>
-          <button
-            type="button"
-            className="ui-btn ui-btn-secondary"
-            style={{ padding: "4px 10px" }}
-            onClick={() => {
-              void query.refetch();
-            }}
-          >
-            Retry
-          </button>
-        </div>
+        <InlineError
+          message={<>Failed to load staging: {String(query.error)}</>}
+          onRetry={() => {
+            void query.refetch();
+          }}
+        />
       )}
 
       <div className="ui-surface">
@@ -343,10 +338,8 @@ export default function Commit() {
                   {new Date(b.timestamp).toLocaleString()} · {b.count} file
                   {b.count === 1 ? "" : "s"}
                 </span>
-                <button
+                <SmallButton
                   type="button"
-                  className="ui-btn ui-btn-secondary"
-                  style={{ padding: "4px 10px" }}
                   onClick={() =>
                     setPendingRollback({
                       batchId: b.batch_id,
@@ -355,7 +348,7 @@ export default function Commit() {
                   }
                 >
                   <Undo2 size={13} /> Roll back
-                </button>
+                </SmallButton>
               </li>
             ))}
           </ul>
