@@ -132,6 +132,7 @@ def run_analysis(
     ``cancel_event`` (optional) aborts the run when set.
     """
     deps.set_analysis_running(True)
+    run_id = uuid.uuid4().hex
     run_errors: list[dict] = []
     try:
         if profile:
@@ -144,8 +145,6 @@ def run_analysis(
         staging: list[dict] = []
         total = len(files)
         cancelled = False
-        run_id = uuid.uuid4().hex
-        run_errors: list[dict] = []
         deps.set_run_state(
             {"id": run_id, "status": "running", "processed": 0, "total": total, "errors": []}
         )
@@ -188,6 +187,12 @@ def run_analysis(
             deps.update_run_state(processed=index, errors=list(run_errors))
 
         emit(make_event("run_started", total=total))
+        logger.info(
+            "analysis start [run %s]: %d file(s); first=%r",
+            run_id,
+            total,
+            files[0] if files else None,
+        )
 
         # Upfront check: if the local AI server is not running, fail fast with a
         # clear error instead of silently erroring on every file.
@@ -199,15 +204,10 @@ def run_analysis(
             )
             deps.update_run_state(status="failed", errors=[{"name": "", "error": detail}])
             emit(make_event("error", detail=detail))
+            logger.info("analysis finish [run %s]: failed; AI server unavailable", run_id)
             return staging
 
         emit(make_event("extraction_progress", processed=0, total=total))
-
-        logger.info(
-            "analysis start: %d file(s); first=%r",
-            total,
-            files[0] if files else None,
-        )
 
         for idx, raw in enumerate(files, 1):
             if cancel_event is not None and cancel_event.is_set():
@@ -313,15 +313,24 @@ def run_analysis(
             # emit instead of after a draft fsync.
             deps.update_run_state(status="cancelled", processed=len(staging))
             emit(make_event("cancelled", kept=len(staging), total=total))
+            logger.info(
+                "analysis finish [run %s]: cancelled; kept=%d failed=%d total=%d",
+                run_id, len(staging), len(run_errors), total,
+            )
             return staging
         deps.update_run_state(status="complete", processed=total)
         emit(make_event("complete", staged=staging, count=len(staging), failed=len(run_errors)))
+        logger.info(
+            "analysis finish [run %s]: complete; kept=%d failed=%d total=%d",
+            run_id, len(staging), len(run_errors), total,
+        )
         return staging
     except Exception as exc:
         deps.update_run_state(
             status="failed",
             errors=[*run_errors, {"name": "", "error": str(exc)}],
         )
+        logger.exception("analysis finish [run %s]: failed", run_id)
         raise
     finally:
         deps.set_analysis_running(False)
