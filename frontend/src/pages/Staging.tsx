@@ -42,6 +42,7 @@ import { hiddenSelectedCount, rangeIdsBetween, rowIdFor } from "../utils/staging
 import { ShortcutsHelpPanel } from "../components/ShortcutsHelp";
 import { CategoryCell, TagsCell } from "../features/staging/cells";
 import { PIE_COLORS, assetKey, globalFilterFn } from "../features/staging/helpers";
+import { useGridKeyboard } from "../features/staging/hooks/useGridKeyboard";
 import { InlineError } from "../ui/InlineError";
 import { EmptyState } from "../ui/EmptyState";
 import { SmallButton } from "../ui/SmallButton";
@@ -104,18 +105,11 @@ export default function Staging() {
   const thumbCacheRef = useRef(new Map<string, string>());
   const thumbPendingRef = useRef(new Set<string>());
   const hoverPathRef = useRef<string | null>(null);
-  // Keyboard grid state (row-level roving tabindex; see focusVisibleRow).
-  // The ref mirrors the state so memoized column cells read the CURRENT
-  // active row at render time without recreating column definitions.
-  const [activeVisibleIndex, setActiveVisibleIndexState] = useState<number | null>(null);
+  // Roving tabindex: useGridKeyboard owns the active row; this ref mirrors
+  // it so memoized column cells read the CURRENT active row at render time
+  // without recreating column definitions.
   const activeVisibleIndexRef = useRef<number | null>(null);
-  const anchorIdRef = useRef<string | null>(null);
   const visibleIdsRef = useRef<string[]>([]);
-  const pendingFocusIdRef = useRef<string | null>(null);
-  const setActiveVisibleIndex = (index: number | null) => {
-    activeVisibleIndexRef.current = index;
-    setActiveVisibleIndexState(index);
-  };
   const controlTabIndex = (rowId: string): number => {
     const active = activeVisibleIndexRef.current;
     if (active === null) return 0;
@@ -376,6 +370,32 @@ export default function Staging() {
         virtualItems[virtualItems.length - 1].end
       : 0;
 
+  // Row-level keyboard navigation (roving tabindex + focus restoration).
+  const {
+    activeVisibleIndex,
+    setActiveVisibleIndex,
+    focusVisibleRow,
+    onRowKeyDown,
+    requestRowFocus,
+    requestContainerFocus,
+    setAnchor,
+  } = useGridKeyboard({
+    visibleIds: visibleRows.map((r) => r.id),
+    scrollToIndex: (index) => rowVirtualizer.scrollToIndex(index, { align: "auto" }),
+    onToggleSelection: (id) =>
+      setRowSelection((prev) => ({ ...prev, [id]: !prev[id] })),
+    onExtendSelection: (ids) =>
+      setRowSelection(Object.fromEntries(ids.map((id) => [id, true]))),
+    onEditRow: (rowElement) => {
+      const input = Array.from(rowElement.querySelectorAll("input")).find(
+        (el) => (el as HTMLInputElement).type !== "checkbox",
+      );
+      input?.focus();
+    },
+    containerRef: parentRef,
+  });
+  activeVisibleIndexRef.current = activeVisibleIndex;
+
   const handleRowClick = (e: React.MouseEvent, visibleIndex: number) => {
     const tag = (e.target as HTMLElement).tagName;
     if (
@@ -421,104 +441,9 @@ export default function Staging() {
     });
     if (!shift) {
       lastClicked.current = clickedId;
-      anchorIdRef.current = clickedId;
+      setAnchor(clickedId);
     }
   };
-
-  // Move keyboard focus to a visible row (scrolling the virtual window if
-  // needed) and optionally extend selection from the anchor over the
-  // visible slice. Focus lands via pendingFocusIdRef once the row renders.
-  const focusVisibleRow = (visibleIndex: number, extend = false) => {
-    const row = visibleRows[visibleIndex];
-    if (!row) return;
-    setActiveVisibleIndex(visibleIndex);
-    if (extend && anchorIdRef.current) {
-      const range = rangeIdsBetween(
-        visibleRows.map((r) => r.id),
-        anchorIdRef.current,
-        row.id,
-      );
-      if (range) {
-        const next: RowSelectionState = {};
-        range.forEach((id) => {
-          next[id] = true;
-        });
-        setRowSelection(next);
-      }
-    } else {
-      anchorIdRef.current = row.id;
-    }
-    rowVirtualizer.scrollToIndex(visibleIndex, { align: "auto" });
-    pendingFocusIdRef.current = row.id;
-  };
-
-  const handleRowKeyDown = (e: React.KeyboardEvent<HTMLElement>, visibleIndex: number) => {
-    const currentTarget = e.currentTarget;
-    const target = e.target as HTMLElement;
-    if (
-      e.key === "Escape" &&
-      target !== currentTarget &&
-      (target.tagName === "INPUT" || target.tagName === "SELECT" || target.tagName === "TEXTAREA")
-    ) {
-      target.blur();
-      currentTarget.focus({ preventScroll: true });
-      return;
-    }
-    if (target !== currentTarget) return;
-    const lastIndex = visibleRows.length - 1;
-    if (lastIndex < 0) return;
-    const current = activeVisibleIndexRef.current ?? visibleIndex;
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      focusVisibleRow(
-        Math.min(lastIndex, Math.max(0, current + (e.key === "ArrowDown" ? 1 : -1))),
-        e.shiftKey,
-      );
-    } else if (e.key === "PageDown") {
-      e.preventDefault();
-      focusVisibleRow(Math.min(lastIndex, current + 10), e.shiftKey);
-    } else if (e.key === "PageUp") {
-      e.preventDefault();
-      focusVisibleRow(Math.max(0, current - 10), e.shiftKey);
-    } else if (e.key === "Home") {
-      e.preventDefault();
-      focusVisibleRow(0, e.shiftKey);
-    } else if (e.key === "End") {
-      e.preventDefault();
-      focusVisibleRow(lastIndex, e.shiftKey);
-    } else if (e.key === " ") {
-      e.preventDefault();
-      const id = visibleRows[visibleIndex]?.id;
-      if (id) {
-        anchorIdRef.current = id;
-        setRowSelection((prev) => ({ ...prev, [id]: !prev[id] }));
-      }
-    } else if (e.key === "Enter") {
-      e.preventDefault();
-      const input = Array.from(currentTarget.querySelectorAll("input")).find(
-        (el) => (el as HTMLInputElement).type !== "checkbox",
-      );
-      input?.focus();
-    }
-  };
-
-  useEffect(() => {
-    const pendingId = pendingFocusIdRef.current;
-    if (!pendingId) return;
-    const target = Array.from(
-      parentRef.current?.querySelectorAll<HTMLElement>("tr[data-row-id]") ?? [],
-    ).find((el) => el.dataset.rowId === pendingId);
-    if (target) {
-      pendingFocusIdRef.current = null;
-      const idx = visibleRows.findIndex((r) => r.id === pendingId);
-      if (idx >= 0) setActiveVisibleIndex(idx);
-      target.focus({ preventScroll: true });
-    } else if (!visibleRows.some((r) => r.id === pendingId)) {
-      // Pending row is filtered out / gone: land on the scroll region.
-      pendingFocusIdRef.current = null;
-      parentRef.current?.focus({ preventScroll: true });
-    }
-  }, [visibleRows, activeVisibleIndex]);
 
   const handleRowEnter = (e: React.MouseEvent, asset: StagedAsset) => {
     hoverPosRef.current = { x: e.clientX, y: e.clientY };
@@ -570,9 +495,9 @@ export default function Staging() {
           0,
           Math.min(removed[0].index, remaining.length - 1),
         );
-        pendingFocusIdRef.current = rowIdFor(remaining[targetIdx], targetIdx);
+        requestRowFocus(rowIdFor(remaining[targetIdx], targetIdx));
       } else if (!remaining.length) {
-        pendingFocusIdRef.current = "__container__";
+        requestContainerFocus();
       }
       setRowSelection((prev) => {
         const next = { ...prev };
@@ -585,7 +510,7 @@ export default function Staging() {
       lastClicked.current = null;
       toast.success(`Removed ${removed.length} row(s).`);
     },
-    [rows, toast],
+    [rows, toast, requestRowFocus, requestContainerFocus],
   );
 
   const visibleHiddenCount = useCallback(
@@ -629,8 +554,9 @@ export default function Staging() {
       );
       const firstRestored = [...removed].sort((a, b) => a.index - b.index)[0];
       if (firstRestored) {
-        pendingFocusIdRef.current = rowIdFor(firstRestored.row, firstRestored.index);
-        anchorIdRef.current = pendingFocusIdRef.current;
+        const restoredId = rowIdFor(firstRestored.row, firstRestored.index);
+        requestRowFocus(restoredId);
+        setAnchor(restoredId);
       }
       toast.success(`Restored ${removed.length} row(s).`);
     };
@@ -646,7 +572,7 @@ export default function Staging() {
       window.removeEventListener("amr:undo-delete", onUndoDelete);
       window.removeEventListener("amr:escape", onEscape);
     };
-  }, [performDelete, selectedKeys, toast, visibleHiddenCount]);
+  }, [performDelete, selectedKeys, toast, visibleHiddenCount, requestRowFocus, setAnchor]);
 
   const effectiveBulkCategory = () => bulkNewCategory.trim() || bulkCategory;
 
@@ -1120,7 +1046,7 @@ export default function Staging() {
                     data-row-id={row.id}
                     tabIndex={vi.index === activeVisibleIndex ? 0 : -1}
                     onFocus={() => setActiveVisibleIndex(vi.index)}
-                    onKeyDown={(e) => handleRowKeyDown(e, vi.index)}
+                    onKeyDown={(e) => onRowKeyDown(e, vi.index)}
                     className={`border-b border-border/60 hover:bg-bg-elev-2 ${
                       row.getIsSelected() ? "bg-accent/10" : ""
                     }`}
