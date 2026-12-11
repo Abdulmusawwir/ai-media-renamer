@@ -42,6 +42,8 @@ import { hiddenSelectedCount, rangeIdsBetween, rowIdFor } from "../utils/staging
 import { ShortcutsHelpPanel } from "../components/ShortcutsHelp";
 import { CategoryCell, TagsCell } from "../features/staging/cells";
 import { PIE_COLORS, assetKey, globalFilterFn } from "../features/staging/helpers";
+import { InlineError } from "../ui/InlineError";
+import { SmallButton } from "../ui/SmallButton";
 
 const columnHelper = createColumnHelper<StagedAsset>();
 
@@ -856,19 +858,12 @@ export default function Staging() {
       />
 
       {query.isError && (
-        <div className="ui-inline-error flex flex-wrap items-center justify-between gap-2" role="alert">
-          <span>Failed to load staging: {String(query.error)}</span>
-          <button
-            type="button"
-            className="ui-btn ui-btn-secondary"
-            style={{ padding: "4px 10px" }}
-            onClick={() => {
-              void query.refetch();
-            }}
-          >
-            Retry
-          </button>
-        </div>
+        <InlineError
+          message={<>Failed to load staging: {String(query.error)}</>}
+          onRetry={() => {
+            void query.refetch();
+          }}
+        />
       )}
 
       {pendingHiddenAction && (
@@ -897,20 +892,10 @@ export default function Staging() {
                 ? "Add to all"
                 : "Apply to all"}
           </button>
-          <button
-            className="ui-btn ui-btn-secondary"
-            style={{ padding: "4px 10px" }}
-            onClick={() => confirmHiddenAction("visible")}
-          >
+          <SmallButton onClick={() => confirmHiddenAction("visible")}>
             Visible rows only
-          </button>
-          <button
-            className="ui-btn ui-btn-secondary"
-            style={{ padding: "4px 10px" }}
-            onClick={() => setPendingHiddenAction(null)}
-          >
-            Cancel
-          </button>
+          </SmallButton>
+          <SmallButton onClick={() => setPendingHiddenAction(null)}>Cancel</SmallButton>
         </div>
       )}
 
@@ -975,23 +960,15 @@ export default function Staging() {
         </span>
         {saveStatus === "failed" && (
           <>
-            <button
-              className="ui-btn ui-btn-secondary"
-              style={{ padding: "4px 10px" }}
+            <SmallButton
               onClick={() => {
                 void flushSave();
               }}
             >
               Retry save
-            </button>
+            </SmallButton>
             {showGoAnyway && (
-              <button
-                className="ui-btn ui-btn-secondary"
-                style={{ padding: "4px 10px" }}
-                onClick={() => navigate("/commit")}
-              >
-                Go anyway
-              </button>
+              <SmallButton onClick={() => navigate("/commit")}>Go anyway</SmallButton>
             )}
           </>
         )}

@@ -26,6 +26,7 @@ import {
 } from "../api/client";
 import { useEnvironment, useSessions } from "../hooks/api";
 import { openSetup } from "../utils/openSetup";
+import { SmallButton } from "../ui/SmallButton";
 import { useStore, useToast, type AnalysisSettings } from "../store";
 import { desktop, isDesktop } from "../desktop";
 import DirectoryPicker, {
@@ -1001,14 +1002,9 @@ export default function Analysis() {
                 >
                   Add all
                 </button>
-                <button
-                  type="button"
-                  className="ui-btn ui-btn-secondary"
-                  style={{ padding: "4px 10px" }}
-                  onClick={() => setPendingRecent(null)}
-                >
+                <SmallButton type="button" onClick={() => setPendingRecent(null)}>
                   Cancel
-                </button>
+                </SmallButton>
               </div>
             )}
           </div>
@@ -1278,16 +1274,14 @@ export default function Analysis() {
         <div className="flex flex-wrap items-center gap-2 text-sm text-warn" role="status">
           <span>{runBlockReason}</span>
           {aiBlocked && (
-            <button
+            <SmallButton
               type="button"
-              className="ui-btn ui-btn-secondary"
-              style={{ padding: "4px 10px" }}
               onClick={() => {
                 void onOpenSetup();
               }}
             >
               Set up AI
-            </button>
+            </SmallButton>
           )}
         </div>
       )}

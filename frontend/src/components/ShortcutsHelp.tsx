@@ -3,6 +3,8 @@
  * Non-modal dialog content: Esc closes and the parent returns focus to its
  * opener button via onClose.
  */
+import { SmallButton } from "../ui/SmallButton";
+
 export function ShortcutsHelpPanel({ onClose }: { onClose: () => void }) {
   return (
     <div
@@ -18,15 +20,9 @@ export function ShortcutsHelpPanel({ onClose }: { onClose: () => void }) {
     >
       <div className="mb-2 flex items-center justify-between">
         <h3 className="font-medium">Keyboard shortcuts</h3>
-        <button
-          type="button"
-          className="ui-btn ui-btn-secondary"
-          style={{ padding: "4px 10px" }}
-          autoFocus
-          onClick={onClose}
-        >
+        <SmallButton type="button" autoFocus onClick={onClose}>
           Close
-        </button>
+        </SmallButton>
       </div>
       <ul className="grid grid-cols-1 gap-1 text-text-dim sm:grid-cols-2">
         <li><kbd>↑</kbd>/<kbd>↓</kbd> Move between rows</li>
