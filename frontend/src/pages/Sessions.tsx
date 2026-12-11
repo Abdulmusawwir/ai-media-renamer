@@ -15,8 +15,16 @@ import { relativeFromIso } from "../utils/relativeTime";
 import { sessionKey } from "../utils/analysisResults";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { InlineError } from "../ui/InlineError";
+import { EmptyState } from "../ui/EmptyState";
+import {
+  TABLE_CLASS,
+  TABLE_HEAD_CLASS,
+  TABLE_HEAD_RIGHT_CLASS,
+  TABLE_HEAD_ROW_CLASS,
+  TABLE_SHELL_CLASS,
+} from "../ui/table";
 
-function sessionId(s: { name?: string; path?: string }): string {
+function sessionId(s: { path: string }): string {
   return sessionKey(s);
 }
 
@@ -162,19 +170,13 @@ export default function Sessions() {
         </div>
       )}
 
-      <div className="ui-scroll overflow-x-auto rounded-lg border border-border bg-bg-elev">
-        <table className="ui-table w-full border-collapse text-sm">
+      <div className={TABLE_SHELL_CLASS}>
+        <table className={TABLE_CLASS}>
           <thead>
-            <tr className="border-b border-border">
-              <th className="px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-text-dim">
-                Session
-              </th>
-              <th className="px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-text-dim">
-                Modified
-              </th>
-              <th className="px-3 py-2 text-right text-[11px] font-semibold uppercase tracking-wide text-text-dim">
-                Actions
-              </th>
+            <tr className={TABLE_HEAD_ROW_CLASS}>
+              <th className={TABLE_HEAD_CLASS}>Session</th>
+              <th className={TABLE_HEAD_CLASS}>Created</th>
+              <th className={TABLE_HEAD_RIGHT_CLASS}>Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -191,8 +193,7 @@ export default function Sessions() {
                     </span>
                   </td>
                   <td className="px-3 py-1.5 text-text-dim">
-                    {relativeFromIso(String(s.created ?? s.modified ?? "")) ||
-                      String(s.created ?? s.modified ?? "")}
+                    {relativeFromIso(s.created) || s.created}
                   </td>
                   <td className="px-3 py-1.5">
                     <div className="flex justify-end gap-2">
@@ -222,27 +223,25 @@ export default function Sessions() {
                 <td
                   colSpan={3}
                 >
-                  <div className="ui-empty">
-                    <span className="ui-empty-icon"><FolderOpen size={18} /></span>
-                    {stagedCount > 0 ? (
-                      <>
-                        <span>No saved sessions yet. Save the current staging set to keep it.</span>
-                        <button className="ui-btn ui-btn-primary ui-empty-action" onClick={onSave} disabled={save.isPending}>
+                  <EmptyState
+                    icon={FolderOpen}
+                    message={
+                      stagedCount > 0
+                        ? "No saved sessions yet. Save the current staging set to keep it."
+                        : "No saved sessions yet, and nothing is staged right now."
+                    }
+                    actionLabel={
+                      stagedCount > 0 ? (
+                        <>
                           <Save size={15} /> Save current session
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <span>No saved sessions yet, and nothing is staged right now.</span>
-                        <button
-                          className="ui-btn ui-btn-primary ui-empty-action"
-                          onClick={() => navigate("/analysis")}
-                        >
-                          Run an analysis first
-                        </button>
-                      </>
-                    )}
-                  </div>
+                        </>
+                      ) : (
+                        "Run an analysis first"
+                      )
+                    }
+                    onAction={stagedCount > 0 ? onSave : () => navigate("/analysis")}
+                    actionDisabled={save.isPending}
+                  />
                 </td>
               </tr>
             )}

@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { motion } from "framer-motion";
 import { Check, Download, FolderOpen, Minus, RefreshCw, Sparkles, Square, X } from "lucide-react";
 import { PageHeader } from "../components/PageHeader";
 import { Tooltip } from "../components/Tooltip";
@@ -15,6 +14,7 @@ import {
   type SetupStatus,
 } from "../api/client";
 import { InlineError } from "../ui/InlineError";
+import { ProgressBar } from "../ui/ProgressBar";
 
 const INITIAL_STATUS: SetupStatus = {
   running: false,
@@ -356,23 +356,7 @@ export default function Setup() {
             {status.running ? <Spinner size={16} /> : <Check size={16} className="text-ok" />}
             {status.label || "Preparing setup…"}
           </div>
-          <div
-            className="h-2 w-full overflow-hidden rounded-full bg-bg-elev-2"
-            role="progressbar"
-            aria-label="Setup progress"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.min(100, Math.max(0, Math.round(status.progress)))}
-          >
-            <motion.div
-              className="h-full w-full origin-left bg-accent"
-              initial={{ scaleX: 0 }}
-              animate={{
-                scaleX: Math.min(100, Math.max(0, status.progress)) / 100,
-              }}
-              transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
-            />
-          </div>
+          <ProgressBar value={status.progress} ariaLabel="Setup progress" />
           {status.info && <p className="text-xs text-text-dim">{status.info}</p>}
           <div className="h-44 overflow-auto whitespace-pre-wrap rounded-md border border-border bg-bg p-2 font-mono text-xs leading-relaxed text-text-dim">
             {status.events

@@ -2,7 +2,6 @@ import { PageHeader } from "../components/PageHeader";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useDropzone } from "react-dropzone";
-import { motion } from "framer-motion";
 import {
   Check,
   Clock,
@@ -27,6 +26,7 @@ import {
 import { useEnvironment, useSessions } from "../hooks/api";
 import { openSetup } from "../utils/openSetup";
 import { SmallButton } from "../ui/SmallButton";
+import { ProgressBar } from "../ui/ProgressBar";
 import { useStore, useToast, type AnalysisSettings } from "../store";
 import { desktop, isDesktop } from "../desktop";
 import DirectoryPicker, {
@@ -113,8 +113,8 @@ export default function Analysis() {
   const latestSession = (() => {
     const list = [...(sessionsQuery.data?.sessions ?? [])];
     list.sort((a, b) => {
-      const ta = Date.parse(String(a.created ?? a.modified ?? ""));
-      const tb = Date.parse(String(b.created ?? b.modified ?? ""));
+      const ta = Date.parse(a.created);
+      const tb = Date.parse(b.created);
       return (Number.isNaN(tb) ? 0 : tb) - (Number.isNaN(ta) ? 0 : ta);
     });
     return list[0];
@@ -813,9 +813,7 @@ export default function Analysis() {
           <span className="text-text-dim">
             Last saved session:{" "}
             <span className="font-semibold text-text">
-              {relativeFromIso(
-                String(latestSession.created ?? latestSession.modified ?? "")
-              ) ||
+              {relativeFromIso(latestSession.created) ||
                 sessionKey(latestSession) ||
                 "saved session"}
             </span>
@@ -1359,21 +1357,7 @@ export default function Analysis() {
                 )}
             </span>
           </div>
-          <div
-            className="h-2 w-full overflow-hidden rounded-full bg-bg-elev-2"
-            role="progressbar"
-            aria-label="Analysis progress"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={pct}
-          >
-            <motion.div
-              className="h-full w-full origin-left bg-accent"
-              initial={{ scaleX: 0 }}
-              animate={{ scaleX: pct / 100 }}
-              transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
-            />
-          </div>
+          <ProgressBar value={pct} ariaLabel="Analysis progress" />
           <div
             ref={logRef}
             className="mt-3 h-44 overflow-auto whitespace-pre-wrap rounded-md border border-border bg-bg p-2 font-mono text-xs leading-relaxed text-text-dim"
