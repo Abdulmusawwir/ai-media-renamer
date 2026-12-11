@@ -140,13 +140,9 @@ export type EnvironmentResponse = components["schemas"]["EnvironmentResponse"];
 
 export type ModelsResponse = components["schemas"]["ModelsResponse"];
 
-// Generated SessionInfo extended with the legacy display fields Sessions.tsx
-// still reads; `modified` is never sent by the API (the timestamp is `created`).
-export type SessionInfo = components["schemas"]["SessionInfo"] & {
-  name?: string;
-  modified?: string;
-  size?: number;
-};
+// Generated SessionInfo: path, created and asset_count are the only fields
+// the API sends (there is no legacy name/modified/size).
+export type SessionInfo = components["schemas"]["SessionInfo"];
 
 export type AnalysisRunState = components["schemas"]["RunState"];
 
