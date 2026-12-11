@@ -19,6 +19,7 @@ import { useStore, useToast } from "./store";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { Tooltip } from "./components/Tooltip";
 import DesktopBridge from "./components/DesktopBridge";
+import RouteSkeleton from "./components/RouteSkeleton";
 import { getHealth } from "./api/client";
 import { desktop, isDesktop } from "./desktop";
 import Analysis from "./pages/Analysis";
@@ -40,14 +41,6 @@ const PAGE_COMPONENTS: Record<string, ComponentType> = {
   settings: SettingsPage,
   models: ModelsPage,
 };
-
-const RouteSkeleton = () => (
-  <div className="space-y-4" role="status" aria-label="Loading page">
-    <div className="h-12 animate-pulse rounded-lg bg-bg-elev-2" />
-    <div className="h-40 animate-pulse rounded-lg bg-bg-elev-2" />
-    <div className="h-24 animate-pulse rounded-lg bg-bg-elev-2" />
-  </div>
-);
 
 const NAV_ITEMS = [
   { to: "/analysis", label: "Analysis", icon: Upload, hint: "Add media and run AI analysis" },

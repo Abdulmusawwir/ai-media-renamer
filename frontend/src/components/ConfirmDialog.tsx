@@ -1,25 +1,38 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 
 /**
- * Shared confirmation dialog on the native <dialog> element: free focus
- * trap, Esc/backdrop cancel, inert background. Cancel holds initial focus
+ * Shared dialog on the native <dialog> element: free focus trap,
+ * Esc/backdrop cancel, inert background. Cancel holds initial focus
  * (safe default for destructive actions). Parent owns `open` state and
  * closes it from the confirm/cancel handlers.
+ *
+ * Optional slots keep richer dialogs on the same focus/close logic:
+ * `children` renders a body between the description and the buttons,
+ * `busy`/`confirmDisabled` gate the confirm button, and `wide` widens the
+ * panel for preview-style content.
  */
 export default function ConfirmDialog({
   open,
   title,
   description,
+  children,
   confirmLabel,
   danger = false,
+  busy = false,
+  confirmDisabled = false,
+  wide = false,
   onConfirm,
   onCancel,
 }: {
   open: boolean;
   title: string;
   description?: ReactNode;
+  children?: ReactNode;
   confirmLabel: string;
   danger?: boolean;
+  busy?: boolean;
+  confirmDisabled?: boolean;
+  wide?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -42,7 +55,9 @@ export default function ConfirmDialog({
     <dialog
       ref={dialogRef}
       aria-labelledby={titleId}
-      className="w-[min(440px,92vw)] rounded-lg border border-border bg-bg-elev p-5 text-text shadow-xl"
+      className={`rounded-lg border border-border bg-bg-elev p-5 text-text shadow-xl ${
+        wide ? "w-[min(560px,92vw)]" : "w-[min(440px,92vw)]"
+      }`}
       onCancel={onCancel}
       onClick={(e) => {
         if (e.target === dialogRef.current) onCancel();
@@ -52,6 +67,7 @@ export default function ConfirmDialog({
         {title}
       </h3>
       {description && <div className="mb-4 text-sm text-text-dim">{description}</div>}
+      {children}
       <div className="flex justify-end gap-2">
         <button
           ref={cancelRef}
@@ -65,8 +81,10 @@ export default function ConfirmDialog({
           type="button"
           className={danger ? "ui-btn ui-btn-danger" : "ui-btn ui-btn-primary"}
           onClick={onConfirm}
+          disabled={busy || confirmDisabled}
+          aria-busy={busy || undefined}
         >
-          {confirmLabel}
+          {busy ? "Working…" : confirmLabel}
         </button>
       </div>
     </dialog>
