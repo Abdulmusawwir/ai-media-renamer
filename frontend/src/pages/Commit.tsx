@@ -1,5 +1,5 @@
 import { PageHeader } from "../components/PageHeader";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { GitCommit, Undo2, Download, ArrowLeft } from "lucide-react";
 import { useStaging, useCommit, useRollback, downloadStagingCsv } from "../hooks/api";
@@ -71,8 +71,6 @@ export default function Commit() {
   }, [rows, selectedIds, scope]);
 
   const [dialogOpen, setDialogOpen] = useState(false);
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const cancelButtonRef = useRef<HTMLButtonElement>(null);
   const [preview, setPreview] = useState<CommitPreviewEntry[] | null>(null);
   const [previewCounts, setPreviewCounts] = useState<{
     ready: number;
@@ -101,14 +99,6 @@ export default function Commit() {
   } | null>(null);
   const [summary, setSummary] = useState<CommitResponse | null>(null);
   const [summaryRows, setSummaryRows] = useState<StagedAsset[]>([]);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialogOpen && dialog && !dialog.open) {
-      dialog.showModal();
-      cancelButtonRef.current?.focus();
-    }
-  }, [dialogOpen]);
 
   useEffect(() => {
     if (!dialogOpen) return;
@@ -177,7 +167,7 @@ export default function Commit() {
       setSummary(res);
       setSummaryRows(toCommit);
       loadBatches();
-      dialogRef.current?.close();
+      setDialogOpen(false);
       setStagingSelection((prev) => {
         const next = { ...prev };
         toCommit.forEach((row, index) => {
@@ -490,15 +480,24 @@ export default function Commit() {
         </div>
       )}
 
-      <dialog
-        ref={dialogRef}
-        onClose={() => setDialogOpen(false)}
-        className="w-[min(560px,92vw)] rounded-lg border border-border bg-bg-elev p-5 text-text shadow-xl"
-        aria-labelledby="commit-dialog-title"
+      <ConfirmDialog
+        open={dialogOpen}
+        wide
+        title={`Commit ${scopedRows.length} file${scopedRows.length === 1 ? "" : "s"}?`}
+        confirmLabel={`Commit ${scopedRows.length} file${scopedRows.length === 1 ? "" : "s"}`}
+        busy={commitMut.isPending}
+        confirmDisabled={
+          previewLoading ||
+          !preview ||
+          !!previewError ||
+          previewBlocking ||
+          scopedRows.length === 0
+        }
+        onConfirm={() => {
+          void doCommit();
+        }}
+        onCancel={() => setDialogOpen(false)}
       >
-        <h2 id="commit-dialog-title" className="mb-3 text-base font-semibold">
-          Commit {scopedRows.length} file{scopedRows.length === 1 ? "" : "s"}?
-        </h2>
         <div className="mb-3 space-y-2 text-sm">
           <label className="flex items-center gap-2">
             <input
@@ -641,34 +640,7 @@ export default function Commit() {
             )}
           </div>
         )}
-        <div className="flex justify-end gap-2">
-          <button
-            ref={cancelButtonRef}
-            type="button"
-            className="ui-btn ui-btn-secondary"
-            onClick={() => dialogRef.current?.close()}
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="ui-btn ui-btn-primary"
-            disabled={
-              previewLoading ||
-              !preview ||
-              !!previewError ||
-              previewBlocking ||
-              scopedRows.length === 0 ||
-              commitMut.isPending
-            }
-            onClick={() => {
-              void doCommit();
-            }}
-          >
-            {commitMut.isPending ? "Working…" : `Commit ${scopedRows.length} file${scopedRows.length === 1 ? "" : "s"}`}
-          </button>
-        </div>
-      </dialog>
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={pendingRollback !== null}
