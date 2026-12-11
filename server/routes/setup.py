@@ -15,7 +15,12 @@ from fastapi import APIRouter, Depends, HTTPException
 import bootstrap
 import engine
 from server import deps
-from server.schemas import SetupStartRequest
+from server.schemas import (
+    SetupInstalled,
+    SetupPlanResponse,
+    SetupStartRequest,
+    SetupUseCase,
+)
 
 router = APIRouter(prefix="/api/setup", tags=["setup"])
 
@@ -103,27 +108,28 @@ def _worker(profile: list[str]) -> None:
 
 
 @router.get("/plan", dependencies=[Depends(deps.require_auth)])
-def setup_plan() -> dict:
+def setup_plan() -> SetupPlanResponse:
     """Use cases, their needs and the recommended GGUF for each kind."""
     needs = engine.use_cases_needs(list(engine.SETUP_USE_CASES))
-    return {
-        "use_cases": [
-            {
-                "key": key,
-                **{k: value[k] for k in ("label", "desc") if k in value},
-                "needs": sorted(value.get("needs", set())),
-            }
+    return SetupPlanResponse(
+        use_cases=[
+            SetupUseCase(
+                key=key,
+                label=value.get("label", key),
+                desc=value.get("desc", ""),
+                needs=sorted(value.get("needs", set())),
+            )
             for key, value in engine.SETUP_USE_CASES.items()
         ],
-        "needs": sorted(needs),
-        "recommendations": engine.recommended_llamacpp_models(list(engine.SETUP_USE_CASES)),
-        "installed": {
-            "llamacpp": bool(engine._resolve_binary_path("llama-server")),
-            "ffmpeg": bool(engine._resolve_binary_path("ffmpeg")),
-            "exiftool": bool(engine._resolve_binary_path("exiftool")),
-        },
-        "disk_free_bytes": engine.disk_free_bytes(),
-    }
+        needs=sorted(needs),
+        recommendations=engine.recommended_llamacpp_models(list(engine.SETUP_USE_CASES)),
+        installed=SetupInstalled(
+            llamacpp=bool(engine._resolve_binary_path("llama-server")),
+            ffmpeg=bool(engine._resolve_binary_path("ffmpeg")),
+            exiftool=bool(engine._resolve_binary_path("exiftool")),
+        ),
+        disk_free_bytes=engine.disk_free_bytes(),
+    )
 
 
 @router.post("/start", dependencies=[Depends(deps.require_auth)])

@@ -39,3 +39,9 @@ def test_models_endpoint_returns_catalog(monkeypatch):
     client = TestClient(app)
     body = client.get("/api/models").json()
     assert body["models"] == ["qwen2.5vl:7b"]
+
+
+def test_download_status_idle_shape():
+    """The response model keeps every documented status field."""
+    body = TestClient(app).get("/api/models/never-requested-model/download-status").json()
+    assert body == {"state": "idle", "downloaded": 0, "total": None, "error": None}

@@ -206,13 +206,7 @@ export function browseFolder(
   return request<BrowseResponse>("GET", qs ? `/api/browse?${qs}` : "/api/browse");
 }
 
-export interface DiagnosticsResponse {
-  version: string;
-  environment: EnvironmentResponse & Record<string, unknown>;
-  config: Json;
-  disk_free_bytes: number | null;
-  recent_logs: { file: string; lines: string[] }[];
-}
+export type DiagnosticsResponse = components["schemas"]["DiagnosticsResponse"];
 
 export function getDiagnostics(): Promise<DiagnosticsResponse> {
   return request<DiagnosticsResponse>("GET", "/api/diagnostics");
@@ -265,53 +259,22 @@ export interface CommitPayload {
   skip_metadata?: boolean;
 }
 
-export interface CommitAssetResult {
-  status: "committed" | "moved_metadata_failed" | "already_committed" | "failed" | string;
-  new_path: string | null;
-  error: string | null;
-}
+export type CommitAssetResult = components["schemas"]["CommitAssetResult"];
 
-export interface CommitResponse {
-  committed: number;
-  moved_metadata_failed: number;
-  already_committed: number;
-  failed: number;
-  batch_id: string | null;
-  results: string[];
-  assets: CommitAssetResult[];
-}
+export type CommitResponse = components["schemas"]["CommitResponse"];
 
-export interface CommitPreviewEntry {
-  original_name: string;
-  original_path: string;
-  staged_name: string;
-  category: string;
-  destination: string | null;
-  status: "ready" | "already_committed" | "missing_source" | "invalid" | string;
-  error: string | null;
-}
+export type CommitPreviewEntry = components["schemas"]["CommitPreviewEntry"];
 
-export interface CommitPreviewResponse {
-  assets: CommitPreviewEntry[];
-  counts: {
-    ready: number;
-    already_committed: number;
-    missing_source: number;
-    invalid: number;
-    source_changed: number;
-  };
-  total: number;
-}
+export type CommitPreviewResponse = components["schemas"]["CommitPreviewResponse"];
 
-export interface RollbackBatchSummary {
-  batch_id: string;
-  timestamp: string;
-  target_dir: string;
-  count: number;
-}
+export type RollbackBatchSummary = components["schemas"]["RollbackBatchSummary"];
 
-export function getRollbackBatches(): Promise<{ batches: RollbackBatchSummary[] }> {
-  return request<{ batches: RollbackBatchSummary[] }>("GET", "/api/rollback/batches");
+export type RollbackBatchesResponse = components["schemas"]["RollbackBatchesResponse"];
+
+export type RollbackResponse = components["schemas"]["RollbackResponse"];
+
+export function getRollbackBatches(): Promise<RollbackBatchesResponse> {
+  return request<RollbackBatchesResponse>("GET", "/api/rollback/batches");
 }
 
 export function commit(payload: CommitPayload): Promise<CommitResponse> {
@@ -322,31 +285,13 @@ export function previewCommit(payload: CommitPayload): Promise<CommitPreviewResp
   return request<CommitPreviewResponse>("POST", "/api/commit/preview", payload);
 }
 
-export function rollback(batchId?: string): Promise<Json> {
-  // Route accepts an optional empty body; send {batch_id} only when targeted.
-  const url = `${API_BASE}/api/rollback`;
-  const headers: Record<string, string> = {};
-  if (_cachedToken) headers["Authorization"] = `Bearer ${_cachedToken}`;
-  const init: RequestInit = { method: "POST", headers };
-  if (batchId) {
-    headers["Content-Type"] = "application/json";
-    init.body = JSON.stringify({ batch_id: batchId });
-  }
-  return fetch(url, init).then(async (res) => {
-    if (!res.ok) {
-      let detail = `${res.status} ${res.statusText}`;
-      try {
-        const err = await res.json();
-        detail = err.detail || err.message || detail;
-      } catch {
-        /* keep default detail */
-      }
-      throw new Error(`API POST /api/rollback failed: ${detail}`);
-    }
-    const contentType = res.headers.get("content-type") || "";
-    if (contentType.includes("application/json")) return (await res.json()) as Json;
-    return {} as Json;
-  });
+export function rollback(batchId?: string): Promise<RollbackResponse> {
+  // The route accepts an optional body; send {batch_id} only when targeted.
+  return request<RollbackResponse>(
+    "POST",
+    "/api/rollback",
+    batchId ? { batch_id: batchId } : undefined,
+  );
 }
 
 export function listSessions(): Promise<SessionsListResponse> {
@@ -382,12 +327,7 @@ export function downloadModel(name: string): Promise<Json> {
   return request<Json>("POST", "/api/models/download", { model: name });
 }
 
-export interface ModelDownloadStatus {
-  state: "downloading" | "done" | "error" | "idle" | string;
-  downloaded: number;
-  total: number | null;
-  error: string | null;
-}
+export type ModelDownloadStatus = components["schemas"]["ModelDownloadStatus"];
 
 export function getModelDownloadStatus(name: string): Promise<ModelDownloadStatus> {
   return request<ModelDownloadStatus>(
@@ -396,13 +336,7 @@ export function getModelDownloadStatus(name: string): Promise<ModelDownloadStatu
   );
 }
 
-export interface SetupPlan {
-  use_cases: { key: string; label: string; desc: string; needs?: string[] }[];
-  needs: string[];
-  recommendations: Record<string, string>;
-  installed: Record<string, boolean>;
-  disk_free_bytes?: number | null;
-}
+export type SetupPlan = components["schemas"]["SetupPlanResponse"];
 
 export interface SetupEvent {
   at: number;

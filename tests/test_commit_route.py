@@ -363,6 +363,88 @@ def test_rollback_batches_lists_commits(client, tmp_path: Path):
     assert batches[0]["batch_id"]
 
 
+def test_commit_response_keeps_counts_and_assets(client, tmp_path: Path):
+    """The response model must not silently drop the structured fields."""
+    clip = _file(tmp_path / "a" / "clip.mp4")
+    res = client.post(
+        "/api/commit",
+        json={
+            "assets": [_asset(clip, "clip_two")],
+            "sort_folders": False,
+            "skip_metadata": True,
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert set(body) == {
+        "committed",
+        "moved_metadata_failed",
+        "already_committed",
+        "failed",
+        "batch_id",
+        "results",
+        "assets",
+    }
+    assert body["committed"] == 1
+    assert len(body["assets"]) == 1
+    assert set(body["assets"][0]) == {"status", "new_path", "error"}
+    assert body["assets"][0]["status"] == "committed"
+    assert body["assets"][0]["new_path"]
+
+
+def test_commit_preview_response_keeps_counts_and_entries(client, tmp_path: Path):
+    clip = _file(tmp_path / "a" / "clip.mp4")
+    body = client.post(
+        "/api/commit/preview",
+        json={"assets": [_asset(clip, "clip_two")], "sort_folders": False},
+    ).json()
+    assert set(body) == {"assets", "counts", "total"}
+    assert set(body["counts"]) == {
+        "ready",
+        "already_committed",
+        "missing_source",
+        "invalid",
+        "source_changed",
+    }
+    assert set(body["assets"][0]) == {
+        "original_name",
+        "original_path",
+        "staged_name",
+        "category",
+        "destination",
+        "status",
+        "error",
+    }
+
+
+def test_rollback_response_keeps_contract_keys(client):
+    body = client.post("/api/rollback").json()
+    assert set(body) == {
+        "ok",
+        "restored",
+        "failed",
+        "errors",
+        "batch_id",
+        "restored_paths",
+    }
+    assert body["restored_paths"] == []
+
+
+def test_rollback_batches_response_shape(client, tmp_path: Path):
+    clip = _file(tmp_path / "a" / "clip.mp4")
+    client.post(
+        "/api/commit",
+        json={
+            "assets": [_asset(clip, "clip_two")],
+            "sort_folders": False,
+            "skip_metadata": True,
+        },
+    )
+    body = client.get("/api/rollback/batches").json()
+    assert set(body) == {"batches"}
+    assert set(body["batches"][0]) == {"batch_id", "timestamp", "target_dir", "count"}
+
+
 def test_commit_with_explicit_target_dir(client, tmp_path: Path):
     a_dir = tmp_path / "a"
     out_dir = tmp_path / "out"

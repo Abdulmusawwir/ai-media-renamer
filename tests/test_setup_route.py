@@ -65,6 +65,29 @@ def test_setup_plan_lists_use_cases(monkeypatch):
     assert body["installed"]["llamacpp"]
 
 
+def test_setup_plan_keeps_disk_free_bytes(monkeypatch):
+    monkeypatch.setattr(engine, "_resolve_binary_path", lambda name: "stub")
+    monkeypatch.setattr(engine, "disk_free_bytes", lambda path=None: 987654321)
+    monkeypatch.setattr(
+        engine,
+        "recommended_llamacpp_models",
+        lambda profile: {"vision": "qwen2.5vl:7b", "text": "qwen2.5:3b"},
+    )
+
+    body = TestClient(create_app()).get("/api/setup/plan").json()
+
+    assert body["disk_free_bytes"] == 987654321
+    assert set(body) == {
+        "use_cases",
+        "needs",
+        "recommendations",
+        "installed",
+        "disk_free_bytes",
+    }
+    assert set(body["installed"]) == {"llamacpp", "ffmpeg", "exiftool"}
+    assert set(body["use_cases"][0]) == {"key", "label", "desc", "needs"}
+
+
 @pytest.mark.parametrize("profile", [[], ["unknown-use-case"]])
 def test_setup_start_rejects_empty_or_unknown_profile(profile):
     resp = TestClient(create_app()).post("/api/setup/start", json={"profile": profile})

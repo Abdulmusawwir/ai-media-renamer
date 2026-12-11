@@ -213,3 +213,149 @@ class BrowseResponse(BaseModel):
     total_files: int
     truncated: bool
     scanned_capped: bool
+
+
+class CommitAssetResult(BaseModel):
+    """One per-asset outcome in POST /api/commit (aligned with request order)."""
+
+    status: str
+    new_path: str | None
+    error: str | None
+
+
+class CommitResponse(BaseModel):
+    """POST /api/commit - summary counts plus structured per-asset results.
+
+    ``results`` keeps the legacy per-asset strings for older clients; ``assets``
+    is the structured truth (status/new_path/error) in the same order.
+    """
+
+    committed: int
+    moved_metadata_failed: int
+    already_committed: int
+    failed: int
+    batch_id: str | None
+    results: list[str]
+    assets: list[CommitAssetResult]
+
+
+class CommitPreviewEntry(BaseModel):
+    """One predicted commit destination in POST /api/commit/preview."""
+
+    original_name: str
+    original_path: str
+    staged_name: str
+    category: str
+    destination: str | None
+    status: str
+    error: str | None
+
+
+class CommitPreviewCounts(BaseModel):
+    """Per-status totals in a commit preview."""
+
+    ready: int
+    already_committed: int
+    missing_source: int
+    invalid: int
+    source_changed: int
+
+
+class CommitPreviewResponse(BaseModel):
+    """POST /api/commit/preview - predicted destinations and status counts."""
+
+    assets: list[CommitPreviewEntry]
+    counts: CommitPreviewCounts
+    total: int
+
+
+class RollbackResponse(BaseModel):
+    """POST /api/rollback - restored/failed counts and per-file errors."""
+
+    ok: bool
+    restored: int
+    failed: int
+    errors: list[str]
+    batch_id: str | None
+    restored_paths: list[str]
+
+
+class RollbackBatchSummary(BaseModel):
+    """One undoable commit batch in GET /api/rollback/batches."""
+
+    batch_id: str
+    timestamp: str
+    target_dir: str
+    count: int
+
+
+class RollbackBatchesResponse(BaseModel):
+    """GET /api/rollback/batches - undoable batches (newest first)."""
+
+    batches: list[RollbackBatchSummary]
+
+
+class SetupUseCase(BaseModel):
+    """One selectable use case in GET /api/setup/plan."""
+
+    key: str
+    label: str
+    desc: str
+    needs: list[str]
+
+
+class SetupInstalled(BaseModel):
+    """Which setup dependencies are already present on this machine."""
+
+    llamacpp: bool
+    ffmpeg: bool
+    exiftool: bool
+
+
+class SetupPlanResponse(BaseModel):
+    """GET /api/setup/plan - use cases, needs, recommendations, disk space."""
+
+    use_cases: list[SetupUseCase]
+    needs: list[str]
+    recommendations: dict[str, str]
+    installed: SetupInstalled
+    disk_free_bytes: int | None
+
+
+class DiagnosticsLogFile(BaseModel):
+    """Tail of one log file inside the diagnostics bundle."""
+
+    file: str
+    lines: list[str]
+
+
+class DiagnosticsResponse(BaseModel):
+    """GET /api/diagnostics - paste-safe support bundle."""
+
+    version: str
+    environment: EnvironmentResponse
+    config: dict[str, Any]
+    disk_free_bytes: int | None
+    recent_logs: list[DiagnosticsLogFile]
+
+
+class StagingBulkResponse(BaseModel):
+    """POST /api/staging/bulk - number of staged rows the edit matched."""
+
+    applied: int
+
+
+class StagingImportResponse(BaseModel):
+    """POST /api/staging/import - rows imported plus CSV warnings."""
+
+    imported: int
+    warnings: list[str]
+
+
+class ModelDownloadStatus(BaseModel):
+    """GET /api/models/{name}/download-status - progress for one model."""
+
+    state: str
+    downloaded: int
+    total: int | None
+    error: str | None
