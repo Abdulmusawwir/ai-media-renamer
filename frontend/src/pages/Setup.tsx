@@ -14,6 +14,7 @@ import {
   startSetup,
   type SetupStatus,
 } from "../api/client";
+import { InlineError } from "../ui/InlineError";
 
 const INITIAL_STATUS: SetupStatus = {
   running: false,
@@ -199,19 +200,12 @@ export default function Setup() {
       {phase === "select" && (
         <>
           {planError && (
-            <div className="ui-inline-error flex flex-wrap items-center justify-between gap-2" role="alert">
-              <span>Could not load the setup plan: {planError}</span>
-              <button
-                type="button"
-                className="ui-btn ui-btn-secondary"
-                style={{ padding: "4px 10px" }}
-                onClick={() => {
-                  void loadPlan();
-                }}
-              >
-                Retry
-              </button>
-            </div>
+            <InlineError
+              message={<>Could not load the setup plan: {planError}</>}
+              onRetry={() => {
+                void loadPlan();
+              }}
+            />
           )}
           <div className="ui-surface">
             <div className="mb-3 text-sm font-medium">What do you plan to rename?</div>

@@ -7,6 +7,7 @@ import { useToast } from "../store";
 import { Skeleton, SkeletonRows, Spinner } from "../components/Skeleton";
 import { Tooltip } from "../components/Tooltip";
 import { getModelDownloadStatus, type ModelDownloadStatus } from "../api/client";
+import { InlineError } from "../ui/InlineError";
 
 const fmtMB = (n: number) => `${(n / 1048576).toFixed(1)} MB`;
 
@@ -117,19 +118,12 @@ export default function Models() {
           title="Models"
           description="Available providers and models. Downloads are handled by the backend setup tooling."
         />
-        <div className="ui-inline-error flex flex-wrap items-center justify-between gap-2" role="alert">
-          <span>Failed to load models: {String(query.error)}</span>
-          <button
-            type="button"
-            className="ui-btn ui-btn-secondary"
-            style={{ padding: "4px 10px" }}
-            onClick={() => {
-              void query.refetch();
-            }}
-          >
-            Retry
-          </button>
-        </div>
+        <InlineError
+          message={<>Failed to load models: {String(query.error)}</>}
+          onRetry={() => {
+            void query.refetch();
+          }}
+        />
       </div>
     );
   }

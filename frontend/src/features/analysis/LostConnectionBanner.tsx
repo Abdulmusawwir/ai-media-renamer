@@ -1,4 +1,5 @@
 import { Spinner } from "../../components/Skeleton";
+import { SmallButton } from "../../ui/SmallButton";
 
 interface LostConnectionBannerProps {
   phase: "checking" | "unconfirmed" | null;
@@ -30,22 +31,12 @@ export function LostConnectionBanner({
         Still running on this computer, but we can’t follow it here. Check Staging
         in a minute, or re-run.
       </span>
-      <button
-        type="button"
-        className="ui-btn ui-btn-secondary"
-        style={{ padding: "4px 10px" }}
-        onClick={onCheckAgain}
-      >
+      <SmallButton type="button" onClick={onCheckAgain}>
         Check again
-      </button>
-      <button
-        type="button"
-        className="ui-btn ui-btn-secondary"
-        style={{ padding: "4px 10px" }}
-        onClick={onRerun}
-      >
+      </SmallButton>
+      <SmallButton type="button" onClick={onRerun}>
         Re-run
-      </button>
+      </SmallButton>
     </div>
   );
 }
