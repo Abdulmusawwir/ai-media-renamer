@@ -52,11 +52,22 @@ def _collect(ws, terminal=("complete", "cancelled"), limit=20):
 def test_rest_smoke():
     client = TestClient(app)
     assert client.get("/health").json()["status"] == "ok"
-    assert client.get("/api/environment").status_code == 200
+    env = client.get("/api/environment").json()
+    assert set(env) == {
+        "ffmpeg",
+        "exiftool",
+        "llamacpp_running",
+        "model_available",
+        "text_model_available",
+        "vision_models",
+        "text_models",
+        "errors",
+    }
     cfg = client.get("/api/config").json()
     assert isinstance(cfg, dict) and "logging" in cfg
     models = client.get("/api/models").json()
-    assert "providers" in models and "current_provider" in models
+    assert set(models) == {"providers", "current_provider", "models", "catalog"}
+    assert all(set(entry) == {"provider", "name"} for entry in models["catalog"])
 
 
 def test_ws_analysis_flow(monkeypatch, tmp_path):
@@ -142,6 +153,8 @@ def test_ws_run_protocol_events(monkeypatch, tmp_path):
     assert complete["count"] == 1
     # Probe state matches this run (the disconnect-recovery contract).
     body = client.get("/api/staging").json()
+    assert set(body) == {"assets", "count", "run"}
+    assert set(body["run"]) == {"id", "status", "processed", "total", "errors"}
     assert body["run"]["id"] == complete["run_id"]
     assert body["run"]["status"] == "complete"
     assert body["run"]["processed"] == 2

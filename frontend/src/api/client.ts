@@ -136,48 +136,31 @@ export interface StagedAsset {
   selected?: boolean;
 }
 
-export interface EnvironmentResponse {
-  ffmpeg: boolean;
-  exiftool: boolean;
-  llamacpp_running: boolean;
-  model_available: boolean;
-  text_model_available?: boolean;
-  vision_models: string[];
-  text_models: string[];
-  errors: string[];
-}
+export type EnvironmentResponse = components["schemas"]["EnvironmentResponse"];
 
-export interface ModelsResponse {
-  providers: string[];
-  current_provider: string;
-  models: string[];
-  catalog: { provider: string; name: string }[];
-}
+export type ModelsResponse = components["schemas"]["ModelsResponse"];
 
-export interface SessionInfo {
+// Generated SessionInfo extended with the legacy display fields Sessions.tsx
+// still reads; `modified` is never sent by the API (the timestamp is `created`).
+export type SessionInfo = components["schemas"]["SessionInfo"] & {
   name?: string;
-  path?: string;
-  /** The API reports the save timestamp here, not as `modified`. */
-  created?: string;
   modified?: string;
-  asset_count?: number;
   size?: number;
-  [key: string]: unknown;
-}
+};
 
-export interface AnalysisRunState {
-  id: string;
-  status: "running" | "complete" | "cancelled" | "failed" | string;
-  processed: number;
-  total: number;
-  errors: { name: string; error: string }[];
-}
+export type AnalysisRunState = components["schemas"]["RunState"];
 
-export interface StagingList {
+// The envelope mirrors StagingResponse; `assets` stays the app's StagedAsset
+// view because staged rows are open-ended engine dicts on the backend.
+export type StagingList = Omit<components["schemas"]["StagingResponse"], "assets"> & {
   assets: StagedAsset[];
-  count: number;
-  run?: AnalysisRunState | null;
-}
+};
+
+export type StagingSaveResponse = components["schemas"]["StagingSaveResponse"];
+
+export type SessionsListResponse = components["schemas"]["SessionsListResponse"];
+
+export type SessionLoadResponse = components["schemas"]["SessionLoadResponse"];
 
 export interface BrowseEntry {
   name: string;
@@ -251,8 +234,8 @@ export function getStaging(includeThumbs = false): Promise<StagingList> {
 }
 
 // PUT /api/staging expects the full list (array) as the body.
-export function putStaging(rows: StagedAsset[]): Promise<{ count: number }> {
-  return request<{ count: number }>("PUT", "/api/staging", rows);
+export function putStaging(rows: StagedAsset[]): Promise<StagingSaveResponse> {
+  return request<StagingSaveResponse>("PUT", "/api/staging", rows);
 }
 
 export function bulkUpdateStaging(payload: {
@@ -370,8 +353,8 @@ export function rollback(batchId?: string): Promise<Json> {
   });
 }
 
-export function listSessions(): Promise<{ sessions: SessionInfo[] }> {
-  return request<{ sessions: SessionInfo[] }>("GET", "/api/sessions");
+export function listSessions(): Promise<SessionsListResponse> {
+  return request<SessionsListResponse>("GET", "/api/sessions");
 }
 
 export function saveSession(settings: Json = {}): Promise<{ saved: boolean; path: string }> {
@@ -380,8 +363,8 @@ export function saveSession(settings: Json = {}): Promise<{ saved: boolean; path
   });
 }
 
-export function loadSession(id: string): Promise<{ loaded: string; asset_count: number }> {
-  return request<{ loaded: string; asset_count: number }>(
+export function loadSession(id: string): Promise<SessionLoadResponse> {
+  return request<SessionLoadResponse>(
     "GET",
     `/api/sessions/${encodeURIComponent(id)}`
   );

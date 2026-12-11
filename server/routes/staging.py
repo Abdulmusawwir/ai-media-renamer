@@ -10,13 +10,18 @@ from fastapi.responses import PlainTextResponse
 
 import engine
 from server import deps
-from server.schemas import StagingBulkRequest, StagingImportRequest
+from server.schemas import (
+    StagingBulkRequest,
+    StagingImportRequest,
+    StagingResponse,
+    StagingSaveResponse,
+)
 
 router = APIRouter(prefix="/api", tags=["staging"])
 
 
 @router.get("/staging", dependencies=[Depends(deps.require_auth)])
-def get_staging(include_thumbs: bool = Query(default=False)) -> dict:
+def get_staging(include_thumbs: bool = Query(default=False)) -> StagingResponse:
     """Return the current staging list plus the last analysis run state.
 
     Thumbnails (base64_data) are stripped unless ``include_thumbs=true``:
@@ -29,15 +34,15 @@ def get_staging(include_thumbs: bool = Query(default=False)) -> dict:
         assets = [
             {**row, "base64_data": ""} if row.get("base64_data") else row for row in assets
         ]
-    return {
-        "assets": assets,
-        "count": len(deps.ACTIVE_STAGING),
-        "run": deps.get_run_state(),
-    }
+    return StagingResponse(
+        assets=assets,
+        count=len(deps.ACTIVE_STAGING),
+        run=deps.get_run_state(),
+    )
 
 
 @router.put("/staging", dependencies=[Depends(deps.require_auth)])
-def put_staging(assets: list[dict]) -> dict:
+def put_staging(assets: list[dict]) -> StagingSaveResponse:
     """Replace the entire staging list.
 
     Clients strip ``base64_data`` thumbnails from autosave payloads (they can
@@ -67,7 +72,7 @@ def put_staging(assets: list[dict]) -> dict:
     # Ensure original_path strings are preserved as-is (engine expects str/Path).
     deps.set_active_staging(assets)
     deps.write_staging_draft()
-    return {"count": len(deps.ACTIVE_STAGING)}
+    return StagingSaveResponse(count=len(deps.ACTIVE_STAGING))
 
 
 @router.post("/staging/bulk", dependencies=[Depends(deps.require_auth)])

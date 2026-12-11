@@ -90,24 +90,93 @@ class SessionCreateRequest(BaseModel):
 
 
 class EnvironmentResponse(BaseModel):
-    """Tool/service availability snapshot."""
+    """Tool/service availability snapshot (one key per ``check_environment``).
 
-    ffmpeg: bool = False
-    exiftool: bool = False
-    llamacpp_running: bool = False
-    model_available: bool = False
-    vision_models: list[str] = Field(default_factory=list)
-    text_models: list[str] = Field(default_factory=list)
-    errors: list[str] = Field(default_factory=list)
+    Fields are required (no defaults) on purpose: the route always sends them,
+    and defaults would make every property optional in the generated TS types.
+    """
+
+    ffmpeg: bool
+    exiftool: bool
+    llamacpp_running: bool
+    model_available: bool
+    text_model_available: bool
+    vision_models: list[str]
+    text_models: list[str]
+    errors: list[str]
+
+
+class ModelCatalogEntry(BaseModel):
+    """One model in the configured provider catalog."""
+
+    provider: str
+    name: str
 
 
 class ModelsResponse(BaseModel):
     """Available models and providers."""
 
-    providers: list[str] = Field(default_factory=list)
-    current_provider: str = ""
-    models: list[str] = Field(default_factory=list)
-    catalog: list[dict[str, Any]] = Field(default_factory=list)
+    providers: list[str]
+    current_provider: str
+    models: list[str]
+    catalog: list[ModelCatalogEntry]
+
+
+class RunError(BaseModel):
+    """One per-asset failure recorded on an analysis run."""
+
+    name: str
+    error: str
+
+
+class RunState(BaseModel):
+    """Last analysis run identity/state, exposed on GET /api/staging.
+
+    A client whose socket dropped probes this by run id to decide whether
+    ITS run finished instead of adopting whatever staging contains.
+    """
+
+    id: str
+    status: str
+    processed: int
+    total: int
+    errors: list[RunError]
+
+
+class StagingResponse(BaseModel):
+    """GET /api/staging - staged rows plus the last analysis run state."""
+
+    assets: list[dict[str, Any]]
+    count: int
+    run: RunState | None
+
+
+class StagingSaveResponse(BaseModel):
+    """PUT /api/staging - number of rows saved."""
+
+    count: int
+
+
+class SessionInfo(BaseModel):
+    """One saved session file as listed by GET /api/sessions."""
+
+    path: str
+    created: str
+    asset_count: int
+
+
+class SessionsListResponse(BaseModel):
+    """GET /api/sessions - saved session files (newest first)."""
+
+    sessions: list[SessionInfo]
+
+
+class SessionLoadResponse(BaseModel):
+    """GET /api/sessions/{session_id} - restored staging summary."""
+
+    loaded: str
+    asset_count: int
+    settings: dict[str, Any]
 
 
 class BrowseFolderEntry(BaseModel):

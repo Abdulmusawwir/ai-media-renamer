@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 import engine
 from server import deps
-from server.schemas import ModelsDownloadRequest, ModelsResponse
+from server.schemas import ModelCatalogEntry, ModelsDownloadRequest, ModelsResponse
 
 router = APIRouter(prefix="/api", tags=["models"])
 
@@ -30,10 +30,8 @@ def _record_state(name: str, **fields: Any) -> None:
         _DOWNLOAD_STATE[name] = state
 
 
-@router.get(
-    "/models", response_model=ModelsResponse, dependencies=[Depends(deps.require_auth)]
-)
-def get_models() -> dict:
+@router.get("/models", dependencies=[Depends(deps.require_auth)])
+def get_models() -> ModelsResponse:
     """Return registered providers, the active provider, and available models."""
     providers = engine.list_providers()
     current = engine.CURRENT_PROVIDER
@@ -46,19 +44,19 @@ def get_models() -> dict:
         models = []
 
     # Lightweight catalog built from config-stored provider model lists.
-    catalog: list[dict] = []
+    catalog: list[ModelCatalogEntry] = []
     model_cfg = engine.config.get("model", {})
     for pname in providers:
         pconf = model_cfg.get("providers", {}).get(pname, {})
         for m in pconf.get("models", []):
-            catalog.append({"provider": pname, "name": m})
+            catalog.append(ModelCatalogEntry(provider=pname, name=m))
 
-    return {
-        "providers": providers,
-        "current_provider": current,
-        "models": models,
-        "catalog": catalog,
-    }
+    return ModelsResponse(
+        providers=providers,
+        current_provider=current,
+        models=models,
+        catalog=catalog,
+    )
 
 
 def _make_progress_callback(name: str):
