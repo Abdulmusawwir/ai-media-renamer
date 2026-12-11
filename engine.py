@@ -15,6 +15,7 @@ import threading
 import time
 from collections.abc import Callable
 from contextlib import contextmanager
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
 
@@ -400,6 +401,10 @@ DEFAULT_TEMPLATE_STRING = NAMED_TEMPLATES.get("default", "{topic}_{description}"
 LOG_DIR = _resolve_log_dir(config)
 LOG_DIR.mkdir(parents=True, exist_ok=True)
 MAX_UPLOAD_SIZE = int(config['logging'].get('max_upload_size', 10737418240))
+# Bounded log growth (README_TECH: 5 MB x 3 backups) so a long-running
+# install cannot fill the disk with JSONL logs.
+LOG_MAX_BYTES = 5_000_000
+LOG_BACKUP_COUNT = 3
 
 
 def save_config() -> None:
@@ -699,6 +704,9 @@ def save_setup_profile(profile: list[str] | None = None, onboarded: bool = True,
 def setup_logging(verbose: bool = False) -> logging.Logger:
     """Configure and return the application JSONL file logger.
 
+    The file handler rotates at :data:`LOG_MAX_BYTES` keeping
+    :data:`LOG_BACKUP_COUNT` backups, so logs stay bounded across long runs.
+
     Args:
         verbose: If True, set log level to DEBUG; otherwise INFO.
 
@@ -710,10 +718,20 @@ def setup_logging(verbose: bool = False) -> logging.Logger:
     log_file = log_dir / f"renamer_{datetime.datetime.now().astimezone().date().isoformat()}.jsonl"
 
     logger = logging.getLogger('video_renamer')
-    logger.handlers.clear()
+    # Close before dropping: an orphaned FileHandler keeps the file locked on
+    # Windows and leaks a descriptor on every re-setup.
+    for handler in logger.handlers[:]:
+        handler.close()
+        logger.removeHandler(handler)
     logger.setLevel(logging.DEBUG if verbose else logging.INFO)
 
-    file_handler = logging.FileHandler(log_file, encoding='utf-8', mode='a')
+    file_handler = RotatingFileHandler(
+        log_file,
+        maxBytes=LOG_MAX_BYTES,
+        backupCount=LOG_BACKUP_COUNT,
+        encoding='utf-8',
+        mode='a',
+    )
     file_handler.setLevel(logging.DEBUG if verbose else logging.INFO)
     logger.addHandler(file_handler)
 
