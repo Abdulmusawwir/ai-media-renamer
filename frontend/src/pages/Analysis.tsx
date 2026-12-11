@@ -23,6 +23,7 @@ import {
   type AnalysisParams,
   type BrowseEntry,
 } from "../api/client";
+import { asEvent } from "../api/wsEventNarrow";
 import { useEnvironment, useSessions } from "../hooks/api";
 import { openSetup } from "../utils/openSetup";
 import { SmallButton } from "../ui/SmallButton";
@@ -428,28 +429,39 @@ export default function Analysis() {
         ) {
           return;
         }
-        if (type === "run_started") {
-          runIdRef.current = typeof data.run_id === "string" ? data.run_id : null;
+        const runStarted = asEvent(data, "run_started");
+        const extractionProgress = asEvent(data, "extraction_progress");
+        const assetStarted = asEvent(data, "asset_started");
+        const assetAnalyzed = asEvent(data, "asset_analyzed");
+        const assetError = asEvent(data, "asset_error");
+        const complete = asEvent(data, "complete");
+        const cancelled = asEvent(data, "cancelled");
+        const resyncRequired = asEvent(data, "resync_required");
+        const errorEvent = asEvent(data, "error");
+        if (runStarted) {
+          runIdRef.current = typeof runStarted.run_id === "string" ? runStarted.run_id : null;
           setLostCheck({ phase: null, runId: null });
           setCancelRequested(false);
           setProgress((p) => ({
             ...p,
-            total: Number(data.total ?? p.total),
+            total: Number(runStarted.total ?? p.total),
             status: "analyzing",
           }));
-        } else if (type === "extraction_progress") {
+        } else if (extractionProgress) {
           setProgress((p) => ({
             ...p,
-            total: Number(data.total ?? p.total),
-            processed: Number(data.processed ?? 0),
+            total: Number(extractionProgress.total ?? p.total),
+            processed: Number(extractionProgress.processed ?? 0),
             status: "extracting",
           }));
-        } else if (type === "asset_started") {
-          const startedPath = String(data.path ?? data.name ?? "");
+        } else if (assetStarted) {
+          const startedPath = String(assetStarted.path ?? assetStarted.name ?? "");
           if (startedPath) {
             setFileStatus((prev) => markFileStatus(prev, startedPath, "analysing"));
           }
-        } else if (type === "asset_analyzed") {
+        } else if (assetAnalyzed) {
+          // The union models `asset` loosely (Record<string, unknown>); the UI
+          // needs the richer shape, so this cast stays on the permissive field.
           const asset = data.asset as AnalyzedAsset | undefined;
           const name = asset?.original_name;
           const path = asset?.original_path;
@@ -459,14 +471,14 @@ export default function Analysis() {
           }
           setProgress((p) => ({
             ...p,
-            processed: Number(data.index ?? p.processed),
-            total: Number(data.total ?? p.total),
+            processed: Number(assetAnalyzed.index ?? p.processed),
+            total: Number(assetAnalyzed.total ?? p.total),
             status: "analyzing",
             log: [...p.log, `✓ analyzed ${name ?? "asset"}`],
           }));
-        } else if (type === "asset_error") {
+        } else if (assetError) {
           const failedName = String(
-            data.path ?? data.name ?? "asset"
+            assetError.path ?? assetError.name ?? "asset"
           );
           failedCountRef.current += 1;
           setFileStatus((prev) => markFileStatus(prev, failedName, "failed"));
@@ -474,25 +486,27 @@ export default function Analysis() {
             ...p,
             // Progress advances on failures too - the bar must not freeze
             // when early files fail.
-            processed: Math.max(p.processed, Number(data.index ?? p.processed)),
-            total: Number(data.total ?? p.total),
+            processed: Math.max(p.processed, Number(assetError.index ?? p.processed)),
+            total: Number(assetError.total ?? p.total),
             log: [
               ...p.log,
-              `✗ ${failedName}: ${String(data.error ?? "error")}`,
+              `✗ ${failedName}: ${String(assetError.error ?? "error")}`,
             ],
           }));
-        } else if (type === "complete") {
+        } else if (complete) {
           // Clean terminal event. Cancelled runs never reach here (server
           // emits only cancelled), so a success toast is truthful.
           cleanEndRef.current = true;
           setLostCheck({ phase: null, runId: null });
-          const count = Number(data.count ?? 0);
-          const failed = Number(data.failed ?? failedCountRef.current);
+          const count = Number(complete.count ?? 0);
+          const failed = Number(complete.failed ?? failedCountRef.current);
           setCompletedCount(count);
           setProgress((p) => ({
             ...p,
             running: false,
             status: "complete",
+            // `total` is not part of the generated Complete event; keep the
+            // permissive payload for that one field.
             processed: Number(data.total ?? p.total),
             log: [
               ...p.log,
@@ -523,11 +537,11 @@ export default function Analysis() {
               "Analysis finished with 0 assets. Check the progress log for errors (missing AI server, extraction failures), then re-run."
             );
           }
-        } else if (type === "cancelled") {
+        } else if (cancelled) {
           cleanEndRef.current = true;
           setLostCheck({ phase: null, runId: null });
-          const kept = Number(data.kept ?? completedCount);
-          const total = Number(data.total ?? 0);
+          const kept = Number(cancelled.kept ?? completedCount);
+          const total = Number(cancelled.total ?? 0);
           const notStarted = Math.max(0, total - kept - failedCountRef.current);
           setProgress((p) => ({
             ...p,
@@ -541,7 +555,7 @@ export default function Analysis() {
             ],
           }));
           toast.info(`Analysis stopped - ${kept} file(s) kept in Staging.`);
-        } else if (type === "resync_required") {
+        } else if (resyncRequired) {
           // Some buffered progress expired (or the run is gone): sync the
           // authoritative staging snapshot, then let the probe finish the
           // story unless the run is still live on this socket.
@@ -560,18 +574,19 @@ export default function Analysis() {
             .catch(() => {
               /* probeRun below surfaces the persistent failure */
             });
-          const runStatus = typeof data.run_status === "string" ? data.run_status : "";
+          const runStatus =
+            typeof resyncRequired.run_status === "string" ? resyncRequired.run_status : "";
           if (runStatus !== "running") void probeRun(runIdRef.current);
-        } else if (type === "error") {
+        } else if (errorEvent) {
           cleanEndRef.current = true;
           setLostCheck({ phase: null, runId: null });
           setProgress((p) => ({
             ...p,
             running: false,
             status: "error",
-            log: [...p.log, `⚠ ${String(data.detail ?? "error")}`],
+            log: [...p.log, `⚠ ${String(errorEvent.detail ?? "error")}`],
           }));
-          toast.error(String(data.detail ?? "Analysis error"));
+          toast.error(String(errorEvent.detail ?? "Analysis error"));
         }
       },
       onError: () => {
