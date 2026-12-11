@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends
 
 import engine
 from server import deps
-from server.schemas import EnvironmentResponse
+from server.schemas import DiagnosticsLogFile, DiagnosticsResponse, EnvironmentResponse
 
 router = APIRouter(prefix="/api", tags=["environment"])
 
@@ -18,14 +18,14 @@ def get_environment() -> EnvironmentResponse:
 
 
 @router.get("/diagnostics", dependencies=[Depends(deps.require_auth)])
-def get_diagnostics() -> dict:
+def get_diagnostics() -> DiagnosticsResponse:
     """Support bundle: versions, environment, sanitized config, disk, log tails.
 
     Log lines go through the engine's path redaction when available and the
     data-dir path is additionally replaced, so the bundle is safe to paste
     into a bug report.
     """
-    logs: list[dict] = []
+    logs: list[DiagnosticsLogFile] = []
     logs_dir = engine.USER_DATA_DIR / "logs"
     try:
         files = sorted(
@@ -45,11 +45,11 @@ def get_diagnostics() -> dict:
         for line in lines:
             text = redact(line) if callable(redact) else line
             cleaned.append(text.replace(str(engine.USER_DATA_DIR), "%APPDATA%"))
-        logs.append({"file": path.name, "lines": cleaned})
-    return {
-        "version": engine.VERSION,
-        "environment": engine.check_environment(),
-        "config": deps.sanitize_config(engine.config),
-        "disk_free_bytes": engine.disk_free_bytes(),
-        "recent_logs": logs,
-    }
+        logs.append(DiagnosticsLogFile(file=path.name, lines=cleaned))
+    return DiagnosticsResponse(
+        version=engine.VERSION,
+        environment=EnvironmentResponse.model_validate(engine.check_environment()),
+        config=deps.sanitize_config(engine.config),
+        disk_free_bytes=engine.disk_free_bytes(),
+        recent_logs=logs,
+    )

@@ -28,6 +28,7 @@ import engine_hashing as _engine_hashing
 import engine_naming as _engine_naming
 import engine_sessions as _engine_sessions
 import engine_text as _engine_text
+import engine_undo as _engine_undo
 
 # Facade re-exports of the extracted modules, so engine.* callers and tests
 # keep working unchanged.
@@ -2112,33 +2113,26 @@ def log_commit_batch(
 
     Returns:
         Path to the undo log file.
+
+    Thin facade wrapper: the undo directory and log file are read at call
+    time so ``reload_config()`` rebinding and monkeypatching stay effective.
     """
-    UNDO_DIR.mkdir(parents=True, exist_ok=True)
-    entry = {
-        "batch_id": batch_id,
-        "timestamp": datetime.datetime.now().isoformat(),
-        "target_dir": str(target_dir),
-        "records": records,
-    }
-    with open(UNDO_LOG_FILE, "a", encoding="utf-8") as f:
-        f.write(json.dumps(entry) + "\n")
-    return UNDO_LOG_FILE
+    return _engine_undo.log_commit_batch(
+        batch_id,
+        target_dir,
+        records,
+        undo_dir=UNDO_DIR,
+        undo_log_file=UNDO_LOG_FILE,
+    )
 
 
 def list_undo_batches() -> list[dict[str, Any]]:
-    """Return a list of undoable commit batches (most recent first)."""
-    if not UNDO_LOG_FILE.exists():
-        return []
-    batches = []
-    with open(UNDO_LOG_FILE, encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if line:
-                try:
-                    batches.append(json.loads(line))
-                except json.JSONDecodeError:
-                    pass
-    return list(reversed(batches))
+    """Return a list of undoable commit batches (most recent first).
+
+    Thin facade wrapper: the undo log file is read at call time so
+    ``reload_config()`` rebinding and monkeypatching stay effective.
+    """
+    return _engine_undo.list_undo_batches(undo_log_file=UNDO_LOG_FILE)
 
 
 def _rewrite_undo_log(batches_chronological: list[dict[str, Any]]) -> None:
@@ -2147,15 +2141,15 @@ def _rewrite_undo_log(batches_chronological: list[dict[str, Any]]) -> None:
     Writes to a temp file in the same directory and os.replace()s it, so a
     crash mid-rewrite cannot truncate the log (the old in-place "w" rewrite
     could lose every batch).
+
+    Thin facade wrapper: the undo directory and log file are read at call
+    time so ``reload_config()`` rebinding and monkeypatching stay effective.
     """
-    UNDO_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = UNDO_LOG_FILE.with_name(UNDO_LOG_FILE.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        for b in batches_chronological:
-            f.write(json.dumps(b) + "\n")
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, UNDO_LOG_FILE)
+    return _engine_undo._rewrite_undo_log(
+        batches_chronological,
+        undo_dir=UNDO_DIR,
+        undo_log_file=UNDO_LOG_FILE,
+    )
 
 
 def rollback_last_batch(batch_id: str | None = None) -> dict[str, Any]:
@@ -2169,126 +2163,19 @@ def rollback_last_batch(batch_id: str | None = None) -> dict[str, Any]:
     Batches written before per-record completion existed have no
     "completed" flags and are treated as entirely pending (as before).
 
+    Thin facade wrapper: the undo directory, log file and ExifTool factory
+    are read at call time so ``reload_config()`` rebinding and
+    monkeypatching stay effective.
+
     Returns:
         Dict with ok, restored, failed, errors, batch_id keys.
     """
-    batches = list_undo_batches()  # newest first
-    if not batches:
-        return {"ok": False, "restored": 0, "failed": 0, "errors": ["No undo batches found"], "batch_id": batch_id}
-
-    selected_index = 0
-    if batch_id is not None:
-        selected_index = next(
-            (i for i, b in enumerate(batches) if b.get("batch_id") == batch_id), -1
-        )
-        if selected_index < 0:
-            return {
-                "ok": False, "restored": 0, "failed": 0,
-                "errors": [f"Undo batch not found: {batch_id}"], "batch_id": batch_id,
-            }
-
-    batch = batches[selected_index]
-    batch_id = batch["batch_id"]
-    records = batch.get("records", [])
-
-    restored = 0
-    failed = 0
-    errors: list[str] = []
-    restored_paths: list[str] = []
-
-    pending = [rec for rec in records if not rec.get("completed")]
-    # Only need ExifTool when there is metadata to strip. A commit made with
-    # skip_metadata must be reversible even on a machine without ExifTool.
-    exif = None
-    if any(rec.get("injected_tags") for rec in pending):
-        try:
-            exif = ExifToolSession()
-        except RuntimeError:
-            # Never return exception text to the API client (it may carry
-            # paths/internals); the detail goes to the log instead.
-            logging.getLogger("video_renamer").exception(
-                "rollback: ExifTool could not be started"
-            )
-            return {"ok": False, "restored": 0, "failed": len(pending),
-                    "errors": ["Could not start ExifTool to strip metadata - details are in the app log."],
-                    "batch_id": batch_id}
-
-    def _persist() -> None:
-        if failed == 0 and all(rec.get("completed") for rec in records):
-            remaining = [b for i, b in enumerate(batches) if i != selected_index]
-        else:
-            remaining = list(batches)
-        _rewrite_undo_log(list(reversed(remaining)))
-
-    try:
-        for rec in records:
-            if rec.get("completed"):
-                continue
-            orig = Path(rec["original_path"])
-            new = Path(rec["new_path"])
-            try:
-                if new.exists():
-                    dest = orig
-                    if new != orig:
-                        orig.parent.mkdir(parents=True, exist_ok=True)
-                        if orig.exists():
-                            # Never overwrite a recreated original: land at a
-                            # suffixed sibling instead (same scheme as commit).
-                            dest = _commit_move(new, orig.parent, orig.stem, orig.suffix, skip_rename=False)
-                        else:
-                            shutil.move(str(new), str(orig))
-
-                    tag_names = rec.get("injected_tags", [])
-                    if tag_names:
-                        tag_args = [f"-{t}=" for t in tag_names]
-                        tag_args.append(str(dest))
-                        try:
-                            if exif is not None:
-                                exif.execute(tag_args)
-                        except Exception:
-                            pass
-
-                    rec["completed"] = True
-                    restored += 1
-                    if dest == orig:
-                        restored_paths.append(str(orig))
-                    _persist()
-                elif orig.exists():
-                    # Already restored by an earlier attempt that crashed
-                    # before persisting completion.
-                    rec["completed"] = True
-                    restored += 1
-                    restored_paths.append(str(orig))
-                    _persist()
-                else:
-                    failed += 1
-                    errors.append(f"File not found: {new}")
-            except Exception as e:
-                failed += 1
-                # The API returns this list: keep exception text out of it.
-                logging.getLogger("video_renamer").exception(
-                    "rollback failed for %s", orig
-                )
-                errors.append(
-                    f"{orig.name}: rollback failed ({type(e).__name__}) - details are in the app log"
-                )
-    finally:
-        if exif is not None:
-            try:
-                exif.close()
-            except Exception:
-                pass
-
-    _persist()
-
-    return {
-        "ok": failed == 0,
-        "restored": restored,
-        "failed": failed,
-        "errors": errors,
-        "batch_id": batch_id,
-        "restored_paths": restored_paths,
-    }
+    return _engine_undo.rollback_last_batch(
+        batch_id,
+        undo_dir=UNDO_DIR,
+        undo_log_file=UNDO_LOG_FILE,
+        exif_factory=ExifToolSession,
+    )
 
 
 # -----------------------------------------------------------------------------

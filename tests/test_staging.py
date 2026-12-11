@@ -280,6 +280,28 @@ class TestDiagnosticsAndThumbnail:
         assert str(_engine.USER_DATA_DIR) not in json.dumps(body)
         assert "config" in body and "environment" in body
 
+    def test_diagnostics_response_keeps_contract_keys(self):
+        body = TestClient(app).get("/api/diagnostics").json()
+        assert set(body) == {
+            "version",
+            "environment",
+            "config",
+            "disk_free_bytes",
+            "recent_logs",
+        }
+        assert set(body["environment"]) == {
+            "ffmpeg",
+            "exiftool",
+            "llamacpp_running",
+            "model_available",
+            "text_model_available",
+            "vision_models",
+            "text_models",
+            "errors",
+        }
+        for entry in body["recent_logs"]:
+            assert set(entry) == {"file", "lines"}
+
     def test_setup_plan_reports_disk_free(self):
         resp = TestClient(app).get("/api/setup/plan")
         assert resp.status_code == 200

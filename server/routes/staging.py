@@ -12,7 +12,9 @@ import engine
 from server import deps
 from server.schemas import (
     StagingBulkRequest,
+    StagingBulkResponse,
     StagingImportRequest,
+    StagingImportResponse,
     StagingResponse,
     StagingSaveResponse,
 )
@@ -76,7 +78,7 @@ def put_staging(assets: list[dict]) -> StagingSaveResponse:
 
 
 @router.post("/staging/bulk", dependencies=[Depends(deps.require_auth)])
-def bulk_edit(req: StagingBulkRequest) -> dict:
+def bulk_edit(req: StagingBulkRequest) -> StagingBulkResponse:
     """Apply ``updates`` to the staged assets identified by ``selected``.
 
     Entries are matched against BOTH stable identities (full original path -
@@ -105,7 +107,7 @@ def bulk_edit(req: StagingBulkRequest) -> dict:
                 if ukey in asset:
                     asset[ukey] = value
             applied += 1
-    return {"applied": applied}
+    return StagingBulkResponse(applied=applied)
 
 
 @router.get("/staging/export", dependencies=[Depends(deps.require_auth)])
@@ -116,7 +118,7 @@ def export_staging() -> PlainTextResponse:
 
 
 @router.post("/staging/import", dependencies=[Depends(deps.require_auth)])
-def import_staging(req: StagingImportRequest) -> dict:
+def import_staging(req: StagingImportRequest) -> StagingImportResponse:
     """Import staging from CSV text (``{csv: "..."}``)."""
     csv_text = req.csv
     if not csv_text:
@@ -152,4 +154,4 @@ def import_staging(req: StagingImportRequest) -> dict:
         )
     deps.set_active_staging(staged)
     deps.write_staging_draft()
-    return {"imported": len(staged), "warnings": warnings}
+    return StagingImportResponse(imported=len(staged), warnings=warnings)

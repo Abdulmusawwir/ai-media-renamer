@@ -792,6 +792,54 @@ export interface components {
             truncated: boolean;
         };
         /**
+         * CommitAssetResult
+         * @description One per-asset outcome in POST /api/commit (aligned with request order).
+         */
+        CommitAssetResult: {
+            /** Error */
+            error: string | null;
+            /** New Path */
+            new_path: string | null;
+            /** Status */
+            status: string;
+        };
+        /**
+         * CommitPreviewCounts
+         * @description Per-status totals in a commit preview.
+         */
+        CommitPreviewCounts: {
+            /** Already Committed */
+            already_committed: number;
+            /** Invalid */
+            invalid: number;
+            /** Missing Source */
+            missing_source: number;
+            /** Ready */
+            ready: number;
+            /** Source Changed */
+            source_changed: number;
+        };
+        /**
+         * CommitPreviewEntry
+         * @description One predicted commit destination in POST /api/commit/preview.
+         */
+        CommitPreviewEntry: {
+            /** Category */
+            category: string;
+            /** Destination */
+            destination: string | null;
+            /** Error */
+            error: string | null;
+            /** Original Name */
+            original_name: string;
+            /** Original Path */
+            original_path: string;
+            /** Staged Name */
+            staged_name: string;
+            /** Status */
+            status: string;
+        };
+        /**
          * CommitPreviewRequest
          * @description Payload to preview commit destinations without moving anything.
          */
@@ -812,6 +860,17 @@ export interface components {
             sort_folders: boolean;
             /** Target Dir */
             target_dir?: string | null;
+        };
+        /**
+         * CommitPreviewResponse
+         * @description POST /api/commit/preview - predicted destinations and status counts.
+         */
+        CommitPreviewResponse: {
+            /** Assets */
+            assets: components["schemas"]["CommitPreviewEntry"][];
+            counts: components["schemas"]["CommitPreviewCounts"];
+            /** Total */
+            total: number;
         };
         /**
          * CommitRequest
@@ -841,6 +900,29 @@ export interface components {
             target_dir?: string | null;
         };
         /**
+         * CommitResponse
+         * @description POST /api/commit - summary counts plus structured per-asset results.
+         *
+         *     ``results`` keeps the legacy per-asset strings for older clients; ``assets``
+         *     is the structured truth (status/new_path/error) in the same order.
+         */
+        CommitResponse: {
+            /** Already Committed */
+            already_committed: number;
+            /** Assets */
+            assets: components["schemas"]["CommitAssetResult"][];
+            /** Batch Id */
+            batch_id: string | null;
+            /** Committed */
+            committed: number;
+            /** Failed */
+            failed: number;
+            /** Moved Metadata Failed */
+            moved_metadata_failed: number;
+            /** Results */
+            results: string[];
+        };
+        /**
          * ConfigPutRequest
          * @description Partial config patch merged into the engine config.
          */
@@ -849,6 +931,33 @@ export interface components {
             patch?: {
                 [key: string]: unknown;
             };
+        };
+        /**
+         * DiagnosticsLogFile
+         * @description Tail of one log file inside the diagnostics bundle.
+         */
+        DiagnosticsLogFile: {
+            /** File */
+            file: string;
+            /** Lines */
+            lines: string[];
+        };
+        /**
+         * DiagnosticsResponse
+         * @description GET /api/diagnostics - paste-safe support bundle.
+         */
+        DiagnosticsResponse: {
+            /** Config */
+            config: {
+                [key: string]: unknown;
+            };
+            /** Disk Free Bytes */
+            disk_free_bytes: number | null;
+            environment: components["schemas"]["EnvironmentResponse"];
+            /** Recent Logs */
+            recent_logs: components["schemas"]["DiagnosticsLogFile"][];
+            /** Version */
+            version: string;
         };
         /**
          * EnvironmentResponse
@@ -891,6 +1000,20 @@ export interface components {
             provider: string;
         };
         /**
+         * ModelDownloadStatus
+         * @description GET /api/models/{name}/download-status - progress for one model.
+         */
+        ModelDownloadStatus: {
+            /** Downloaded */
+            downloaded: number;
+            /** Error */
+            error: string | null;
+            /** State */
+            state: string;
+            /** Total */
+            total: number | null;
+        };
+        /**
          * ModelsDownloadRequest
          * @description Request to download a model by name.
          */
@@ -916,12 +1039,52 @@ export interface components {
             providers: string[];
         };
         /**
+         * RollbackBatchSummary
+         * @description One undoable commit batch in GET /api/rollback/batches.
+         */
+        RollbackBatchSummary: {
+            /** Batch Id */
+            batch_id: string;
+            /** Count */
+            count: number;
+            /** Target Dir */
+            target_dir: string;
+            /** Timestamp */
+            timestamp: string;
+        };
+        /**
+         * RollbackBatchesResponse
+         * @description GET /api/rollback/batches - undoable batches (newest first).
+         */
+        RollbackBatchesResponse: {
+            /** Batches */
+            batches: components["schemas"]["RollbackBatchSummary"][];
+        };
+        /**
          * RollbackRequest
          * @description Rollback request — body is optional; batch_id targets a specific batch.
          */
         RollbackRequest: {
             /** Batch Id */
             batch_id?: string | null;
+        };
+        /**
+         * RollbackResponse
+         * @description POST /api/rollback - restored/failed counts and per-file errors.
+         */
+        RollbackResponse: {
+            /** Batch Id */
+            batch_id: string | null;
+            /** Errors */
+            errors: string[];
+            /** Failed */
+            failed: number;
+            /** Ok */
+            ok: boolean;
+            /** Restored */
+            restored: number;
+            /** Restored Paths */
+            restored_paths: string[];
         };
         /**
          * RunError
@@ -997,12 +1160,55 @@ export interface components {
             sessions: components["schemas"]["SessionInfo"][];
         };
         /**
+         * SetupInstalled
+         * @description Which setup dependencies are already present on this machine.
+         */
+        SetupInstalled: {
+            /** Exiftool */
+            exiftool: boolean;
+            /** Ffmpeg */
+            ffmpeg: boolean;
+            /** Llamacpp */
+            llamacpp: boolean;
+        };
+        /**
+         * SetupPlanResponse
+         * @description GET /api/setup/plan - use cases, needs, recommendations, disk space.
+         */
+        SetupPlanResponse: {
+            /** Disk Free Bytes */
+            disk_free_bytes: number | null;
+            installed: components["schemas"]["SetupInstalled"];
+            /** Needs */
+            needs: string[];
+            /** Recommendations */
+            recommendations: {
+                [key: string]: string;
+            };
+            /** Use Cases */
+            use_cases: components["schemas"]["SetupUseCase"][];
+        };
+        /**
          * SetupStartRequest
          * @description Use cases selected in the in-app setup wizard.
          */
         SetupStartRequest: {
             /** Profile */
             profile?: string[];
+        };
+        /**
+         * SetupUseCase
+         * @description One selectable use case in GET /api/setup/plan.
+         */
+        SetupUseCase: {
+            /** Desc */
+            desc: string;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Needs */
+            needs: string[];
         };
         /**
          * StagingBulkRequest
@@ -1017,6 +1223,14 @@ export interface components {
             };
         };
         /**
+         * StagingBulkResponse
+         * @description POST /api/staging/bulk - number of staged rows the edit matched.
+         */
+        StagingBulkResponse: {
+            /** Applied */
+            applied: number;
+        };
+        /**
          * StagingImportRequest
          * @description Import staging rows from CSV text.
          */
@@ -1026,6 +1240,16 @@ export interface components {
              * @default
              */
             csv: string;
+        };
+        /**
+         * StagingImportResponse
+         * @description POST /api/staging/import - rows imported plus CSV warnings.
+         */
+        StagingImportResponse: {
+            /** Imported */
+            imported: number;
+            /** Warnings */
+            warnings: string[];
         };
         /**
          * StagingResponse
@@ -1309,9 +1533,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["CommitResponse"];
                 };
             };
             /** @description Validation Error */
@@ -1344,9 +1566,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["CommitPreviewResponse"];
                 };
             };
             /** @description Validation Error */
@@ -1476,9 +1696,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["DiagnosticsResponse"];
                 };
             };
         };
@@ -1575,9 +1793,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["ModelDownloadStatus"];
                 };
             };
             /** @description Validation Error */
@@ -1610,9 +1826,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["RollbackResponse"];
                 };
             };
             /** @description Validation Error */
@@ -1641,9 +1855,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["RollbackBatchesResponse"];
                 };
             };
         };
@@ -1804,9 +2016,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["SetupPlanResponse"];
                 };
             };
         };
@@ -1953,9 +2163,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["StagingBulkResponse"];
                 };
             };
             /** @description Validation Error */
@@ -2008,9 +2216,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["StagingImportResponse"];
                 };
             };
             /** @description Validation Error */

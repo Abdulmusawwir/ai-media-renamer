@@ -12,7 +12,16 @@ from fastapi import APIRouter, Depends, HTTPException
 
 import engine
 from server import deps
-from server.schemas import CommitPreviewRequest, CommitRequest, RollbackRequest
+from server.schemas import (
+    CommitPreviewRequest,
+    CommitPreviewResponse,
+    CommitRequest,
+    CommitResponse,
+    RollbackBatchesResponse,
+    RollbackBatchSummary,
+    RollbackRequest,
+    RollbackResponse,
+)
 
 router = APIRouter(prefix="/api", tags=["commit"])
 logger = logging.getLogger(__name__)
@@ -108,7 +117,7 @@ def _preview_destination(
 
 
 @router.post("/commit/preview", dependencies=[Depends(deps.require_auth)])
-def commit_preview(req: CommitPreviewRequest) -> dict:
+def commit_preview(req: CommitPreviewRequest) -> CommitPreviewResponse:
     """Preview commit destinations without moving anything.
 
     Destinations are computed server-side from the staging rows (the client
@@ -186,11 +195,13 @@ def commit_preview(req: CommitPreviewRequest) -> dict:
     for entry in entries:
         assert entry is not None
         counts[entry["status"]] = counts.get(entry["status"], 0) + 1
-    return {"assets": entries, "counts": counts, "total": len(entries)}
+    return CommitPreviewResponse.model_validate(
+        {"assets": entries, "counts": counts, "total": len(entries)}
+    )
 
 
 @router.post("/commit", dependencies=[Depends(deps.require_auth)])
-def commit(req: CommitRequest) -> dict:
+def commit(req: CommitRequest) -> CommitResponse:
     """Commit the provided (or active) staging set.
 
     With ``target_dir`` the files are moved into that directory; without
@@ -349,42 +360,44 @@ def commit(req: CommitRequest) -> dict:
     moved_metadata_failed = sum(1 for r in structured if r and r["status"] == "moved_metadata_failed")
     already_committed = sum(1 for r in structured if r and r["status"] == "already_committed")
     failed = sum(1 for r in structured if r and r["status"] == "failed")
-    return {
-        "committed": committed,
-        "moved_metadata_failed": moved_metadata_failed,
-        "already_committed": already_committed,
-        "failed": failed,
-        "batch_id": batch_id,
-        "results": result_strings,
-        "assets": [
-            {
-                "status": r["status"],
-                "new_path": str(r["new_path"]) if r.get("new_path") is not None else None,
-                "error": r.get("error"),
-            }
-            for r in structured
-        ],
-    }
+    return CommitResponse.model_validate(
+        {
+            "committed": committed,
+            "moved_metadata_failed": moved_metadata_failed,
+            "already_committed": already_committed,
+            "failed": failed,
+            "batch_id": batch_id,
+            "results": result_strings,
+            "assets": [
+                {
+                    "status": r["status"],
+                    "new_path": str(r["new_path"]) if r.get("new_path") is not None else None,
+                    "error": r.get("error"),
+                }
+                for r in structured
+            ],
+        }
+    )
 
 
 @router.get("/rollback/batches", dependencies=[Depends(deps.require_auth)])
-def list_rollback_batches() -> dict:
+def list_rollback_batches() -> RollbackBatchesResponse:
     """List undoable commit batches (newest first) for the history UI."""
-    return {
-        "batches": [
-            {
-                "batch_id": b.get("batch_id"),
-                "timestamp": b.get("timestamp"),
-                "target_dir": b.get("target_dir"),
-                "count": len(b.get("records", [])),
-            }
+    return RollbackBatchesResponse(
+        batches=[
+            RollbackBatchSummary(
+                batch_id=str(b.get("batch_id") or ""),
+                timestamp=str(b.get("timestamp") or ""),
+                target_dir=str(b.get("target_dir") or ""),
+                count=len(b.get("records", [])),
+            )
             for b in engine.list_undo_batches()
         ]
-    }
+    )
 
 
 @router.post("/rollback", dependencies=[Depends(deps.require_auth)])
-def rollback(req: RollbackRequest | None = None) -> dict:
+def rollback(req: RollbackRequest | None = None) -> RollbackResponse:
     """Roll back a commit batch (the most recent, or ``batch_id`` if given).
 
     On success, staging rows from that batch revert to pending (their files
@@ -412,4 +425,7 @@ def rollback(req: RollbackRequest | None = None) -> dict:
                 row.pop("committed_path", None)
                 row.pop("commit_error", None)
         deps.write_staging_draft()
-    return result
+    # Early engine returns (no batch, unknown batch, ExifTool unavailable) omit
+    # this key; the response contract always carries it.
+    result.setdefault("restored_paths", [])
+    return RollbackResponse.model_validate(result)
