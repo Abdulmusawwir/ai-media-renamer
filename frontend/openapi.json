@@ -248,6 +248,64 @@
         "title": "ConfigPutRequest",
         "type": "object"
       },
+      "EnvironmentResponse": {
+        "description": "Tool/service availability snapshot (one key per ``check_environment``).\n\nFields are required (no defaults) on purpose: the route always sends them,\nand defaults would make every property optional in the generated TS types.",
+        "properties": {
+          "errors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "exiftool": {
+            "title": "Exiftool",
+            "type": "boolean"
+          },
+          "ffmpeg": {
+            "title": "Ffmpeg",
+            "type": "boolean"
+          },
+          "llamacpp_running": {
+            "title": "Llamacpp Running",
+            "type": "boolean"
+          },
+          "model_available": {
+            "title": "Model Available",
+            "type": "boolean"
+          },
+          "text_model_available": {
+            "title": "Text Model Available",
+            "type": "boolean"
+          },
+          "text_models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Text Models",
+            "type": "array"
+          },
+          "vision_models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Vision Models",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ffmpeg",
+          "exiftool",
+          "llamacpp_running",
+          "model_available",
+          "text_model_available",
+          "vision_models",
+          "text_models",
+          "errors"
+        ],
+        "title": "EnvironmentResponse",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -259,6 +317,25 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "ModelCatalogEntry": {
+        "description": "One model in the configured provider catalog.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "name"
+        ],
+        "title": "ModelCatalogEntry",
         "type": "object"
       },
       "ModelsDownloadRequest": {
@@ -278,14 +355,12 @@
         "properties": {
           "catalog": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/ModelCatalogEntry"
             },
             "title": "Catalog",
             "type": "array"
           },
           "current_provider": {
-            "default": "",
             "title": "Current Provider",
             "type": "string"
           },
@@ -304,6 +379,12 @@
             "type": "array"
           }
         },
+        "required": [
+          "providers",
+          "current_provider",
+          "models",
+          "catalog"
+        ],
         "title": "ModelsResponse",
         "type": "object"
       },
@@ -325,6 +406,62 @@
         "title": "RollbackRequest",
         "type": "object"
       },
+      "RunError": {
+        "description": "One per-asset failure recorded on an analysis run.",
+        "properties": {
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "error"
+        ],
+        "title": "RunError",
+        "type": "object"
+      },
+      "RunState": {
+        "description": "Last analysis run identity/state, exposed on GET /api/staging.\n\nA client whose socket dropped probes this by run id to decide whether\nITS run finished instead of adopting whatever staging contains.",
+        "properties": {
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/RunError"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "processed": {
+            "title": "Processed",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "processed",
+          "total",
+          "errors"
+        ],
+        "title": "RunState",
+        "type": "object"
+      },
       "SessionCreateRequest": {
         "description": "Create a session from the current staging set.",
         "properties": {
@@ -335,6 +472,72 @@
           }
         },
         "title": "SessionCreateRequest",
+        "type": "object"
+      },
+      "SessionInfo": {
+        "description": "One saved session file as listed by GET /api/sessions.",
+        "properties": {
+          "asset_count": {
+            "title": "Asset Count",
+            "type": "integer"
+          },
+          "created": {
+            "title": "Created",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "created",
+          "asset_count"
+        ],
+        "title": "SessionInfo",
+        "type": "object"
+      },
+      "SessionLoadResponse": {
+        "description": "GET /api/sessions/{session_id} - restored staging summary.",
+        "properties": {
+          "asset_count": {
+            "title": "Asset Count",
+            "type": "integer"
+          },
+          "loaded": {
+            "title": "Loaded",
+            "type": "string"
+          },
+          "settings": {
+            "additionalProperties": true,
+            "title": "Settings",
+            "type": "object"
+          }
+        },
+        "required": [
+          "loaded",
+          "asset_count",
+          "settings"
+        ],
+        "title": "SessionLoadResponse",
+        "type": "object"
+      },
+      "SessionsListResponse": {
+        "description": "GET /api/sessions - saved session files (newest first).",
+        "properties": {
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/SessionInfo"
+            },
+            "title": "Sessions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sessions"
+        ],
+        "title": "SessionsListResponse",
         "type": "object"
       },
       "SetupStartRequest": {
@@ -380,6 +583,54 @@
           }
         },
         "title": "StagingImportRequest",
+        "type": "object"
+      },
+      "StagingResponse": {
+        "description": "GET /api/staging - staged rows plus the last analysis run state.",
+        "properties": {
+          "assets": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "assets",
+          "count",
+          "run"
+        ],
+        "title": "StagingResponse",
+        "type": "object"
+      },
+      "StagingSaveResponse": {
+        "description": "PUT /api/staging - number of rows saved.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "title": "StagingSaveResponse",
         "type": "object"
       },
       "ThumbnailRequest": {
@@ -984,9 +1235,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Environment Api Environment Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/EnvironmentResponse"
                 }
               }
             },
@@ -1194,9 +1443,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Sessions Api Sessions Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SessionsListResponse"
                 }
               }
             },
@@ -1314,9 +1561,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Load Session By Id Api Sessions  Session Id  Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SessionLoadResponse"
                 }
               }
             },
@@ -1476,9 +1721,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Staging Api Staging Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/StagingResponse"
                 }
               }
             },
@@ -1523,9 +1766,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Put Staging Api Staging Put",
-                  "type": "object"
+                  "$ref": "#/components/schemas/StagingSaveResponse"
                 }
               }
             },

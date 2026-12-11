@@ -850,10 +850,45 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /**
+         * EnvironmentResponse
+         * @description Tool/service availability snapshot (one key per ``check_environment``).
+         *
+         *     Fields are required (no defaults) on purpose: the route always sends them,
+         *     and defaults would make every property optional in the generated TS types.
+         */
+        EnvironmentResponse: {
+            /** Errors */
+            errors: string[];
+            /** Exiftool */
+            exiftool: boolean;
+            /** Ffmpeg */
+            ffmpeg: boolean;
+            /** Llamacpp Running */
+            llamacpp_running: boolean;
+            /** Model Available */
+            model_available: boolean;
+            /** Text Model Available */
+            text_model_available: boolean;
+            /** Text Models */
+            text_models: string[];
+            /** Vision Models */
+            vision_models: string[];
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * ModelCatalogEntry
+         * @description One model in the configured provider catalog.
+         */
+        ModelCatalogEntry: {
+            /** Name */
+            name: string;
+            /** Provider */
+            provider: string;
         };
         /**
          * ModelsDownloadRequest
@@ -872,18 +907,13 @@ export interface components {
          */
         ModelsResponse: {
             /** Catalog */
-            catalog?: {
-                [key: string]: unknown;
-            }[];
-            /**
-             * Current Provider
-             * @default
-             */
+            catalog: components["schemas"]["ModelCatalogEntry"][];
+            /** Current Provider */
             current_provider: string;
             /** Models */
-            models?: string[];
+            models: string[];
             /** Providers */
-            providers?: string[];
+            providers: string[];
         };
         /**
          * RollbackRequest
@@ -894,6 +924,35 @@ export interface components {
             batch_id?: string | null;
         };
         /**
+         * RunError
+         * @description One per-asset failure recorded on an analysis run.
+         */
+        RunError: {
+            /** Error */
+            error: string;
+            /** Name */
+            name: string;
+        };
+        /**
+         * RunState
+         * @description Last analysis run identity/state, exposed on GET /api/staging.
+         *
+         *     A client whose socket dropped probes this by run id to decide whether
+         *     ITS run finished instead of adopting whatever staging contains.
+         */
+        RunState: {
+            /** Errors */
+            errors: components["schemas"]["RunError"][];
+            /** Id */
+            id: string;
+            /** Processed */
+            processed: number;
+            /** Status */
+            status: string;
+            /** Total */
+            total: number;
+        };
+        /**
          * SessionCreateRequest
          * @description Create a session from the current staging set.
          */
@@ -902,6 +961,40 @@ export interface components {
             settings?: {
                 [key: string]: unknown;
             };
+        };
+        /**
+         * SessionInfo
+         * @description One saved session file as listed by GET /api/sessions.
+         */
+        SessionInfo: {
+            /** Asset Count */
+            asset_count: number;
+            /** Created */
+            created: string;
+            /** Path */
+            path: string;
+        };
+        /**
+         * SessionLoadResponse
+         * @description GET /api/sessions/{session_id} - restored staging summary.
+         */
+        SessionLoadResponse: {
+            /** Asset Count */
+            asset_count: number;
+            /** Loaded */
+            loaded: string;
+            /** Settings */
+            settings: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * SessionsListResponse
+         * @description GET /api/sessions - saved session files (newest first).
+         */
+        SessionsListResponse: {
+            /** Sessions */
+            sessions: components["schemas"]["SessionInfo"][];
         };
         /**
          * SetupStartRequest
@@ -933,6 +1026,27 @@ export interface components {
              * @default
              */
             csv: string;
+        };
+        /**
+         * StagingResponse
+         * @description GET /api/staging - staged rows plus the last analysis run state.
+         */
+        StagingResponse: {
+            /** Assets */
+            assets: {
+                [key: string]: unknown;
+            }[];
+            /** Count */
+            count: number;
+            run: components["schemas"]["RunState"] | null;
+        };
+        /**
+         * StagingSaveResponse
+         * @description PUT /api/staging - number of rows saved.
+         */
+        StagingSaveResponse: {
+            /** Count */
+            count: number;
         };
         /**
          * ThumbnailRequest
@@ -1384,9 +1498,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["EnvironmentResponse"];
                 };
             };
         };
@@ -1551,9 +1663,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["SessionsListResponse"];
                 };
             };
         };
@@ -1610,9 +1720,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["SessionLoadResponse"];
                 };
             };
             /** @description Validation Error */
@@ -1777,9 +1885,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["StagingResponse"];
                 };
             };
             /** @description Validation Error */
@@ -1814,9 +1920,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["StagingSaveResponse"];
                 };
             };
             /** @description Validation Error */

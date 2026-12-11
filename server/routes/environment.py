@@ -6,14 +6,15 @@ from fastapi import APIRouter, Depends
 
 import engine
 from server import deps
+from server.schemas import EnvironmentResponse
 
 router = APIRouter(prefix="/api", tags=["environment"])
 
 
 @router.get("/environment", dependencies=[Depends(deps.require_auth)])
-def get_environment() -> dict:
+def get_environment() -> EnvironmentResponse:
     """Return the engine environment check (ffmpeg/exiftool/llamacpp/models)."""
-    return engine.check_environment()
+    return EnvironmentResponse.model_validate(engine.check_environment())
 
 
 @router.get("/diagnostics", dependencies=[Depends(deps.require_auth)])
