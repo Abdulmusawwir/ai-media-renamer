@@ -2,6 +2,17 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Tailwind generates its palette as literal rgb() from tailwind.config.js,
+   duplicating the :root tokens. Re-point the text-colour utilities that had
+   measured AA failures at the tokens, so a contrast fix in :root stays the
+   single source of truth. Background tints keep their literal channels. */
+.text-accent {
+  color: var(--accent);
+}
+.text-danger {
+  color: var(--danger);
+}
+
 :root {
   --bg: #0f1115;
   --bg-elev: #171a21;
@@ -9,12 +20,12 @@
   --border: #2a2f3a;
   --text: #e6e9ef;
   --text-dim: #9aa3b2;
-  --accent: #3b82f6;
+  --accent: #478bf7;
   --accent-2: #2563eb;
   --accent-strong: #1d4ed8;
   --ok: #22c55e;
   --warn: #f59e0b;
-  --danger: #ef4444;
+  --danger: #f25a5a;
   --danger-strong: #dc2626;
   --accent-soft: rgba(59, 130, 246, 0.14);
   --bg-hover: #252b36;
