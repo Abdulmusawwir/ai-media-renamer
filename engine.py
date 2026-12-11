@@ -25,6 +25,7 @@ from pydantic import BaseModel, ValidationError
 
 import engine_hashing as _engine_hashing
 import engine_naming as _engine_naming
+import engine_sessions as _engine_sessions
 import engine_text as _engine_text
 
 # Facade re-exports of the extracted modules, so engine.* callers and tests
@@ -2439,122 +2440,31 @@ def save_session(
     uploaded_files: dict[str, Path],
     settings: dict[str, Any],
 ) -> Path:
-    """Save session state to a JSON file for later restoration."""
-    SESSION_DIR.mkdir(parents=True, exist_ok=True)
-    ts = datetime.datetime.now().strftime("%Y-%m-%d_%H%M%S")
-    session_path = SESSION_DIR / f"session_{ts}.json"
-    counter = 1
-    while session_path.exists():
-        session_path = SESSION_DIR / f"session_{ts}_{counter}.json"
-        counter += 1
+    """Save session state to a JSON file for later restoration.
 
-    serializable_assets = []
-    for a in staged_assets:
-        entry = dict(a)
-        entry["original_path"] = str(entry["original_path"])
-        serializable_assets.append(entry)
-
-    serializable_files = {name: str(p) for name, p in uploaded_files.items()}
-
-    data = {
-        "version": 1,
-        "created": ts,
-        "staged_assets": serializable_assets,
-        "uploaded_files": serializable_files,
-        "settings": settings,
-    }
-    session_path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-    return session_path
+    Thin facade wrapper: the session directory is read at call time so
+    ``reload_config()`` rebinding and monkeypatching stay effective.
+    """
+    return _engine_sessions.save_session(
+        staged_assets,
+        uploaded_files,
+        settings,
+        session_dir=SESSION_DIR,
+    )
 
 
 def list_sessions() -> list[dict[str, Any]]:
-    """Return list of saved sessions sorted by date (newest first)."""
-    if not SESSION_DIR.exists():
-        return []
-    sessions = sorted(SESSION_DIR.glob("session_*.json"), reverse=True)
-    result = []
-    for s in sessions:
-        try:
-            data = json.loads(s.read_text(encoding="utf-8"))
-            if not isinstance(data, dict):
-                continue
-            sa = data.get("staged_assets", [])
-            if not isinstance(sa, list):
-                sa = []
-            asset_count = len(sa)
-            created = data.get("created", s.stem.replace("session_", ""))
-            if not isinstance(created, str):
-                created = s.stem.replace("session_", "")
-            result.append({"path": s, "created": created, "asset_count": asset_count})
-        except Exception:
-            continue
-    return result
+    """Return list of saved sessions sorted by date (newest first).
 
-
-def delete_session(session_path: str | Path) -> bool:
-    """Delete a saved session file. Returns True on success."""
-    try:
-        Path(session_path).unlink(missing_ok=True)
-        return True
-    except Exception:
-        return False
-
-
-def _valid_session_asset(a: Any) -> bool:
-    """Return True if ``a`` is a well-formed staged-asset dict for restore."""
-    return (isinstance(a, dict)
-            and isinstance(a.get("original_name"), str)
-            and isinstance(a.get("staged_name"), str)
-            and isinstance(a.get("original_path"), str))
-
-
-def load_session(session_path: str | Path) -> dict[str, Any]:
-    """Load a saved session, validating schema and that original files still exist on disk.
-
-    Malformed entries and paths outside the expected roots are dropped; symlinks
-    are never followed (defense against malicious session files).
+    Thin facade wrapper: the session directory is read at call time so
+    ``reload_config()`` rebinding and monkeypatching stay effective.
     """
-    data = json.loads(Path(session_path).read_text(encoding="utf-8"))
-    if not isinstance(data, dict):
-        raise ValueError("Session file is not a JSON object")
+    return _engine_sessions.list_sessions(session_dir=SESSION_DIR)
 
-    staged_assets_list = data.get("staged_assets")
-    if not isinstance(staged_assets_list, list):
-        staged_assets_list = []
-    staged_assets = []
-    missing_files = []
-    for a in staged_assets_list:
-        if not _valid_session_asset(a):
-            continue
-        p = Path(a["original_path"])
-        if p.is_symlink():
-            missing_files.append(a["original_name"])
-            continue
-        if p.exists():
-            staged_assets.append(a)
-        else:
-            missing_files.append(a["original_name"])
 
-    uploaded_files = {}
-    if isinstance(data.get("uploaded_files"), dict):
-        for name, path_str in data["uploaded_files"].items():
-            if not isinstance(path_str, str):
-                continue
-            p = Path(path_str)
-            if p.is_symlink():
-                continue
-            if p.exists():
-                uploaded_files[name] = p
-
-    settings = data.get("settings", {})
-    if not isinstance(settings, dict):
-        settings = {}
-    return {
-        "staged_assets": staged_assets,
-        "uploaded_files": uploaded_files,
-        "settings": settings,
-        "missing_files": missing_files,
-    }
+delete_session = _engine_sessions.delete_session
+_valid_session_asset = _engine_sessions._valid_session_asset
+load_session = _engine_sessions.load_session
 
 
 # -----------------------------------------------------------------------------
