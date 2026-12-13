@@ -1,6 +1,46 @@
 {
   "components": {
     "schemas": {
+      "ActiveLocalModel": {
+        "description": "The model the llama.cpp runtime is configured to load.",
+        "properties": {
+          "alias": {
+            "default": "",
+            "title": "Alias",
+            "type": "string"
+          },
+          "mmproj": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mmproj"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "vision": {
+            "default": false,
+            "title": "Vision",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "path"
+        ],
+        "title": "ActiveLocalModel",
+        "type": "object"
+      },
       "AnalyzeRequest": {
         "description": "Payload to start an analysis run (POST or WS init message).",
         "properties": {
@@ -598,6 +638,211 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "InstalledModelEntry": {
+        "description": "One GGUF discovered on disk.",
+        "properties": {
+          "active": {
+            "default": false,
+            "title": "Active",
+            "type": "boolean"
+          },
+          "mmproj": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mmproj"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "vision": {
+            "title": "Vision",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "size_bytes",
+          "vision"
+        ],
+        "title": "InstalledModelEntry",
+        "type": "object"
+      },
+      "InstalledModelsResponse": {
+        "description": "GET /api/models/installed - discovered GGUFs and the active choice.",
+        "properties": {
+          "active": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActiveLocalModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model_dir": {
+            "title": "Model Dir",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/InstalledModelEntry"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "server": {
+            "$ref": "#/components/schemas/LocalModelServer"
+          }
+        },
+        "required": [
+          "model_dir",
+          "models",
+          "server"
+        ],
+        "title": "InstalledModelsResponse",
+        "type": "object"
+      },
+      "LocalModelServer": {
+        "description": "Whether llama-server answers, and whether this app owns the process.",
+        "properties": {
+          "base_url": {
+            "title": "Base Url",
+            "type": "string"
+          },
+          "owned": {
+            "title": "Owned",
+            "type": "boolean"
+          },
+          "running": {
+            "title": "Running",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "running",
+          "owned",
+          "base_url"
+        ],
+        "title": "LocalModelServer",
+        "type": "object"
+      },
+      "ModelActivateRequest": {
+        "description": "POST /api/models/activate - use a GGUF the user already has.",
+        "properties": {
+          "alias": {
+            "default": "",
+            "title": "Alias",
+            "type": "string"
+          },
+          "ctx": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ctx"
+          },
+          "extra_args": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extra Args"
+          },
+          "gguf_path": {
+            "default": "",
+            "title": "Gguf Path",
+            "type": "string"
+          },
+          "mmproj_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mmproj Path"
+          },
+          "server_exe": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Server Exe"
+          }
+        },
+        "title": "ModelActivateRequest",
+        "type": "object"
+      },
+      "ModelActivateResponse": {
+        "description": "Result of switching the local model (with rollback on failure).",
+        "properties": {
+          "log_tail": {
+            "default": "",
+            "title": "Log Tail",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "model": {
+            "default": "",
+            "title": "Model",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "restarted": {
+            "default": false,
+            "title": "Restarted",
+            "type": "boolean"
+          },
+          "vision": {
+            "default": false,
+            "title": "Vision",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "title": "ModelActivateResponse",
+        "type": "object"
+      },
       "ModelCatalogEntry": {
         "description": "One model in the configured provider catalog.",
         "properties": {
@@ -658,6 +903,57 @@
           "error"
         ],
         "title": "ModelDownloadStatus",
+        "type": "object"
+      },
+      "ModelTestResponse": {
+        "description": "POST /api/models/test - one tiny prompt against the running model.",
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "json_valid": {
+            "default": false,
+            "title": "Json Valid",
+            "type": "boolean"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency Ms"
+          },
+          "model": {
+            "default": "",
+            "title": "Model",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "reply": {
+            "default": "",
+            "title": "Reply",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "ModelTestResponse",
         "type": "object"
       },
       "ModelsDownloadRequest": {
@@ -1825,6 +2121,48 @@
         ]
       }
     },
+    "/api/models/activate": {
+      "post": {
+        "description": "Use a GGUF the user already has, restart the owned server, roll back on failure.\n\nRefuses while an analysis, commit or model download is in flight (409) and\non an invalid path (400). The previous configuration is restored when the\nnew model cannot start, so one bad file cannot brick a working setup.",
+        "operationId": "activate_model_api_models_activate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelActivateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelActivateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Activate Model",
+        "tags": [
+          "models"
+        ]
+      }
+    },
     "/api/models/download": {
       "post": {
         "description": "Trigger a background GGUF model download via ``engine.download_llamacpp_model``.\n\nAccepts ``{model: <name>}`` and starts the download in a daemon thread,\nreturning immediately with ``accepted``. Poll ``GET /api/models/{name}/download-status``\nfor progress.",
@@ -1864,6 +2202,50 @@
           }
         },
         "summary": "Download Model",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/api/models/installed": {
+      "get": {
+        "description": "List GGUF models on disk plus the active model and server state.",
+        "operationId": "installed_models_api_models_installed_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstalledModelsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Installed Models",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/api/models/test": {
+      "post": {
+        "description": "Send one tiny JSON prompt to the running model and report the result.",
+        "operationId": "test_model_api_models_test_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelTestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Test Model",
         "tags": [
           "models"
         ]

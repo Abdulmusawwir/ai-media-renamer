@@ -359,3 +359,74 @@ class ModelDownloadStatus(BaseModel):
     downloaded: int
     total: int | None
     error: str | None
+
+
+class InstalledModelEntry(BaseModel):
+    """One GGUF discovered on disk."""
+
+    name: str
+    path: str
+    size_bytes: int
+    vision: bool
+    mmproj: str | None = None
+    active: bool = False
+
+
+class ActiveLocalModel(BaseModel):
+    """The model the llama.cpp runtime is configured to load."""
+
+    name: str
+    path: str
+    mmproj: str | None = None
+    vision: bool = False
+    alias: str = ""
+
+
+class LocalModelServer(BaseModel):
+    """Whether llama-server answers, and whether this app owns the process."""
+
+    running: bool
+    owned: bool
+    base_url: str
+
+
+class InstalledModelsResponse(BaseModel):
+    """GET /api/models/installed - discovered GGUFs and the active choice."""
+
+    model_dir: str
+    models: list[InstalledModelEntry]
+    active: ActiveLocalModel | None = None
+    server: LocalModelServer
+
+
+class ModelActivateRequest(BaseModel):
+    """POST /api/models/activate - use a GGUF the user already has."""
+
+    gguf_path: str = ""
+    mmproj_path: str | None = None
+    alias: str = ""
+    ctx: int | None = None
+    extra_args: str | None = None
+    server_exe: str | None = None
+
+
+class ModelActivateResponse(BaseModel):
+    """Result of switching the local model (with rollback on failure)."""
+
+    ok: bool
+    message: str
+    model: str = ""
+    vision: bool = False
+    restarted: bool = False
+    log_tail: str = ""
+
+
+class ModelTestResponse(BaseModel):
+    """POST /api/models/test - one tiny prompt against the running model."""
+
+    ok: bool
+    model: str = ""
+    json_valid: bool = False
+    latency_ms: int | None = None
+    reply: str = ""
+    error: str | None = None

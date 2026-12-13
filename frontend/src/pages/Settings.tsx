@@ -1,5 +1,6 @@
 import { PageHeader } from "../components/PageHeader";
 import { useEffect, useRef, useState } from "react";
+import { useInRouterContext, useNavigate } from "react-router-dom";
 import { Save, RefreshCw, Cpu, Sparkles, FolderOpen, FileText, Download, ExternalLink } from "lucide-react";
 import { useConfig, usePutConfig } from "../hooks/api";
 import { useStore, useToast } from "../store";
@@ -10,6 +11,30 @@ import { formatUpdateError } from "../desktop/updateErrors";
 import { Tooltip } from "../components/Tooltip";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { InlineError } from "../ui/InlineError";
+
+/**
+ * Settings is rendered without a router in unit tests, where useNavigate
+ * throws. Split the hook into an inner component so the link only mounts when
+ * a router is actually present.
+ */
+function ManageModelsLink() {
+  const inRouter = useInRouterContext();
+  if (!inRouter) return null;
+  return <ManageModelsLinkButton />;
+}
+
+function ManageModelsLinkButton() {
+  const navigate = useNavigate();
+  return (
+    <button
+      type="button"
+      className="mt-1 text-xs text-accent underline"
+      onClick={() => navigate("/models")}
+    >
+      Manage models
+    </button>
+  );
+}
 
 export default function Settings() {
   const toast = useToast();
@@ -386,6 +411,7 @@ export default function Settings() {
               ((config?.model as Json | undefined)?.llamacpp as Json | undefined)?.gguf_name ?? "—"
             )}
           </div>
+          <ManageModelsLink />
         </div>
       </div>
 

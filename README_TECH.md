@@ -80,7 +80,8 @@ The check runs Python lint/tests, the frontend typecheck/build and Vitest tests,
 ### AI Analysis
 - **9 prompt profiles** — General Balanced, General B-Roll, Cinematography, Motion & Overlays, Religious Landmarks, Document Naming, Spreadsheet Naming, Audio Files, and Custom
 - **Automatic profile routing** — documents, spreadsheets, and audio are analyzed with their own naming profile even when a visual profile is selected (disable via `prompt_profiles.auto_route`)
-- **One local AI runtime** — llama.cpp (`llama-server`, OpenAI-compatible API). Fully offline: no cloud models, no API keys, no keychain required.
+- **One local AI runtime** - llama.cpp (`llama-server`, OpenAI-compatible API). Fully offline: no cloud models, no API keys, no keychain required.
+- **Bring your own model** - the Models page can point the runtime at any GGUF you already have (with an optional `mmproj` vision projector), a custom `llama-server.exe`, a context size and extra server flags. It restarts only the server this app started, rolls the previous model back if the new one fails to load, and can send one test prompt.
 - **Single-frame extraction** — one representative frame per video for accurate analysis
 - **Image analysis** — downscaled in memory, no disk writes
 - **Audio transcription** — local Whisper transcription for audio files and video audio tracks
@@ -218,7 +219,7 @@ flowchart LR
 - **Undo/Rollback** — "Rollback last batch" on the Commit & Export page (`POST /api/rollback`)
 - **Sessions** — Save, load, and delete analysis sessions
 - **Settings** — Read/write `config.json` (models, categories, extensions, prompt profiles)
-- **Models** — llama.cpp runtime status and GGUF model download with progress polling
+- **Models** - llama.cpp runtime status, GGUF model download with progress polling, and bring-your-own model activation (discovered GGUFs, optional `mmproj`, custom server path, rollback on a failed load, one-prompt test)
 - **Accessibility & keyboard** — toast/progress announcements for screen readers, keyboard-operable folder-picker rows, Delete removes selected staging rows with Ctrl+Z restoring the last deleted batch (Ctrl+Z while typing still undoes text), a sidebar that collapses to an icon rail below 1100px, and reduced-motion support covering JS animation too (`MotionConfig reducedMotion="user"` + the CSS kill-switch; local rules in `DESIGN.md`)
 
 ### Pages
@@ -277,7 +278,7 @@ Compatible with **DaVinci Resolve** and **Adobe Premiere Pro**.
 - **`prompt_profiles`** — 9 AI prompt profiles with per-profile allowed categories, plus `active` and `auto_route` (default `true`: text assets route by type — document, spreadsheet, audio — while video/image keep the selected profile)
 - **`allowed_categories`** — 54 taxonomy entries (including audio categories)
 - **`cinematography`** — Reference tables for shot types, camera moves, lighting, color palettes, composition, moods
-- **`model`** — Vision + text model names, temperature, `num_ctx`, `last_provider`, and the `llamacpp` block (`base_url`, `gguf_name`, `gguf_path`, `mmproj_path` — the projector is required for vision)
+- **`model`** - Vision + text model names, temperature, `num_ctx`, `last_provider`, and the `llamacpp` block (`base_url`, `gguf_name`, `gguf_path`, `mmproj_path` - the projector is required for vision; optional `model_dir`, `vision`, `ctx`, `extra_args`, `server_exe` for a model you supply yourself)
 - **`preview`** — `image_max_edge` (1024), `video_grid_scale` (300), `extraction_workers` (0 = CPU count)
 - **`naming`** — `case_style` (`title_case`), `max_filename_chars` (0 = unlimited), `sort_folders` (`true`)
 - **`naming_templates`** — `default`/`short` = `{topic}_{description}`, `editorial` = `{date}_{topic}`; supports `{category}`, `{topic}`, `{description}`, `{date}`

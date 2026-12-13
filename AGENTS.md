@@ -69,6 +69,7 @@ pwsh scripts/cargo-test-gnu.ps1                # Rust tests on the local MinGW t
 - `llama-server` speaks OpenAI-compatible API on `http://127.0.0.1:8080/v1`; `LlamaCppProvider` uses it. Text-only analysis (documents/audio) goes through `OpenAIProvider._analyze_prompt_only()` with the text model.
 - Runtime chosen at setup time persists in the setup profile (`runtime` field: `""`, `"llamacpp"`). Setup runs in a standalone minimal Tauri window (`/setup` route outside the app shell, frameless); cancelling is cooperative and never stops the backend. Backend startup failures show the in-app startup-error page, not a native dialog.
 - The backend warms the local server at startup via `server.main.start_llamacpp_in_background()` when a GGUF exists and the base URL is loopback. It never blocks startup and `shutdown` only stops a process this backend spawned (`_llamacpp_proc`), so an externally started server survives a backend restart.
+- A model you supply yourself is configured by `configure_llamacpp_custom()` (Models page → `POST /api/models/activate`): `model.llamacpp` may also carry `vision`, `ctx`, `extra_args` and `server_exe`. `ensure_llamacpp_server()` honours them; `restart_llamacpp_server()` restarts only an app-owned process, and the route restores the previous model config when the new one fails to load.
 - If this backend spawned the server, a watchdog (`llamacpp_watchdog_tick()`, 15 s interval) restarts it if it dies mid-session. Foreign servers are never watched or stopped.
 
 ### Auth & desktop boundaries

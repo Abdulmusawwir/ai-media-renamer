@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  activateModel,
   bulkUpdateStaging,
   commit,
   deleteSession,
@@ -7,6 +8,7 @@ import {
   exportStagingCsv,
   getConfig,
   getEnvironment,
+  getInstalledModels,
   getStaging,
   importStagingCsv,
   listModels,
@@ -16,7 +18,10 @@ import {
   putStaging,
   rollback,
   saveSession,
+  testModel,
+  type ActivateModelPayload,
   type CommitPayload,
+  type InstalledModelsResponse,
   type Json,
   type ModelsResponse,
   type SessionInfo,
@@ -41,6 +46,29 @@ export function useModels() {
   return useQuery<ModelsResponse>({
     queryKey: ["models"],
     queryFn: listModels,
+  });
+}
+
+export function useInstalledModels() {
+  return useQuery<InstalledModelsResponse>({
+    queryKey: ["models", "installed"],
+    queryFn: getInstalledModels,
+  });
+}
+
+export function useActivateModel() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: ActivateModelPayload) => activateModel(payload),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["models", "installed"] });
+    },
+  });
+}
+
+export function useTestModel() {
+  return useMutation({
+    mutationFn: () => testModel(),
   });
 }
 

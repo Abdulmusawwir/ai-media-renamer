@@ -357,6 +357,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/models/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Activate Model
+         * @description Use a GGUF the user already has, restart the owned server, roll back on failure.
+         *
+         *     Refuses while an analysis, commit or model download is in flight (409) and
+         *     on an invalid path (400). The previous configuration is restored when the
+         *     new model cannot start, so one bad file cannot brick a working setup.
+         */
+        post: operations["activate_model_api_models_activate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/models/download": {
         parameters: {
             query?: never;
@@ -375,6 +399,46 @@ export interface paths {
          *     for progress.
          */
         post: operations["download_model_api_models_download_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/models/installed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Installed Models
+         * @description List GGUF models on disk plus the active model and server state.
+         */
+        get: operations["installed_models_api_models_installed_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/models/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Model
+         * @description Send one tiny JSON prompt to the running model and report the result.
+         */
+        post: operations["test_model_api_models_test_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -723,6 +787,28 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
+         * ActiveLocalModel
+         * @description The model the llama.cpp runtime is configured to load.
+         */
+        ActiveLocalModel: {
+            /**
+             * Alias
+             * @default
+             */
+            alias: string;
+            /** Mmproj */
+            mmproj?: string | null;
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /**
+             * Vision
+             * @default false
+             */
+            vision: boolean;
+        };
+        /**
          * AnalyzeRequest
          * @description Payload to start an analysis run (POST or WS init message).
          */
@@ -990,6 +1076,105 @@ export interface components {
             detail?: components["schemas"]["ValidationError"][];
         };
         /**
+         * InstalledModelEntry
+         * @description One GGUF discovered on disk.
+         */
+        InstalledModelEntry: {
+            /**
+             * Active
+             * @default false
+             */
+            active: boolean;
+            /** Mmproj */
+            mmproj?: string | null;
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Vision */
+            vision: boolean;
+        };
+        /**
+         * InstalledModelsResponse
+         * @description GET /api/models/installed - discovered GGUFs and the active choice.
+         */
+        InstalledModelsResponse: {
+            active?: components["schemas"]["ActiveLocalModel"] | null;
+            /** Model Dir */
+            model_dir: string;
+            /** Models */
+            models: components["schemas"]["InstalledModelEntry"][];
+            server: components["schemas"]["LocalModelServer"];
+        };
+        /**
+         * LocalModelServer
+         * @description Whether llama-server answers, and whether this app owns the process.
+         */
+        LocalModelServer: {
+            /** Base Url */
+            base_url: string;
+            /** Owned */
+            owned: boolean;
+            /** Running */
+            running: boolean;
+        };
+        /**
+         * ModelActivateRequest
+         * @description POST /api/models/activate - use a GGUF the user already has.
+         */
+        ModelActivateRequest: {
+            /**
+             * Alias
+             * @default
+             */
+            alias: string;
+            /** Ctx */
+            ctx?: number | null;
+            /** Extra Args */
+            extra_args?: string | null;
+            /**
+             * Gguf Path
+             * @default
+             */
+            gguf_path: string;
+            /** Mmproj Path */
+            mmproj_path?: string | null;
+            /** Server Exe */
+            server_exe?: string | null;
+        };
+        /**
+         * ModelActivateResponse
+         * @description Result of switching the local model (with rollback on failure).
+         */
+        ModelActivateResponse: {
+            /**
+             * Log Tail
+             * @default
+             */
+            log_tail: string;
+            /** Message */
+            message: string;
+            /**
+             * Model
+             * @default
+             */
+            model: string;
+            /** Ok */
+            ok: boolean;
+            /**
+             * Restarted
+             * @default false
+             */
+            restarted: boolean;
+            /**
+             * Vision
+             * @default false
+             */
+            vision: boolean;
+        };
+        /**
          * ModelCatalogEntry
          * @description One model in the configured provider catalog.
          */
@@ -1012,6 +1197,33 @@ export interface components {
             state: string;
             /** Total */
             total: number | null;
+        };
+        /**
+         * ModelTestResponse
+         * @description POST /api/models/test - one tiny prompt against the running model.
+         */
+        ModelTestResponse: {
+            /** Error */
+            error?: string | null;
+            /**
+             * Json Valid
+             * @default false
+             */
+            json_valid: boolean;
+            /** Latency Ms */
+            latency_ms?: number | null;
+            /**
+             * Model
+             * @default
+             */
+            model: string;
+            /** Ok */
+            ok: boolean;
+            /**
+             * Reply
+             * @default
+             */
+            reply: string;
         };
         /**
          * ModelsDownloadRequest
@@ -1741,6 +1953,39 @@ export interface operations {
             };
         };
     };
+    activate_model_api_models_activate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelActivateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelActivateResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     download_model_api_models_download_post: {
         parameters: {
             query?: never;
@@ -1772,6 +2017,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    installed_models_api_models_installed_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstalledModelsResponse"];
+                };
+            };
+        };
+    };
+    test_model_api_models_test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelTestResponse"];
                 };
             };
         };

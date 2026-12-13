@@ -66,6 +66,7 @@ Processes bulk deliveries from multiple shooters. Needs to enforce consistent na
 - [x] First-run in-app setup (`bootstrap.py` engine via `/api/setup`) downloads ExifTool, FFmpeg, the llama.cpp runtime, and the selected GGUF models with a live progress step label
 - [x] Settings profile persists the chosen runtime (`runtime: "llamacpp"`) and model selection
 - [x] Models page lists installed GGUF models, starts downloads, and polls `/api/models/{name}/download-status`
+- [x] Bring-your-own local model: point the runtime at any GGUF already on disk (optional `mmproj` projector, custom `llama-server.exe`, context size and extra flags), restart the app-owned server, roll back automatically if it fails to load, and run a one-prompt JSON test (`GET /api/models/installed`, `POST /api/models/activate`, `POST /api/models/test`)
 - [x] Controlled `llama-server` lifecycle: `ensure_llamacpp_server()` starts it windowless, logs to `logs/llamacpp_server.log`, and `stop_llamacpp_server()` shuts it down
 - [x] `/api/environment` reports binary/model readiness for the UI
 - [x] PyInstaller bundle with embedded binary path resolution (`_resolve_binary_path()`)

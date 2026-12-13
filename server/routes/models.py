@@ -6,7 +6,9 @@ thread and reports progress through an in-memory state dict keyed by model name.
 
 from __future__ import annotations
 
+import copy
 import threading
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -14,10 +16,17 @@ from fastapi import APIRouter, Depends, HTTPException
 import engine
 from server import deps
 from server.schemas import (
+    ActiveLocalModel,
+    InstalledModelEntry,
+    InstalledModelsResponse,
+    LocalModelServer,
+    ModelActivateRequest,
+    ModelActivateResponse,
     ModelCatalogEntry,
     ModelDownloadStatus,
     ModelsDownloadRequest,
     ModelsResponse,
+    ModelTestResponse,
 )
 
 router = APIRouter(prefix="/api", tags=["models"])
@@ -26,6 +35,8 @@ router = APIRouter(prefix="/api", tags=["models"])
 # single-user local/LAN tool; a later phase can back this with persistence.
 _DOWNLOAD_STATE: dict[str, dict[str, Any]] = {}
 _STATE_LOCK = threading.Lock()
+# One activation at a time: it rewrites config and restarts the AI server.
+_ACTIVATE_LOCK = threading.Lock()
 
 
 def _record_state(name: str, **fields: Any) -> None:
@@ -92,6 +103,110 @@ def models_active_downloads() -> bool:
         return any(
             state.get("state") == "downloading" for state in _DOWNLOAD_STATE.values()
         )
+
+
+def _model_scan_dirs(llamacpp: dict) -> list[Path]:
+    """Extra folders worth scanning: the llama.cpp install and `scan_dirs`.
+
+    Users who already run llama.cpp keep their GGUFs next to the binary
+    (``C:\\llama-cpp\\models``). Scanning that install means their models show
+    up without typing a path, once the binary is configured or on PATH.
+    """
+    dirs: list[Path] = []
+    exe = str(llamacpp.get("server_exe") or "")
+    if not exe:
+        exe = str(engine._resolve_binary_path(engine.LLAMACPP_SERVER_EXE) or "")
+    if exe:
+        parent = Path(exe).parent
+        dirs += [parent / "models", parent]
+    configured = llamacpp.get("scan_dirs") or []
+    if isinstance(configured, str):
+        configured = [part for part in configured.split(";") if part.strip()]
+    dirs += [Path(str(folder)) for folder in configured if str(folder).strip()]
+    return dirs
+
+
+@router.get("/models/installed", dependencies=[Depends(deps.require_auth)])
+def installed_models() -> InstalledModelsResponse:
+    """List GGUF models on disk plus the active model and server state."""
+    llamacpp = engine.config.get("model", {}).get("llamacpp", {})
+    gguf = str(llamacpp.get("gguf_path") or "")
+    active = None
+    if gguf:
+        mmproj = str(llamacpp.get("mmproj_path") or "")
+        active = ActiveLocalModel(
+            name=str(llamacpp.get("gguf_name") or Path(gguf).stem),
+            path=gguf,
+            mmproj=mmproj or None,
+            vision=bool(mmproj),
+            alias=str(llamacpp.get("gguf_name") or ""),
+        )
+    discovered = engine.discover_llamacpp_models(_model_scan_dirs(llamacpp))
+    return InstalledModelsResponse(
+        model_dir=str(engine._llamacpp_model_dir()),
+        models=[InstalledModelEntry.model_validate(m) for m in discovered],
+        active=active,
+        server=LocalModelServer.model_validate(engine.llamacpp_status()),
+    )
+
+
+@router.post("/models/activate", dependencies=[Depends(deps.require_auth)])
+def activate_model(req: ModelActivateRequest) -> ModelActivateResponse:
+    """Use a GGUF the user already has, restart the owned server, roll back on failure.
+
+    Refuses while an analysis, commit or model download is in flight (409) and
+    on an invalid path (400). The previous configuration is restored when the
+    new model cannot start, so one bad file cannot brick a working setup.
+    """
+    if deps.analysis_running() or deps.commit_running() or models_active_downloads():
+        raise HTTPException(
+            status_code=409,
+            detail="An analysis, commit or model download is running. Wait for it to finish.",
+        )
+    with _ACTIVATE_LOCK:
+        return _activate_model_locked(req)
+
+
+def _activate_model_locked(req: ModelActivateRequest) -> ModelActivateResponse:
+    """Apply, restart and (on failure) fully roll back a model activation."""
+    previous_model = copy.deepcopy(engine.config.get("model") or {})
+    try:
+        engine.configure_llamacpp_custom(
+            req.gguf_path,
+            req.mmproj_path,
+            req.alias,
+            ctx=req.ctx,
+            extra_args=req.extra_args,
+            server_exe=req.server_exe,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    engine.reload_config()
+
+    result = engine.restart_llamacpp_server()
+    if not result["ok"]:
+        engine.config["model"] = previous_model
+        engine.save_config()
+        engine.reload_config()
+        if not result.get("foreign"):
+            # Best effort: put the previously working model back online.
+            engine.restart_llamacpp_server()
+
+    current = engine.config.get("model", {}).get("llamacpp", {})
+    return ModelActivateResponse(
+        ok=bool(result["ok"]),
+        message=str(result["message"]),
+        model=str(current.get("gguf_name") or ""),
+        vision=bool(current.get("mmproj_path")),
+        restarted=bool(result["restarted"]),
+        log_tail=str(result.get("log_tail") or ""),
+    )
+
+
+@router.post("/models/test", dependencies=[Depends(deps.require_auth)])
+def test_model() -> ModelTestResponse:
+    """Send one tiny JSON prompt to the running model and report the result."""
+    return ModelTestResponse.model_validate(engine.probe_llamacpp_model())
 
 
 @router.post("/models/download", dependencies=[Depends(deps.require_auth)])

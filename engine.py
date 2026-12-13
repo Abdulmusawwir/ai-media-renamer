@@ -1922,6 +1922,15 @@ def check_environment(profile: list[str] | None = None) -> dict[str, Any]:
                 model_available = True
             else:
                 text_models.append(name)
+        # The configured projector is the authoritative vision signal: a
+        # user-supplied GGUF usually has a name the prefix list cannot know.
+        llamacpp_cfg = config.get("model", {}).get("llamacpp", {})
+        mmproj = str(llamacpp_cfg.get("mmproj_path") or "")
+        if mmproj and Path(mmproj).exists():
+            configured_name = str(llamacpp_cfg.get("gguf_name") or "")
+            if configured_name and configured_name not in vision_models:
+                vision_models.append(configured_name)
+            model_available = True
         # A documents-only profile can run on a text model alone.
         if not model_available and profile and local_models and "vision_model" not in needs:
             model_available = True
@@ -2250,11 +2259,12 @@ def migrate_llamacpp_paths() -> bool:
     llamacpp = config.get("model", {}).get("llamacpp", {})
     if llamacpp.get("gguf_path"):
         return False
+    model_dir = _llamacpp_model_dir()
     for gguf_name, mmproj_name in LLAMACPP_GGUF_FILENAMES.values():
-        gguf = LLAMACPP_MODELS_DIR / gguf_name
+        gguf = model_dir / gguf_name
         if not gguf.exists():
             continue
-        mmproj = LLAMACPP_MODELS_DIR / mmproj_name if mmproj_name else None
+        mmproj = model_dir / mmproj_name if mmproj_name else None
         target = config.setdefault("model", {}).setdefault("llamacpp", {})
         target["gguf_path"] = str(gguf)
         target["mmproj_path"] = str(mmproj) if mmproj and mmproj.exists() else ""
@@ -2385,12 +2395,18 @@ def configure_llamacpp_install(model_name: str, gguf_path: Path,
         make_default: Also make the app start on the llama.cpp runtime with
             this as its active model.
     """
+    previous = dict(config["model"].get("llamacpp") or {})
     config["model"]["llamacpp"] = {
         "base_url": LLAMACPP_DEFAULT_URL,
         "gguf_name": model_name,
         "gguf_path": str(gguf_path),
         "mmproj_path": str(mmproj_path) if mmproj_path else "",
+        "vision": bool(mmproj_path),
     }
+    # A custom llama-server path is machine-wide, so a catalog install keeps it;
+    # context/extra-args tuning belonged to the previous model and is dropped.
+    if previous.get("server_exe"):
+        config["model"]["llamacpp"]["server_exe"] = previous["server_exe"]
     providers = config["model"].setdefault("providers", {})
     providers.setdefault("llamacpp", {})
     providers["llamacpp"]["models"] = [model_name]
@@ -2415,6 +2431,44 @@ def _llamacpp_host_port() -> tuple[str, int]:
     host = parsed.hostname or "127.0.0.1"
     port = parsed.port or 8080
     return host, port
+
+
+def _llamacpp_server_args(exe: str, llamacpp: dict[str, Any]) -> list[str]:
+    """Build the ``llama-server`` command line for the configured model.
+
+    Honours the optional ``ctx`` (context size), ``extra_args`` (free-form
+    flags such as ``-ngl 99 --flash-attn on``) and ``mmproj_path`` config keys,
+    so a user-supplied model can be tuned without editing code.
+
+    Args:
+        exe: Resolved path to ``llama-server``.
+        llamacpp: The ``model.llamacpp`` config section.
+
+    Returns:
+        Argument vector ready for ``subprocess.Popen``.
+    """
+    host, port = _llamacpp_host_port()
+    ctx = llamacpp.get("ctx") or MODEL_NUM_CTX
+    args = [exe, "-m", str(llamacpp.get("gguf_path", "")),
+            "--host", host, "--port", str(port), "-c", str(ctx)]
+    alias = llamacpp.get("gguf_name", "")
+    if alias:
+        args += ["--alias", alias]
+    mmproj = llamacpp.get("mmproj_path", "")
+    if mmproj and Path(mmproj).exists():
+        args += ["--mmproj", mmproj]
+    extra = str(llamacpp.get("extra_args") or "").strip()
+    if extra:
+        import shlex
+        try:
+            # posix=False keeps Windows backslashes intact; strip the quotes it
+            # leaves on quoted tokens (e.g. a path with spaces).
+            args += [token.strip('"') for token in shlex.split(extra, posix=False)]
+        except ValueError:
+            logging.getLogger("video_renamer").warning(
+                "ignoring malformed model.llamacpp.extra_args: %r", extra
+            )
+    return args
 
 
 _LLAMACPP_LOCK = threading.Lock()
@@ -2511,26 +2565,23 @@ def ensure_llamacpp_server(timeout: int = 40) -> bool:
             if _llamacpp_proc is not None:
                 return False
         if _llamacpp_proc is None:
-            exe = _resolve_binary_path(LLAMACPP_SERVER_EXE)
+            llamacpp = config.get("model", {}).get("llamacpp", {})
+            exe = ""
+            configured_exe = str(llamacpp.get("server_exe") or "").strip()
+            if configured_exe and Path(configured_exe).is_file():
+                exe = configured_exe
+            if not exe:
+                exe = _resolve_binary_path(LLAMACPP_SERVER_EXE) or ""
             if not exe:
                 bundled = USER_DATA_DIR / "bin" / LLAMACPP_SERVER_EXE
                 if bundled.exists():
                     exe = str(bundled)
             if not exe:
                 return False
-            llamacpp = config.get("model", {}).get("llamacpp", {})
             gguf = llamacpp.get("gguf_path", "")
             if not gguf or not Path(gguf).exists():
                 return False
-            host, port = _llamacpp_host_port()
-            args = [exe, "-m", gguf, "--host", host, "--port", str(port),
-                    "-c", str(MODEL_NUM_CTX)]
-            alias = llamacpp.get("gguf_name", "")
-            if alias:
-                args += ["--alias", alias]
-            mmproj = llamacpp.get("mmproj_path", "")
-            if mmproj and Path(mmproj).exists():
-                args += ["--mmproj", mmproj]
+            args = _llamacpp_server_args(exe, llamacpp)
             log_dir = Path(LOG_DIR)
             try:
                 log_dir.mkdir(parents=True, exist_ok=True)
@@ -2593,6 +2644,292 @@ def stop_llamacpp_server() -> bool:
     """
     with _LLAMACPP_LOCK:
         return _stop_owned_process_locked()
+
+
+def _path_key(path: str | Path) -> str:
+    """Return a case-insensitive identity for a path (Windows-aware)."""
+    try:
+        return str(Path(path).resolve()).lower()
+    except OSError:
+        return str(path).lower()
+
+
+def _pair_mmproj(model_path: Path, projectors: list[Path],
+                 allow_fallback: bool = False) -> Path | None:
+    """Best-effort match of a GGUF to a vision projector in the same folder.
+
+    Scores each ``mmproj*`` file by how many of its name tokens appear in the
+    model filename, so ``mmproj-Qwen2-VL-7B-Q8_0.gguf`` pairs with
+    ``Qwen2-VL-7B-Instruct-Q4_K_M.gguf``. With a single model in the folder
+    (``allow_fallback``), a lone projector is paired even when no token matches.
+    """
+    if not projectors:
+        return None
+    model_tokens = {
+        t for t in model_path.stem.lower().replace("_", "-").replace(".", "-").split("-")
+        if len(t) >= 2
+    }
+    best: Path | None = None
+    best_score = -1
+    for cand in projectors:
+        cleaned = cand.stem.lower().replace("mmproj", "").replace("_", "-").replace(".", "-")
+        tokens = {t for t in cleaned.split("-") if len(t) >= 2}
+        score = len(tokens & model_tokens)
+        if score > best_score:
+            best, best_score = cand, score
+    # Two shared tokens (family + size, or family + "vl") is the minimum for a
+    # confident pair: a lone "qwen2" token would pair every Qwen model.
+    if best_score >= 2:
+        return best
+    return best if allow_fallback and len(projectors) == 1 else None
+
+
+def discover_llamacpp_models(extra_dirs: list[str | Path] | None = None) -> list[dict[str, Any]]:
+    """Scan model folders for usable GGUF files and their vision projectors.
+
+    Args:
+        extra_dirs: Additional folders to scan (e.g. a user's own
+            ``C:\\llama-cpp\\models``).
+
+    Returns:
+        One dict per GGUF: ``name``, ``path``, ``size_bytes``, ``vision``,
+        ``mmproj`` (path or None) and ``active`` (matches the configured
+        ``gguf_path``).
+    """
+    directories: list[Path] = []
+    seen: set[str] = set()
+    for raw in [_llamacpp_model_dir(), *(extra_dirs or [])]:
+        folder = Path(raw).expanduser()
+        key = _path_key(folder)
+        if key in seen:
+            continue
+        seen.add(key)
+        directories.append(folder)
+
+    configured = str(config.get("model", {}).get("llamacpp", {}).get("gguf_path") or "")
+    active_key = _path_key(configured) if configured else ""
+
+    found: list[dict[str, Any]] = []
+    for folder in directories:
+        if not folder.is_dir():
+            continue
+        try:
+            entries = sorted(folder.iterdir(), key=lambda e: e.name.lower())
+        except OSError:
+            continue
+        ggufs = [
+            e for e in entries
+            if e.is_file() and e.suffix.lower() == ".gguf" and "mmproj" not in e.name.lower()
+        ]
+        projectors = [
+            e for e in entries
+            if e.is_file() and e.suffix.lower() == ".gguf" and "mmproj" in e.name.lower()
+        ]
+        for gguf in ggufs:
+            mmproj = _pair_mmproj(gguf, projectors, allow_fallback=len(ggufs) == 1)
+            try:
+                size = gguf.stat().st_size
+            except OSError:
+                size = 0
+            found.append({
+                "name": gguf.stem,
+                "path": str(gguf),
+                "size_bytes": size,
+                "vision": mmproj is not None,
+                "mmproj": str(mmproj) if mmproj else None,
+                "active": bool(active_key) and _path_key(gguf) == active_key,
+            })
+    found.sort(key=lambda entry: (not entry["active"], entry["name"].lower()))
+    return found
+
+
+def configure_llamacpp_custom(
+    gguf_path: str | Path,
+    mmproj_path: str | Path | None = None,
+    alias: str = "",
+    *,
+    ctx: int | None = None,
+    extra_args: str | None = None,
+    server_exe: str | Path | None = None,
+    make_default: bool = True,
+) -> dict[str, Any]:
+    """Point the llama.cpp runtime at a model file the user already has.
+
+    Unlike the setup wizard's catalog install, nothing is downloaded: the
+    GGUF (and optional vision projector) must already exist on disk.
+
+    Args:
+        gguf_path: Path to a ``.gguf`` model file.
+        mmproj_path: Optional multimodal projector; its presence marks the
+            model as vision-capable.
+        alias: Name the server advertises (defaults to the file stem).
+        ctx: Context window size (``None`` keeps the configured default).
+        extra_args: Extra ``llama-server`` flags (e.g. ``-ngl 99``).
+        server_exe: Optional custom ``llama-server`` binary.
+        make_default: Also select the model as the active text model.
+
+    Returns:
+        The ``model.llamacpp`` section that was persisted.
+
+    Raises:
+        ValueError: When a path does not exist or has the wrong type.
+    """
+    gguf = Path(gguf_path).expanduser()
+    if not gguf.is_file() or gguf.suffix.lower() != ".gguf":
+        raise ValueError(f"GGUF model not found: {gguf}")
+    mmproj: Path | None = None
+    if mmproj_path:
+        mmproj = Path(mmproj_path).expanduser()
+        if not mmproj.is_file():
+            raise ValueError(f"Vision projector not found: {mmproj}")
+    exe: Path | None = None
+    if server_exe:
+        exe = Path(server_exe).expanduser()
+        if not exe.is_file():
+            raise ValueError(f"llama-server not found: {exe}")
+    if ctx is not None:
+        try:
+            ctx = int(ctx)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Context size must be a whole number") from exc
+        if ctx < 512:
+            raise ValueError("Context size must be at least 512")
+
+    name = (alias or gguf.stem).strip() or gguf.stem
+    target = config.setdefault("model", {}).setdefault("llamacpp", {})
+    target.update({
+        "base_url": target.get("base_url") or LLAMACPP_DEFAULT_URL,
+        "gguf_name": name,
+        "gguf_path": str(gguf),
+        "mmproj_path": str(mmproj) if mmproj else "",
+        "vision": mmproj is not None,
+    })
+    for key, value in (("ctx", ctx), ("extra_args", extra_args), ("server_exe", exe)):
+        if value:
+            target[key] = str(value) if isinstance(value, Path) else value
+        else:
+            target.pop(key, None)
+
+    providers = config["model"].setdefault("providers", {})
+    pconf = providers.setdefault("llamacpp", {})
+    models = pconf.setdefault("models", [])
+    if name not in models:
+        models.append(name)
+    pconf["selected_model"] = name
+    if make_default:
+        config["model"]["name"] = name
+        config["model"]["text_model"] = name
+        config["model"]["last_provider"] = "llamacpp"
+    save_config()
+    return dict(target)
+
+
+def llamacpp_status() -> dict[str, Any]:
+    """Report whether the local server answers and who started it.
+
+    ``owned`` is True only for a process this backend spawned, which is the
+    only kind the app may stop or restart.
+    """
+    proc = _llamacpp_proc
+    return {
+        "running": _llamacpp_server_running(),
+        "owned": proc is not None and proc.poll() is None,
+        "base_url": _llamacpp_base_url(),
+    }
+
+
+def _llamacpp_log_tail(max_chars: int = 2000) -> str:
+    """Return the tail of the server log so a failed model load is diagnosable."""
+    try:
+        text = (Path(LOG_DIR) / "llamacpp_server.log").read_text(
+            encoding="utf-8", errors="replace"
+        )
+    except OSError:
+        return ""
+    return text[-max_chars:]
+
+
+def restart_llamacpp_server(timeout: int = 90) -> dict[str, Any]:
+    """Restart the app-owned server so a newly configured model takes effect.
+
+    A server started outside this app is never stopped: the result then says
+    so and the user has to restart it themselves.
+
+    Args:
+        timeout: Seconds to wait for the server to answer after spawning.
+
+    Returns:
+        ``ok``, ``restarted``, ``foreign``, ``message`` and ``log_tail``
+        (the server log tail when startup failed).
+    """
+    status = llamacpp_status()
+    if status["running"] and not status["owned"]:
+        return {
+            "ok": False,
+            "restarted": False,
+            "foreign": True,
+            "message": (
+                "An externally started llama-server is running. Restart it "
+                "yourself to load the new model."
+            ),
+            "log_tail": "",
+        }
+    stopped = stop_llamacpp_server()
+    ok = ensure_llamacpp_server(timeout=timeout)
+    return {
+        "ok": ok,
+        "restarted": stopped or ok,
+        "foreign": False,
+        "message": "Model loaded." if ok else "llama-server failed to start with this model.",
+        "log_tail": "" if ok else _llamacpp_log_tail(),
+    }
+
+
+def probe_llamacpp_model(timeout: float = 120) -> dict[str, Any]:
+    """Send one tiny JSON prompt to the running server and report the result.
+
+    Cheap smoke test for an arbitrary GGUF: confirms the model answers and
+    whether it can honour a JSON-only instruction, which the naming pipeline
+    depends on.
+    """
+    base = _llamacpp_base_url().rstrip("/")
+    model = str(config.get("model", {}).get("llamacpp", {}).get("gguf_name") or "")
+    started = time.time()
+    try:
+        resp = requests.post(
+            f"{base}/chat/completions",
+            json={
+                "model": model,
+                "messages": [{
+                    "role": "user",
+                    "content": 'Reply with exactly this JSON and nothing else: {"ok": true}',
+                }],
+                "temperature": 0,
+                # Reasoning models spend tokens "thinking" before the answer,
+                # so a tiny cap can end the turn with empty content.
+                "max_tokens": 256,
+            },
+            timeout=timeout,
+        )
+        resp.raise_for_status()
+        message = resp.json()["choices"][0]["message"]
+        content = str(message.get("content") or "")
+        reasoning = str(message.get("reasoning_content") or "")
+        latency_ms: int | None = int((time.time() - started) * 1000)
+        json_valid = False
+        try:
+            json_valid = isinstance(json.loads(content), dict)
+        except (TypeError, ValueError):
+            json_valid = False
+        return {
+            "ok": True, "model": model, "json_valid": json_valid,
+            "latency_ms": latency_ms, "reply": content or reasoning, "error": None,
+        }
+    except Exception as exc:
+        return {
+            "ok": False, "model": model, "json_valid": False,
+            "latency_ms": None, "reply": "", "error": str(exc),
+        }
 
 
 def wait_for_llamacpp_service(timeout: int = 120) -> bool:

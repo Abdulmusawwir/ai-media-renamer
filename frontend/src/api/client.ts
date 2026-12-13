@@ -41,6 +41,23 @@ interface RequestOptions {
   _retried?: boolean;
 }
 
+/**
+ * Request failure that keeps the parsed response body. Model activation
+ * returns `log_tail` alongside the error message, so the UI can show the
+ * server log without a second request.
+ */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly payload: unknown;
+
+  constructor(message: string, status: number, payload: unknown) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.payload = payload;
+  }
+}
+
 async function request<T = any>(
   method: string,
   path: string,
@@ -81,8 +98,10 @@ async function request<T = any>(
       }
     }
     let detail = `${res.status} ${res.statusText}`;
+    let payload: unknown = null;
     try {
       const err = await res.json();
+      payload = err;
       if (Array.isArray(err.detail)) {
         // FastAPI validation shape: [{type, loc, msg, input}]
         detail = err.detail
@@ -98,7 +117,7 @@ async function request<T = any>(
     } catch {
       /* keep default detail */
     }
-    throw new Error(`API ${method} ${path} failed: ${detail}`);
+    throw new ApiError(`API ${method} ${path} failed: ${detail}`, res.status, payload);
   }
   // Some endpoints (CSV export) return text; callers handle parsing.
   const contentType = res.headers.get("content-type") || "";
@@ -334,6 +353,82 @@ export function getModelDownloadStatus(name: string): Promise<ModelDownloadStatu
     "GET",
     `/api/models/${encodeURIComponent(name)}/download-status`,
   );
+}
+
+// ---------------------------------------------------------------------------
+// Local (bring-your-own) llama.cpp models
+// ---------------------------------------------------------------------------
+
+/** One GGUF discovered in the local model directory. */
+export interface InstalledModel {
+  name: string;
+  path: string;
+  size_bytes: number;
+  vision: boolean;
+  mmproj: string | null;
+  active: boolean;
+}
+
+/** The model llama-server is currently configured with. */
+export interface ActiveLocalModel {
+  name: string;
+  path: string;
+  mmproj: string | null;
+  vision: boolean;
+  alias: string;
+}
+
+export interface LocalModelServer {
+  running: boolean;
+  /** True when this backend started the server (as opposed to an external one). */
+  owned: boolean;
+  base_url: string;
+}
+
+export interface InstalledModelsResponse {
+  model_dir: string;
+  models: InstalledModel[];
+  active: ActiveLocalModel | null;
+  server: LocalModelServer;
+}
+
+export interface ActivateModelPayload {
+  gguf_path: string;
+  mmproj_path?: string | null;
+  alias?: string;
+  ctx?: number | null;
+  extra_args?: string | null;
+  server_exe?: string | null;
+}
+
+export interface ActivateModelResponse {
+  ok: boolean;
+  message: string;
+  model: string;
+  vision: boolean;
+  restarted: boolean;
+  log_tail: string;
+}
+
+export interface TestModelResponse {
+  ok: boolean;
+  model: string;
+  json_valid: boolean;
+  latency_ms: number | null;
+  reply: string;
+  error: string | null;
+}
+
+export function getInstalledModels(): Promise<InstalledModelsResponse> {
+  return request<InstalledModelsResponse>("GET", "/api/models/installed");
+}
+
+export function activateModel(payload: ActivateModelPayload): Promise<ActivateModelResponse> {
+  return request<ActivateModelResponse>("POST", "/api/models/activate", payload);
+}
+
+export function testModel(): Promise<TestModelResponse> {
+  return request<TestModelResponse>("POST", "/api/models/test");
 }
 
 export type SetupPlan = components["schemas"]["SetupPlanResponse"];
