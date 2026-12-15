@@ -4,6 +4,14 @@
 
 > Note (2026-12-06): the fixes below shipped in the v2.2.6 asset replacements (Nov–Dec 2026) and are kept here for traceability; the version number intentionally stayed at 2.2.6. The **Emil skills pilot** entries at the top of the list below are newer: they are on `main` via PR #47 and are **not** yet in the published v2.2.6 assets (next release/replacement decision pending), still at version 2.2.6. The **UX reliability pipeline** section below is newer still and lives on the local `pipeline/2026-12-06` branch, not yet merged or released.
 
+### Bring your own local model (PR #70)
+- **Use a model you already have:** the Models page lists GGUF files and every usable llama.cpp launcher script with one click to load it. Your script's model, projector, context size, GPU layers, MoE and cache flags carry over; the app only takes over the model, projector, alias, context, host and port arguments, and always binds `127.0.0.1`.
+- **Launchers are read the way they are written:** cmd `set`/`%VAR%`, PowerShell `$env:VAR =`/`$VAR` with the `&` operator, bash `export`/`$VAR`, `^`/backtick/`\` continuations, `--flag=value`, and quoted paths with spaces.
+- **Setup stops pushing downloads:** if you already run llama.cpp, setup configures one of your models (or skips the model download when you ask) instead of fetching several GB. A first run that finds nothing usable still installs the catalog model as before.
+- **Fit estimate before loading:** the app compares the model size plus a context allowance against your VRAM/RAM, labels it GPU / mixed / CPU / too large, and shows a rough per-asset time so a 20 GB model is not picked for a 500-file folder by accident. It never blocks a load.
+- **Background activation with rollback:** loading runs as a job you can watch (a 20 GB model takes minutes); if it fails, the previous model is restored and the server log is shown.
+- **Replies that no longer break:** truncated answers are retried with a larger budget, reasoning models that answer with empty content are retried with thinking disabled, and a text-only model given an image now says to pick a Vision model instead of showing a server error.
+
 ### Modernization
 - **React 19:** `react`/`react-dom` upgraded to 19.3 (with the React 19 type packages). One `Tooltip` `cloneElement` typing fix and two fake-timer tests wrapped in `act`; all 59 frontend tests, the type check, the production build and the browser journey pass.
 - **Committed browser E2E check:** the repeated throwaway Playwright journeys are now `tests/test_e2e_browser.py` (opt-in with `AMR_E2E=1`): fresh temp data dir, staging grid accessibility tree, keyboard selection, edit/Escape round-trip, and the 960px overflow check.
