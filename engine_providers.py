@@ -40,7 +40,6 @@ class AssetAnalysisResponse(BaseModel):
     tags: list[str]
     topic: str = ""
     description: str = ""
-    confidence: float = 0.0
 
 
 def _parse_ai_response(raw_text: str) -> tuple[dict[str, Any] | None, str | None, str | None]:
