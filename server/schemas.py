@@ -361,6 +361,19 @@ class ModelDownloadStatus(BaseModel):
     error: str | None
 
 
+class ModelFit(BaseModel):
+    """Pre-load estimate of whether a model suits this machine."""
+
+    level: str
+    message: str
+    model_mb: float = 0
+    mmproj_mb: float = 0
+    kv_mb: float = 0
+    required_mb: float = 0
+    vram_mb: int = 0
+    ram_mb: int = 0
+
+
 class InstalledModelEntry(BaseModel):
     """One GGUF discovered on disk."""
 
@@ -370,6 +383,49 @@ class InstalledModelEntry(BaseModel):
     vision: bool
     mmproj: str | None = None
     active: bool = False
+    fit: ModelFit | None = None
+
+
+class LauncherProfile(BaseModel):
+    """A ``llama-server`` command line recovered from a launcher script."""
+
+    id: str
+    name: str
+    alias: str = ""
+    source: str
+    source_name: str = ""
+    model_path: str
+    mmproj_path: str | None = None
+    ctx: int | None = None
+    extra_args: str = ""
+    server_exe: str = ""
+    vision: bool = False
+    available: bool = True
+    warnings: list[str] = Field(default_factory=list)
+    fit: ModelFit | None = None
+
+
+class GpuInfo(BaseModel):
+    """One detected GPU."""
+
+    name: str
+    vram_mb: int
+
+
+class HardwareInfo(BaseModel):
+    """Detected GPU VRAM and system RAM, for the fit estimate."""
+
+    gpus: list[GpuInfo] = Field(default_factory=list)
+    vram_total_mb: int = 0
+    ram_mb: int = 0
+
+
+class LlamaCppBinary(BaseModel):
+    """A ``llama-server`` binary found on this machine."""
+
+    found: bool
+    path: str = ""
+    source: str = ""
 
 
 class ActiveLocalModel(BaseModel):
@@ -391,34 +447,42 @@ class LocalModelServer(BaseModel):
 
 
 class InstalledModelsResponse(BaseModel):
-    """GET /api/models/installed - discovered GGUFs and the active choice."""
+    """GET /api/models/installed - discovered GGUFs, launcher profiles and hardware."""
 
     model_dir: str
     models: list[InstalledModelEntry]
+    profiles: list[LauncherProfile] = Field(default_factory=list)
     active: ActiveLocalModel | None = None
     server: LocalModelServer
+    llamacpp: LlamaCppBinary
+    hardware: HardwareInfo
 
 
 class ModelActivateRequest(BaseModel):
-    """POST /api/models/activate - use a GGUF the user already has."""
+    """POST /api/models/activate - use a GGUF or a launcher profile."""
 
+    profile_id: str = ""
     gguf_path: str = ""
     mmproj_path: str | None = None
     alias: str = ""
     ctx: int | None = None
     extra_args: str | None = None
     server_exe: str | None = None
+    vision: bool | None = None
 
 
-class ModelActivateResponse(BaseModel):
-    """Result of switching the local model (with rollback on failure)."""
+class ModelActivateStatus(BaseModel):
+    """Activation progress: POST starts it, GET /activate-status polls it."""
 
-    ok: bool
-    message: str
+    state: str
+    message: str = ""
     model: str = ""
     vision: bool = False
     restarted: bool = False
     log_tail: str = ""
+    started_at: float | None = None
+    finished_at: float | None = None
+    duration_ms: int | None = None
 
 
 class ModelTestResponse(BaseModel):

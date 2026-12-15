@@ -625,6 +625,25 @@
         "title": "EnvironmentResponse",
         "type": "object"
       },
+      "GpuInfo": {
+        "description": "One detected GPU.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "vram_mb": {
+            "title": "Vram Mb",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "vram_mb"
+        ],
+        "title": "GpuInfo",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -638,6 +657,30 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HardwareInfo": {
+        "description": "Detected GPU VRAM and system RAM, for the fit estimate.",
+        "properties": {
+          "gpus": {
+            "items": {
+              "$ref": "#/components/schemas/GpuInfo"
+            },
+            "title": "Gpus",
+            "type": "array"
+          },
+          "ram_mb": {
+            "default": 0,
+            "title": "Ram Mb",
+            "type": "integer"
+          },
+          "vram_total_mb": {
+            "default": 0,
+            "title": "Vram Total Mb",
+            "type": "integer"
+          }
+        },
+        "title": "HardwareInfo",
+        "type": "object"
+      },
       "InstalledModelEntry": {
         "description": "One GGUF discovered on disk.",
         "properties": {
@@ -645,6 +688,16 @@
             "default": false,
             "title": "Active",
             "type": "boolean"
+          },
+          "fit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelFit"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "mmproj": {
             "anyOf": [
@@ -684,7 +737,7 @@
         "type": "object"
       },
       "InstalledModelsResponse": {
-        "description": "GET /api/models/installed - discovered GGUFs and the active choice.",
+        "description": "GET /api/models/installed - discovered GGUFs, launcher profiles and hardware.",
         "properties": {
           "active": {
             "anyOf": [
@@ -695,6 +748,12 @@
                 "type": "null"
               }
             ]
+          },
+          "hardware": {
+            "$ref": "#/components/schemas/HardwareInfo"
+          },
+          "llamacpp": {
+            "$ref": "#/components/schemas/LlamaCppBinary"
           },
           "model_dir": {
             "title": "Model Dir",
@@ -707,6 +766,13 @@
             "title": "Models",
             "type": "array"
           },
+          "profiles": {
+            "items": {
+              "$ref": "#/components/schemas/LauncherProfile"
+            },
+            "title": "Profiles",
+            "type": "array"
+          },
           "server": {
             "$ref": "#/components/schemas/LocalModelServer"
           }
@@ -714,9 +780,133 @@
         "required": [
           "model_dir",
           "models",
-          "server"
+          "server",
+          "llamacpp",
+          "hardware"
         ],
         "title": "InstalledModelsResponse",
+        "type": "object"
+      },
+      "LauncherProfile": {
+        "description": "A ``llama-server`` command line recovered from a launcher script.",
+        "properties": {
+          "alias": {
+            "default": "",
+            "title": "Alias",
+            "type": "string"
+          },
+          "available": {
+            "default": true,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "ctx": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ctx"
+          },
+          "extra_args": {
+            "default": "",
+            "title": "Extra Args",
+            "type": "string"
+          },
+          "fit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelFit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "mmproj_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mmproj Path"
+          },
+          "model_path": {
+            "title": "Model Path",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "server_exe": {
+            "default": "",
+            "title": "Server Exe",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "source_name": {
+            "default": "",
+            "title": "Source Name",
+            "type": "string"
+          },
+          "vision": {
+            "default": false,
+            "title": "Vision",
+            "type": "boolean"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "source",
+          "model_path"
+        ],
+        "title": "LauncherProfile",
+        "type": "object"
+      },
+      "LlamaCppBinary": {
+        "description": "A ``llama-server`` binary found on this machine.",
+        "properties": {
+          "found": {
+            "title": "Found",
+            "type": "boolean"
+          },
+          "path": {
+            "default": "",
+            "title": "Path",
+            "type": "string"
+          },
+          "source": {
+            "default": "",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "found"
+        ],
+        "title": "LlamaCppBinary",
         "type": "object"
       },
       "LocalModelServer": {
@@ -744,7 +934,7 @@
         "type": "object"
       },
       "ModelActivateRequest": {
-        "description": "POST /api/models/activate - use a GGUF the user already has.",
+        "description": "POST /api/models/activate - use a GGUF or a launcher profile.",
         "properties": {
           "alias": {
             "default": "",
@@ -789,6 +979,11 @@
             ],
             "title": "Mmproj Path"
           },
+          "profile_id": {
+            "default": "",
+            "title": "Profile Id",
+            "type": "string"
+          },
           "server_exe": {
             "anyOf": [
               {
@@ -799,20 +994,54 @@
               }
             ],
             "title": "Server Exe"
+          },
+          "vision": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vision"
           }
         },
         "title": "ModelActivateRequest",
         "type": "object"
       },
-      "ModelActivateResponse": {
-        "description": "Result of switching the local model (with rollback on failure).",
+      "ModelActivateStatus": {
+        "description": "Activation progress: POST starts it, GET /activate-status polls it.",
         "properties": {
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
           "log_tail": {
             "default": "",
             "title": "Log Tail",
             "type": "string"
           },
           "message": {
+            "default": "",
             "title": "Message",
             "type": "string"
           },
@@ -821,14 +1050,25 @@
             "title": "Model",
             "type": "string"
           },
-          "ok": {
-            "title": "Ok",
-            "type": "boolean"
-          },
           "restarted": {
             "default": false,
             "title": "Restarted",
             "type": "boolean"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
           },
           "vision": {
             "default": false,
@@ -837,10 +1077,9 @@
           }
         },
         "required": [
-          "ok",
-          "message"
+          "state"
         ],
-        "title": "ModelActivateResponse",
+        "title": "ModelActivateStatus",
         "type": "object"
       },
       "ModelCatalogEntry": {
@@ -903,6 +1142,55 @@
           "error"
         ],
         "title": "ModelDownloadStatus",
+        "type": "object"
+      },
+      "ModelFit": {
+        "description": "Pre-load estimate of whether a model suits this machine.",
+        "properties": {
+          "kv_mb": {
+            "default": 0,
+            "title": "Kv Mb",
+            "type": "number"
+          },
+          "level": {
+            "title": "Level",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "mmproj_mb": {
+            "default": 0,
+            "title": "Mmproj Mb",
+            "type": "number"
+          },
+          "model_mb": {
+            "default": 0,
+            "title": "Model Mb",
+            "type": "number"
+          },
+          "ram_mb": {
+            "default": 0,
+            "title": "Ram Mb",
+            "type": "integer"
+          },
+          "required_mb": {
+            "default": 0,
+            "title": "Required Mb",
+            "type": "number"
+          },
+          "vram_mb": {
+            "default": 0,
+            "title": "Vram Mb",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "level",
+          "message"
+        ],
+        "title": "ModelFit",
         "type": "object"
       },
       "ModelTestResponse": {
@@ -2123,7 +2411,7 @@
     },
     "/api/models/activate": {
       "post": {
-        "description": "Use a GGUF the user already has, restart the owned server, roll back on failure.\n\nRefuses while an analysis, commit or model download is in flight (409) and\non an invalid path (400). The previous configuration is restored when the\nnew model cannot start, so one bad file cannot brick a working setup.",
+        "description": "Start loading a model in the background; poll ``/models/activate-status``.\n\nRefuses while an analysis, commit or model download is in flight (409). The\nwhole ``model`` config is restored when the new model cannot start, so one\nbad file cannot brick a working setup. Loading a large model takes minutes,\nhence the background job rather than a long-lived request.",
         "operationId": "activate_model_api_models_activate_post",
         "requestBody": {
           "content": {
@@ -2140,7 +2428,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ModelActivateResponse"
+                  "$ref": "#/components/schemas/ModelActivateStatus"
                 }
               }
             },
@@ -2158,6 +2446,28 @@
           }
         },
         "summary": "Activate Model",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/api/models/activate-status": {
+      "get": {
+        "description": "Return the current activation job state (``idle``/``running``/``done``/``error``).",
+        "operationId": "activate_status_api_models_activate_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelActivateStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Activate Status",
         "tags": [
           "models"
         ]
@@ -2209,7 +2519,7 @@
     },
     "/api/models/installed": {
       "get": {
-        "description": "List GGUF models on disk plus the active model and server state.",
+        "description": "List GGUFs and launcher profiles on disk, plus hardware and server state.",
         "operationId": "installed_models_api_models_installed_get",
         "responses": {
           "200": {

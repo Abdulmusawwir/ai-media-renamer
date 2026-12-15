@@ -359,6 +359,21 @@ export function getModelDownloadStatus(name: string): Promise<ModelDownloadStatu
 // Local (bring-your-own) llama.cpp models
 // ---------------------------------------------------------------------------
 
+/** How well a GGUF is expected to fit on this machine. */
+export type ModelFitLevel = "gpu" | "mixed" | "cpu" | "too_large" | "unknown";
+
+/** Pre-load hardware estimate for one GGUF (VRAM/RAM split, context cost). */
+export interface ModelFit {
+  level: ModelFitLevel;
+  message: string;
+  model_mb: number;
+  mmproj_mb: number;
+  kv_mb: number;
+  required_mb: number;
+  vram_mb: number;
+  ram_mb: number;
+}
+
 /** One GGUF discovered in the local model directory. */
 export interface InstalledModel {
   name: string;
@@ -367,6 +382,25 @@ export interface InstalledModel {
   vision: boolean;
   mmproj: string | null;
   active: boolean;
+  fit: ModelFit | null;
+}
+
+/** A llama-server command line recovered from a launcher script on disk. */
+export interface LauncherProfile {
+  id: string;
+  name: string;
+  alias: string;
+  source: string;
+  source_name: string;
+  model_path: string;
+  mmproj_path: string | null;
+  ctx: number | null;
+  extra_args: string;
+  server_exe: string;
+  vision: boolean;
+  available: boolean;
+  warnings: string[];
+  fit: ModelFit | null;
 }
 
 /** The model llama-server is currently configured with. */
@@ -385,29 +419,62 @@ export interface LocalModelServer {
   base_url: string;
 }
 
+export interface GpuInfo {
+  name: string;
+  vram_mb: number;
+}
+
+export interface HardwareInfo {
+  gpus: GpuInfo[];
+  vram_total_mb: number;
+  ram_mb: number;
+}
+
+/** A llama-server binary found on this machine (or not). */
+export interface LlamaCppBinary {
+  found: boolean;
+  path: string;
+  source: string;
+}
+
 export interface InstalledModelsResponse {
   model_dir: string;
   models: InstalledModel[];
+  profiles: LauncherProfile[];
   active: ActiveLocalModel | null;
   server: LocalModelServer;
+  llamacpp: LlamaCppBinary;
+  hardware: HardwareInfo;
 }
 
+/**
+ * POST /api/models/activate: send a launcher profile id OR a GGUF path.
+ * The server resolves a profile's model, mmproj, ctx, extra args and alias.
+ */
 export interface ActivateModelPayload {
-  gguf_path: string;
+  profile_id?: string;
+  gguf_path?: string;
   mmproj_path?: string | null;
   alias?: string;
   ctx?: number | null;
   extra_args?: string | null;
   server_exe?: string | null;
+  vision?: boolean | null;
 }
 
-export interface ActivateModelResponse {
-  ok: boolean;
+export type ActivateState = "idle" | "running" | "done" | "error";
+
+/** Background activation job snapshot: POST returns it, GET polls it. */
+export interface ActivateModelStatus {
+  state: ActivateState;
   message: string;
   model: string;
   vision: boolean;
   restarted: boolean;
   log_tail: string;
+  started_at: number | null;
+  finished_at: number | null;
+  duration_ms: number | null;
 }
 
 export interface TestModelResponse {
@@ -423,8 +490,12 @@ export function getInstalledModels(): Promise<InstalledModelsResponse> {
   return request<InstalledModelsResponse>("GET", "/api/models/installed");
 }
 
-export function activateModel(payload: ActivateModelPayload): Promise<ActivateModelResponse> {
-  return request<ActivateModelResponse>("POST", "/api/models/activate", payload);
+export function activateModel(payload: ActivateModelPayload): Promise<ActivateModelStatus> {
+  return request<ActivateModelStatus>("POST", "/api/models/activate", payload);
+}
+
+export function getActivateStatus(): Promise<ActivateModelStatus> {
+  return request<ActivateModelStatus>("GET", "/api/models/activate-status");
 }
 
 export function testModel(): Promise<TestModelResponse> {

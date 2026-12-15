@@ -1926,7 +1926,7 @@ def check_environment(profile: list[str] | None = None) -> dict[str, Any]:
         # user-supplied GGUF usually has a name the prefix list cannot know.
         llamacpp_cfg = config.get("model", {}).get("llamacpp", {})
         mmproj = str(llamacpp_cfg.get("mmproj_path") or "")
-        if mmproj and Path(mmproj).exists():
+        if (mmproj and Path(mmproj).exists()) or llamacpp_cfg.get("vision") is True:
             configured_name = str(llamacpp_cfg.get("gguf_name") or "")
             if configured_name and configured_name not in vision_models:
                 vision_models.append(configured_name)
@@ -2430,6 +2430,13 @@ def _llamacpp_host_port() -> tuple[str, int]:
     parsed = urllib.parse.urlsplit(host_port)
     host = parsed.hostname or "127.0.0.1"
     port = parsed.port or 8080
+    if host in {"0.0.0.0", "::", "[::]"}:
+        # A launcher may bind every interface; this app always talks to the
+        # loopback address and never re-exposes the model on the network.
+        logging.getLogger("video_renamer").warning(
+            "llama.cpp base URL binds %s; using 127.0.0.1 for the local server", host
+        )
+        host = "127.0.0.1"
     return host, port
 
 
@@ -2738,9 +2745,541 @@ def discover_llamacpp_models(extra_dirs: list[str | Path] | None = None) -> list
                 "vision": mmproj is not None,
                 "mmproj": str(mmproj) if mmproj else None,
                 "active": bool(active_key) and _path_key(gguf) == active_key,
+                "fit": estimate_model_fit(gguf, mmproj),
             })
     found.sort(key=lambda entry: (not entry["active"], entry["name"].lower()))
     return found
+
+
+# ---------------------------------------------------------------------------
+# Launcher scripts (.bat / .cmd / .ps1 / .sh) as ready-made model profiles
+# ---------------------------------------------------------------------------
+
+LAUNCHER_SUFFIXES: tuple[str, ...] = (".bat", ".cmd", ".ps1", ".sh")
+
+# Flags the app owns: it always passes its own model, projector, host and port,
+# so a launcher's copy is dropped rather than duplicated on the command line.
+_LAUNCHER_MODEL_FLAGS = {"-m", "--model", "--model-path"}
+_LAUNCHER_MMPROJ_FLAGS = {"--mmproj", "-mm"}
+_LAUNCHER_ALIAS_FLAGS = {"--alias", "-a"}
+_LAUNCHER_CTX_FLAGS = {"-c", "--ctx-size"}
+_LAUNCHER_HOST_FLAGS = {"--host"}
+_LAUNCHER_PORT_FLAGS = {"--port"}
+_LAUNCHER_OWNED_FLAGS = (
+    _LAUNCHER_MODEL_FLAGS | _LAUNCHER_MMPROJ_FLAGS | _LAUNCHER_ALIAS_FLAGS
+    | _LAUNCHER_CTX_FLAGS | _LAUNCHER_HOST_FLAGS | _LAUNCHER_PORT_FLAGS
+)
+
+_SET_LINE_RE = re.compile(r"^\s*set\s+([A-Za-z_]\w*)\s*=\s*(.*)$", re.IGNORECASE)
+_PERCENT_VAR_RE = re.compile(r"%([A-Za-z_]\w*)%")
+_DOLLAR_VAR_RE = re.compile(r"\$\{?([A-Za-z_]\w*)\}?")
+
+
+def _launcher_basename(token: str) -> str:
+    """Return the lowercase file name of a token, tolerating either slash style."""
+    return token.replace("\\", "/").rsplit("/", 1)[-1].lower()
+
+
+def _split_command(text: str) -> list[str]:
+    """Split a command line into tokens, honouring single and double quotes."""
+    tokens: list[str] = []
+    current: list[str] = []
+    quote: str | None = None
+    for ch in text:
+        if quote:
+            if ch == quote:
+                quote = None
+            else:
+                current.append(ch)
+        elif ch in {'"', "'"}:
+            quote = ch
+        elif ch.isspace():
+            if current:
+                tokens.append("".join(current))
+                current = []
+        else:
+            current.append(ch)
+    if current:
+        tokens.append("".join(current))
+    return tokens
+
+
+def _launcher_logical_lines(text: str) -> list[str]:
+    """Join ``^`` (cmd) and backtick (PowerShell) continuations into single lines."""
+    lines: list[str] = []
+    buffer = ""
+    for raw in text.splitlines():
+        line = raw.rstrip()
+        if line.endswith("^") or line.endswith("`"):
+            buffer += line[:-1] + " "
+            continue
+        buffer += line
+        lines.append(buffer)
+        buffer = ""
+    if buffer.strip():
+        lines.append(buffer)
+    return lines
+
+
+def _expand_launcher_vars(token: str, variables: dict[str, str]) -> str:
+    """Substitute ``%VAR%`` and ``$VAR`` references from the script's ``set`` lines."""
+    def percent(match: re.Match[str]) -> str:
+        return variables.get(match.group(1).lower(), match.group(0))
+
+    def dollar(match: re.Match[str]) -> str:
+        return variables.get(match.group(1).lower(), match.group(0))
+
+    return _DOLLAR_VAR_RE.sub(dollar, _PERCENT_VAR_RE.sub(percent, token))
+
+
+def _resolve_launcher_path(raw: str, base: Path) -> Path:
+    """Resolve a launcher path token: variables already expanded, relative to the script."""
+    cleaned = raw.strip().strip('"').replace("\\", os.sep)
+    candidate = Path(cleaned).expanduser()
+    return candidate if candidate.is_absolute() else (base / candidate).resolve()
+
+
+def _launcher_profile(tokens: list[str], base: Path, script: Path) -> dict[str, Any] | None:
+    """Turn one ``llama-server`` command line into a model profile."""
+    model_raw = mmproj_raw = alias_raw = ctx_raw = host_raw = ""
+    extra: list[str] = []
+    index = 1  # token 0 is the executable
+    while index < len(tokens):
+        token = tokens[index]
+        flag = token.lower()
+        value = tokens[index + 1] if index + 1 < len(tokens) else ""
+        if flag in _LAUNCHER_MODEL_FLAGS:
+            model_raw = value
+            index += 2
+            continue
+        if flag in _LAUNCHER_MMPROJ_FLAGS:
+            mmproj_raw = value
+            index += 2
+            continue
+        if flag in _LAUNCHER_ALIAS_FLAGS:
+            alias_raw = value
+            index += 2
+            continue
+        if flag in _LAUNCHER_CTX_FLAGS:
+            ctx_raw = value
+            index += 2
+            continue
+        if flag in _LAUNCHER_HOST_FLAGS:
+            host_raw = value
+            index += 2
+            continue
+        if flag in _LAUNCHER_PORT_FLAGS:
+            index += 2
+            continue
+        extra.append(token)
+        index += 1
+    if not model_raw:
+        return None
+
+    model_path = _resolve_launcher_path(model_raw, base)
+    mmproj_path = _resolve_launcher_path(mmproj_raw, base) if mmproj_raw else None
+    warnings: list[str] = []
+    if host_raw and host_raw.strip() not in {"127.0.0.1", "localhost"}:
+        warnings.append(
+            f"The launcher listens on {host_raw.strip()}; this app always binds "
+            "127.0.0.1 so the model is not exposed on your network."
+        )
+    if not model_path.is_file():
+        warnings.append(f"Model file not found: {model_path}")
+    if mmproj_path is not None and not mmproj_path.is_file():
+        warnings.append(f"Projector not found: {mmproj_path}")
+        mmproj_path = None
+
+    aliases = [part.strip() for part in alias_raw.split(",") if part.strip()]
+    specific = [a for a in aliases if a.lower() not in {"local-model", "model"}]
+    name = (specific or aliases or [model_path.stem])[0]
+    ctx: int | None = None
+    if ctx_raw:
+        try:
+            ctx = int(float(ctx_raw))
+        except ValueError:
+            ctx = None
+    exe_token = tokens[0]
+    exe_path = _resolve_launcher_path(exe_token, base)
+    profile_id = hashlib.sha1(
+        f"{script}|{model_path}|{mmproj_path}|{ctx}".encode()
+    ).hexdigest()[:12]
+    return {
+        "id": profile_id,
+        "name": name,
+        "alias": name,
+        "source": str(script),
+        "source_name": script.name,
+        "model_path": str(model_path),
+        "mmproj_path": str(mmproj_path) if mmproj_path else None,
+        "ctx": ctx,
+        "extra_args": " ".join(extra),
+        "server_exe": str(exe_path) if exe_path.is_file() else "",
+        "vision": mmproj_path is not None,
+        "available": model_path.is_file(),
+        "warnings": warnings,
+    }
+
+
+def parse_llamacpp_launcher(path: str | Path) -> list[dict[str, Any]]:
+    """Extract every ``llama-server`` invocation from a launcher script.
+
+    Understands cmd ``^`` continuations, PowerShell backtick continuations,
+    ``set VAR=value`` indirection and quoted paths, so the flags a user already
+    tuned by hand (``-ngl``, ``--cpu-moe``, quantized KV cache) carry over
+    instead of being retyped.
+
+    Args:
+        path: Script file to read.
+
+    Returns:
+        One profile per invocation; empty when the script has no usable model.
+    """
+    script = Path(path).expanduser()
+    try:
+        text = script.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    base = script.parent
+    variables: dict[str, str] = {"~dp0": str(base) + os.sep, "pwd": str(base)}
+    profiles: list[dict[str, Any]] = []
+    for line in _launcher_logical_lines(text):
+        stripped = line.strip()
+        if not stripped or stripped.startswith(("::", "rem ", "#")):
+            continue
+        assignment = _SET_LINE_RE.match(stripped)
+        if assignment:
+            value = assignment.group(2).strip()
+            if len(value) >= 2 and value[0] == value[-1] == '"':
+                value = value[1:-1]
+            variables[assignment.group(1).lower()] = value
+            continue
+        if "llama-server" not in stripped.lower():
+            continue
+        tokens = [_expand_launcher_vars(t, variables) for t in _split_command(stripped)]
+        start = next(
+            (i for i, t in enumerate(tokens) if _launcher_basename(t) in {"llama-server", "llama-server.exe"}),
+            None,
+        )
+        # ``taskkill /F /IM llama-server.exe`` mentions the binary but starts nothing.
+        if start is None or (start > 0 and tokens[start - 1].lower() not in {"start", "call"}):
+            continue
+        profile = _launcher_profile(tokens[start:], base, script)
+        if profile:
+            profiles.append(profile)
+    return profiles
+
+
+def _llamacpp_install_dirs() -> list[Path]:
+    """Folders worth scanning for GGUFs, launchers and a llama.cpp binary.
+
+    Ordered by confidence: the configured model folder, the app's own folder,
+    the configured/detected binary's folder, then conventional installs. Drive
+    roots are probed with a single ``exists`` call each, so the scan stays cheap.
+    """
+    llamacpp = config.get("model", {}).get("llamacpp", {})
+    dirs: list[Path] = []
+    configured_dir = str(llamacpp.get("model_dir") or "").strip()
+    if configured_dir:
+        dirs.append(Path(configured_dir).expanduser())
+    dirs.append(LLAMACPP_MODELS_DIR)
+    configured_exe = str(llamacpp.get("server_exe") or "").strip()
+    if configured_exe:
+        parent = Path(configured_exe).expanduser().parent
+        dirs += [parent, parent / "models"]
+    resolved = _resolve_binary_path(LLAMACPP_SERVER_EXE)
+    if resolved:
+        parent = Path(resolved).parent
+        dirs += [parent, parent / "models"]
+    home = Path.home()
+    dirs += [
+        home / "llama.cpp", home / "llama.cpp" / "build" / "bin",
+        home / "llama-cpp", home / "llama-cpp" / "models",
+        Path(os.environ.get("LOCALAPPDATA") or home) / "llama.cpp",
+        Path(os.environ.get("ProgramFiles") or "C:/Program Files") / "llama.cpp",
+    ]
+    for letter in "CDEFG":
+        root = Path(f"{letter}:/")
+        if not root.exists():
+            continue
+        dirs += [
+            root / "llama-cpp", root / "llama-cpp" / "models",
+            root / "llama.cpp", root / "llama.cpp" / "models",
+        ]
+    scan_dirs = llamacpp.get("scan_dirs") or []
+    if isinstance(scan_dirs, str):
+        scan_dirs = [part for part in scan_dirs.split(";") if part.strip()]
+    dirs += [Path(str(folder)).expanduser() for folder in scan_dirs if str(folder).strip()]
+
+    unique: list[Path] = []
+    seen: set[str] = set()
+    for folder in dirs:
+        key = _path_key(folder)
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(folder)
+    return unique
+
+
+def find_llamacpp_server() -> dict[str, Any]:
+    """Locate a ``llama-server`` binary the user already has.
+
+    Returns:
+        ``found`` plus ``path`` and ``source`` (``configured``, ``path`` or
+        ``detected``).
+    """
+    llamacpp = config.get("model", {}).get("llamacpp", {})
+    configured = str(llamacpp.get("server_exe") or "").strip()
+    if configured and Path(configured).expanduser().is_file():
+        return {"found": True, "path": str(Path(configured).expanduser()), "source": "configured"}
+    resolved = _resolve_binary_path(LLAMACPP_SERVER_EXE)
+    if resolved:
+        return {"found": True, "path": resolved, "source": "path"}
+    for folder in _llamacpp_install_dirs():
+        candidate = folder / LLAMACPP_SERVER_EXE
+        if candidate.is_file():
+            return {"found": True, "path": str(candidate), "source": "detected"}
+    return {"found": False, "path": "", "source": ""}
+
+
+def discover_llamacpp_launchers(extra_dirs: list[str | Path] | None = None) -> list[dict[str, Any]]:
+    """Find launcher scripts that start ``llama-server`` and parse them.
+
+    Args:
+        extra_dirs: Additional folders to scan.
+
+    Returns:
+        Deduplicated profiles (same model, projector and context = one entry),
+        each carrying its source script and any warnings.
+    """
+    folders = _llamacpp_install_dirs()
+    for raw in extra_dirs or []:
+        folders.append(Path(raw).expanduser())
+    profiles: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str]] = set()
+    visited: set[str] = set()
+    for folder in folders:
+        key = _path_key(folder)
+        if key in visited or not folder.is_dir():
+            continue
+        visited.add(key)
+        try:
+            scripts = sorted(folder.iterdir(), key=lambda p: p.name.lower())
+        except OSError:
+            continue
+        for script in scripts:
+            if not script.is_file() or script.suffix.lower() not in LAUNCHER_SUFFIXES:
+                continue
+            for profile in parse_llamacpp_launcher(script):
+                identity = (
+                    _path_key(profile["model_path"]),
+                    _path_key(profile["mmproj_path"] or ""),
+                    str(profile.get("ctx") or ""),
+                )
+                if identity in seen:
+                    continue
+                seen.add(identity)
+                profiles.append(profile)
+    # The same model often appears in several launchers (a 64K coding mode and
+    # a 32K vision mode, say). Label those by their difference so the list is
+    # readable; the server alias stays the short name.
+    counts: dict[str, int] = {}
+    for profile in profiles:
+        counts[profile["name"]] = counts.get(profile["name"], 0) + 1
+    for profile in profiles:
+        if counts.get(profile["name"], 0) <= 1:
+            continue
+        ctx = profile.get("ctx")
+        ctx_label = f"{round(ctx / 1024)}K" if ctx else "default context"
+        mode = "vision, " if profile.get("vision") else ""
+        profile["name"] = f"{profile['name']} ({mode}{ctx_label})"
+    for profile in profiles:
+        profile["fit"] = estimate_model_fit(
+            profile["model_path"], profile.get("mmproj_path"), profile.get("ctx")
+        )
+    return profiles
+
+
+def _total_ram_mb() -> int:
+    """Return installed physical memory in MiB (0 when unknown)."""
+    try:
+        import ctypes
+
+        class _MemoryStatusEx(ctypes.Structure):
+            _fields_ = [
+                ("dwLength", ctypes.c_ulong),
+                ("dwMemoryLoad", ctypes.c_ulong),
+                ("ullTotalPhys", ctypes.c_ulonglong),
+                ("ullAvailPhys", ctypes.c_ulonglong),
+                ("ullTotalPageFile", ctypes.c_ulonglong),
+                ("ullAvailPageFile", ctypes.c_ulonglong),
+                ("ullTotalVirtual", ctypes.c_ulonglong),
+                ("ullAvailVirtual", ctypes.c_ulonglong),
+                ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+            ]
+
+        status = _MemoryStatusEx()
+        status.dwLength = ctypes.sizeof(_MemoryStatusEx)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            return int(status.ullTotalPhys / (1024 * 1024))
+    except Exception:
+        pass
+    try:
+        pages = os.sysconf("SC_PHYS_PAGES")
+        page_size = os.sysconf("SC_PAGE_SIZE")
+        return int(pages * page_size / (1024 * 1024))
+    except (AttributeError, ValueError, OSError):
+        return 0
+
+
+def _gpu_inventory() -> list[dict[str, Any]]:
+    """List NVIDIA GPUs and their total VRAM via ``nvidia-smi`` (empty if absent)."""
+    exe = shutil.which("nvidia-smi")
+    if not exe:
+        for candidate in (
+            r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe",
+            r"C:\Windows\System32\nvidia-smi.exe",
+        ):
+            if Path(candidate).is_file():
+                exe = candidate
+                break
+    if not exe:
+        return []
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        completed = subprocess.run(
+            [exe, "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=10, creationflags=creationflags,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    gpus: list[dict[str, Any]] = []
+    for line in completed.stdout.splitlines():
+        name, _, total = line.partition(",")
+        try:
+            vram = int(float(total.strip()))
+        except ValueError:
+            continue
+        gpus.append({"name": name.strip(), "vram_mb": vram})
+    return gpus
+
+
+_HARDWARE_CACHE: dict[str, Any] | None = None
+_HARDWARE_CACHE_AT = 0.0
+_HARDWARE_TTL = 120.0
+
+
+def hardware_info(refresh: bool = False) -> dict[str, Any]:
+    """Report GPU VRAM and system RAM, cached for two minutes.
+
+    Cached because it shells out to ``nvidia-smi`` and the Models page asks
+    for it on every refresh.
+
+    Args:
+        refresh: Ignore the cache and re-detect.
+
+    Returns:
+        ``gpus``, ``vram_total_mb`` and ``ram_mb``.
+    """
+    global _HARDWARE_CACHE, _HARDWARE_CACHE_AT
+    now = time.time()
+    if not refresh and _HARDWARE_CACHE is not None and now - _HARDWARE_CACHE_AT < _HARDWARE_TTL:
+        return _HARDWARE_CACHE
+    gpus = _gpu_inventory()
+    info = {
+        "gpus": gpus,
+        "vram_total_mb": sum(gpu["vram_mb"] for gpu in gpus),
+        "ram_mb": _total_ram_mb(),
+    }
+    _HARDWARE_CACHE = info
+    _HARDWARE_CACHE_AT = now
+    return info
+
+
+def _gigabytes(megabytes: float) -> str:
+    """Format MiB as a short GB string (``21.7 GB``)."""
+    return f"{megabytes / 1024:.1f} GB"
+
+
+def estimate_model_fit(gguf_path: str | Path, mmproj_path: str | Path | None = None,
+                       ctx: int | None = None) -> dict[str, Any]:
+    """Judge, before loading, whether a model is likely to run well here.
+
+    Deliberately coarse: file size plus a context-proportional KV-cache
+    allowance, compared against VRAM and RAM. It cannot know layer counts or
+    quantized-cache flags, so the result is advisory guidance, not a promise.
+
+    Args:
+        gguf_path: Model file.
+        mmproj_path: Optional vision projector.
+        ctx: Context size; defaults to the configured ``model.num_ctx``.
+
+    Returns:
+        ``level`` (``gpu`` / ``mixed`` / ``cpu`` / ``too_large`` / ``unknown``),
+        ``message`` and the numbers behind it, in MiB.
+    """
+    try:
+        model_mb = Path(gguf_path).stat().st_size / (1024 * 1024)
+    except OSError:
+        model_mb = 0.0
+    mmproj_mb = 0.0
+    if mmproj_path:
+        try:
+            mmproj_mb = Path(mmproj_path).stat().st_size / (1024 * 1024)
+        except OSError:
+            mmproj_mb = 0.0
+    weights_mb = model_mb + mmproj_mb
+    try:
+        ctx_tokens = int(ctx or MODEL_NUM_CTX)
+    except (TypeError, ValueError):
+        ctx_tokens = 8192
+    # ~150 MB of KV cache per 8K tokens is a middle ground across model sizes
+    # and quantized cache flags; it only has to be the right order of magnitude.
+    kv_mb = max(128.0, (ctx_tokens / 8192.0) * 150.0)
+    required_mb = weights_mb + kv_mb
+
+    hw = hardware_info()
+    vram_mb = int(hw.get("vram_total_mb") or 0)
+    ram_mb = int(hw.get("ram_mb") or 0)
+    gpu_name = (hw.get("gpus") or [{}])[0].get("name", "")
+
+    if weights_mb <= 0:
+        level, message = "unknown", "Model file could not be measured."
+    elif not vram_mb:
+        level = "cpu"
+        message = (
+            f"No NVIDIA GPU detected, so this model ({_gigabytes(weights_mb)}) runs on the "
+            "CPU. It will work but be much slower."
+        )
+    elif required_mb <= vram_mb * 0.85:
+        level = "gpu"
+        message = (
+            f"Fits in {gpu_name or 'the GPU'} ({_gigabytes(vram_mb)} VRAM) with room for "
+            "the context window."
+        )
+    elif weights_mb <= vram_mb + ram_mb * 0.55:
+        level = "mixed"
+        message = (
+            f"Larger than {_gigabytes(vram_mb)} of VRAM, so it will use GPU + system RAM "
+            f"({_gigabytes(weights_mb)} of weights). Expect slower answers."
+        )
+    else:
+        level = "too_large"
+        message = (
+            f"{_gigabytes(weights_mb)} of weights exceeds this machine's VRAM + RAM "
+            f"({_gigabytes(vram_mb + ram_mb * 0.55)} usable). Loading will likely fail."
+        )
+    return {
+        "level": level,
+        "message": message,
+        "model_mb": round(model_mb, 1),
+        "mmproj_mb": round(mmproj_mb, 1),
+        "kv_mb": round(kv_mb, 1),
+        "required_mb": round(required_mb, 1),
+        "vram_mb": vram_mb,
+        "ram_mb": ram_mb,
+    }
 
 
 def configure_llamacpp_custom(
@@ -2751,6 +3290,7 @@ def configure_llamacpp_custom(
     ctx: int | None = None,
     extra_args: str | None = None,
     server_exe: str | Path | None = None,
+    vision: bool | None = None,
     make_default: bool = True,
 ) -> dict[str, Any]:
     """Point the llama.cpp runtime at a model file the user already has.
@@ -2766,6 +3306,9 @@ def configure_llamacpp_custom(
         ctx: Context window size (``None`` keeps the configured default).
         extra_args: Extra ``llama-server`` flags (e.g. ``-ngl 99``).
         server_exe: Optional custom ``llama-server`` binary.
+        vision: Explicit vision capability. ``None`` derives it from the
+            projector; ``False`` forces text-only even when a projector is
+            set, for models whose multimodal support is built in.
         make_default: Also select the model as the active text model.
 
     Returns:
@@ -2802,7 +3345,7 @@ def configure_llamacpp_custom(
         "gguf_name": name,
         "gguf_path": str(gguf),
         "mmproj_path": str(mmproj) if mmproj else "",
-        "vision": mmproj is not None,
+        "vision": (mmproj is not None) if vision is None else bool(vision),
     })
     for key, value in (("ctx", ctx), ("extra_args", extra_args), ("server_exe", exe)):
         if value:
@@ -2895,22 +3438,29 @@ def probe_llamacpp_model(timeout: float = 120) -> dict[str, Any]:
     base = _llamacpp_base_url().rstrip("/")
     model = str(config.get("model", {}).get("llamacpp", {}).get("gguf_name") or "")
     started = time.time()
+    payload: dict[str, Any] = {
+        "model": model,
+        "messages": [{
+            "role": "user",
+            "content": 'Reply with exactly this JSON and nothing else: {"ok": true}',
+        }],
+        "temperature": 0,
+        # Reasoning models spend tokens "thinking" before the answer, so a tiny
+        # cap can end the turn with empty content.
+        "max_tokens": 256,
+        # The analysis pipeline needs a direct answer, so test with thinking off.
+        "chat_template_kwargs": {"enable_thinking": False},
+    }
     try:
         resp = requests.post(
-            f"{base}/chat/completions",
-            json={
-                "model": model,
-                "messages": [{
-                    "role": "user",
-                    "content": 'Reply with exactly this JSON and nothing else: {"ok": true}',
-                }],
-                "temperature": 0,
-                # Reasoning models spend tokens "thinking" before the answer,
-                # so a tiny cap can end the turn with empty content.
-                "max_tokens": 256,
-            },
-            timeout=timeout,
+            f"{base}/chat/completions", json=payload, timeout=timeout,
         )
+        if resp.status_code == 400:
+            # Older builds reject chat_template_kwargs; retry with the plain body.
+            payload.pop("chat_template_kwargs", None)
+            resp = requests.post(
+                f"{base}/chat/completions", json=payload, timeout=timeout,
+            )
         resp.raise_for_status()
         message = resp.json()["choices"][0]["message"]
         content = str(message.get("content") or "")

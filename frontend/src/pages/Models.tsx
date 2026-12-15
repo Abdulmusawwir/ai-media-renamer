@@ -8,6 +8,7 @@ import {
   useDownloadModel,
   useInstalledModels,
   useActivateModel,
+  useActivateStatus,
   useTestModel,
 } from "../hooks/api";
 import { useToast } from "../store";
@@ -17,14 +18,15 @@ import {
   ApiError,
   getModelDownloadStatus,
   type ActivateModelPayload,
-  type InstalledModel,
   type LocalModelServer,
   type ModelDownloadStatus,
+  type ModelFit,
   type TestModelResponse,
 } from "../api/client";
 import { InlineError } from "../ui/InlineError";
 import { ProgressBar } from "../ui/ProgressBar";
 import { EmptyState } from "../ui/EmptyState";
+import { SmallButton } from "../ui/SmallButton";
 import { middleTruncate } from "../utils/middleTruncate";
 import {
   TABLE_CLASS,
@@ -40,6 +42,12 @@ const fmtSize = (bytes: number) => {
   if (!Number.isFinite(bytes) || bytes <= 0) return "—";
   if (bytes >= 1073741824) return `${(bytes / 1073741824).toFixed(2)} GB`;
   return `${(bytes / 1048576).toFixed(1)} MB`;
+};
+
+/** Megabytes as a short human size (hardware line, fit estimates). */
+const gb = (mb: number) => {
+  if (!Number.isFinite(mb) || mb <= 0) return "0 GB";
+  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`;
 };
 
 const BADGE_CLASS = "rounded-full border px-2 py-0.5 text-[10px] font-semibold";
@@ -121,14 +129,48 @@ function activationFailure(err: unknown): { message: string; logTail: string } {
   return { message: err instanceof Error ? err.message : String(err), logTail: "" };
 }
 
+const FIT_BADGE: Record<string, { label: string; tone: string }> = {
+  gpu: { label: "Fits in VRAM", tone: "border-ok/30 bg-ok/10 text-ok" },
+  mixed: { label: "GPU + RAM", tone: "border-warn/30 bg-warn/10 text-warn" },
+  cpu: { label: "CPU only", tone: "border-warn/30 bg-warn/10 text-warn" },
+  too_large: {
+    label: "Too large",
+    tone: "border-danger/30 bg-danger/10 text-danger",
+  },
+};
+
+/** Hardware fit estimate badge with its explanation underneath. */
+function FitBadge({ fit }: { fit: ModelFit | null }) {
+  if (!fit) return <span className="text-xs text-text-dim">-</span>;
+  const badge = FIT_BADGE[fit.level] ?? {
+    label: "-",
+    tone: "border-border bg-bg text-text-dim",
+  };
+  return (
+    <div title={fit.message}>
+      <span className={`${BADGE_CLASS} ${badge.tone}`}>{badge.label}</span>
+      <div className="mt-0.5 text-[10px] text-text-dim">{fit.message}</div>
+    </div>
+  );
+}
+
 function LocalAISection() {
   const toast = useToast();
   const installed = useInstalledModels();
   const environment = useEnvironment();
   const activate = useActivateModel();
+  const status = useActivateStatus();
   const testModel = useTestModel();
 
+  const data = installed.data;
+  const running = status.data?.state === "running";
+  const busy = activate.isPending || running;
+  const availableProfiles = (data?.profiles ?? []).filter((p) => p.available);
+  const hasChoices =
+    availableProfiles.length > 0 || (data?.models.length ?? 0) > 0;
+
   const [form, setForm] = useState<LocalModelForm>(EMPTY_FORM);
+  const [formVision, setFormVision] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [activateError, setActivateError] = useState<{
     message: string;
@@ -136,21 +178,50 @@ function LocalAISection() {
   } | null>(null);
   const [testResult, setTestResult] = useState<TestModelResponse | null>(null);
   const [testError, setTestError] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  // Tick once a second while a load runs so the elapsed counter moves.
+  useEffect(() => {
+    if (!running) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [running]);
+
+  // Toast once when the background job settles (running -> done/error).
+  const previousState = useRef<string | null>(null);
+  useEffect(() => {
+    const current = status.data?.state ?? null;
+    const previous = previousState.current;
+    previousState.current = current;
+    if (previous !== "running") return;
+    if (current === "done") {
+      toast.success(status.data?.message || "Model loaded.");
+      void installed.refetch();
+      void environment.refetch();
+    } else if (current === "error") {
+      toast.error(status.data?.message || "Could not load that model.");
+    }
+  }, [status.data, toast, installed, environment]);
+
+  const elapsedSeconds =
+    running && status.data?.started_at
+      ? Math.max(0, Math.round(now / 1000 - status.data.started_at))
+      : null;
 
   const setField = (key: keyof LocalModelForm, value: string) =>
     setForm((prev) => ({ ...prev, [key]: value }));
 
-  const prefill = (model: InstalledModel) => {
-    setForm((prev) => ({
-      ...prev,
-      ggufPath: model.path,
-      mmprojPath: model.mmproj ?? "",
-    }));
-    setFormError(null);
+  const runActivate = async (payload: ActivateModelPayload) => {
     setActivateError(null);
+    try {
+      await activate.mutateAsync(payload);
+    } catch (err) {
+      setActivateError(activationFailure(err));
+    }
   };
 
-  const onActivate = async () => {
+  const onActivateFile = async () => {
     const gguf = form.ggufPath.trim();
     if (!gguf) {
       setFormError("A GGUF file path is required.");
@@ -167,23 +238,10 @@ function LocalAISection() {
     if (ctx !== null) payload.ctx = ctx;
     if (form.extraArgs.trim()) payload.extra_args = form.extraArgs.trim();
     if (form.serverExe.trim()) payload.server_exe = form.serverExe.trim();
+    if (formVision) payload.vision = true;
 
     setFormError(null);
-    setActivateError(null);
-    try {
-      const res = await activate.mutateAsync(payload);
-      if (!res.ok) {
-        setActivateError({
-          message: res.message || `Could not activate ${res.model}.`,
-          logTail: res.log_tail,
-        });
-        return;
-      }
-      toast.success(res.message || `Activated ${res.model}.`);
-      await Promise.all([installed.refetch(), environment.refetch()]);
-    } catch (err) {
-      setActivateError(activationFailure(err));
-    }
+    await runActivate(payload);
   };
 
   const onTest = async () => {
@@ -216,264 +274,396 @@ function LocalAISection() {
         />
       )}
 
-      {installed.data && (
+      {data && (
         <>
-          {installed.data.active ? (
-            <div className="space-y-1">
-              <div className="flex flex-wrap items-center gap-2 text-sm">
-                <span className="font-medium">
-                  {installed.data.active.alias || installed.data.active.name}
+          <div className="space-y-1 text-[11px] text-text-dim">
+            <div>
+              {data.hardware.gpus.length
+                ? data.hardware.gpus
+                    .map((g) => `${g.name} (${gb(g.vram_mb)})`)
+                    .join(" + ")
+                : "No NVIDIA GPU detected"}{" "}
+              - {gb(data.hardware.ram_mb)} RAM
+            </div>
+            {!data.llamacpp.found && (
+              <div>
+                No llama-server found yet - the app will download its bundled
+                one or you can point at it under Advanced.
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {data.active ? (
+              <>
+                <span className="text-sm">
+                  <span className="text-text-dim">Active:</span>{" "}
+                  <span className="font-medium">
+                    {data.active.alias || data.active.name}
+                  </span>
                 </span>
-                {installed.data.active.vision && <VisionBadge />}
-              </div>
-              <div
-                className="text-xs text-text-dim"
-                title={installed.data.active.path}
-              >
-                {middleTruncate(installed.data.active.path, 90)}
-              </div>
-              {installed.data.active.mmproj && (
-                <div
-                  className="text-[11px] text-text-dim"
-                  title={installed.data.active.mmproj}
+                {data.active.vision && <VisionBadge />}
+                <span className="text-xs text-text-dim" title={data.active.path}>
+                  {middleTruncate(data.active.path, 70)}
+                </span>
+                <SmallButton
+                  type="button"
+                  onClick={() => {
+                    void onTest();
+                  }}
+                  disabled={testModel.isPending}
                 >
-                  mmproj: {middleTruncate(installed.data.active.mmproj, 80)}
+                  {testModel.isPending ? (
+                    <Spinner size={13} />
+                  ) : (
+                    <FlaskConical size={13} />
+                  )}
+                  {testModel.isPending ? "Testing…" : "Test model"}
+                </SmallButton>
+              </>
+            ) : (
+              <span className="text-xs text-text-dim">
+                No model is active yet. Pick one below.
+              </span>
+            )}
+          </div>
+
+          {testError && <InlineError message={testError} />}
+          {testResult && (
+            <div className="space-y-1">
+              {testResult.ok ? (
+                <div
+                  className={`text-xs font-medium ${
+                    testResult.json_valid ? "text-ok" : "text-warn"
+                  }`}
+                >
+                  OK · {testResult.model || "model"} ·{" "}
+                  {testResult.json_valid ? "valid JSON" : "invalid JSON"} ·{" "}
+                  {testResult.latency_ms !== null
+                    ? `${testResult.latency_ms} ms`
+                    : "no latency reported"}
                 </div>
+              ) : (
+                <InlineError
+                  message={
+                    testResult.error || testResult.reply || "Model test failed."
+                  }
+                />
+              )}
+              {testResult.reply && (
+                <details className="rounded-md border border-border bg-bg p-2">
+                  <summary className="cursor-pointer text-xs text-text-dim">
+                    Model reply
+                  </summary>
+                  <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-text-dim">
+                    {testResult.reply}
+                  </pre>
+                </details>
               )}
             </div>
-          ) : (
-            <div className="text-xs text-text-dim">
-              No local model active. Pick one below or point at a GGUF file.
+          )}
+
+          {running && (
+            <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-bg px-2 py-1.5 text-xs">
+              <Spinner size={13} />
+              <span className="font-medium">
+                Loading {status.data?.model || "the model"}…
+              </span>
+              <span className="text-text-dim">
+                Large models can take a minute or more.
+              </span>
+              {elapsedSeconds !== null && (
+                <span className="text-text-dim">· {elapsedSeconds}s</span>
+              )}
+            </div>
+          )}
+          {status.data?.state === "error" && (
+            <div className="space-y-2">
+              <InlineError
+                message={status.data.message || "Could not load that model."}
+              />
+              {status.data.log_tail && (
+                <details className="rounded-md border border-border bg-bg p-2">
+                  <summary className="cursor-pointer text-xs text-text-dim">
+                    Server log
+                  </summary>
+                  <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-text-dim">
+                    {status.data.log_tail}
+                  </pre>
+                </details>
+              )}
+            </div>
+          )}
+          {activateError && (
+            <div className="space-y-2">
+              <InlineError message={activateError.message} />
+              {activateError.logTail && (
+                <details className="rounded-md border border-border bg-bg p-2">
+                  <summary className="cursor-pointer text-xs text-text-dim">
+                    llama-server log tail
+                  </summary>
+                  <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-text-dim">
+                    {activateError.logTail}
+                  </pre>
+                </details>
+              )}
             </div>
           )}
 
           <div className="space-y-2 border-t border-border pt-3">
-            <div className="text-xs font-medium text-text-dim">
-              Use a model from disk
-            </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <label className="block text-xs sm:col-span-2">
-                <span className="mb-1 block text-text-dim">GGUF file path</span>
-                <input
-                  className="w-full rounded-md border border-border bg-bg px-2 py-1.5 font-mono text-xs"
-                  placeholder={"C:\\models\\my-model.gguf"}
-                  value={form.ggufPath}
-                  onChange={(e) => setField("ggufPath", e.target.value)}
-                />
-              </label>
-              <label className="block text-xs sm:col-span-2">
-                <span className="mb-1 block text-text-dim">
-                  mmproj path (vision, optional)
-                </span>
-                <input
-                  className="w-full rounded-md border border-border bg-bg px-2 py-1.5 font-mono text-xs"
-                  placeholder={"C:\\models\\mmproj.gguf"}
-                  value={form.mmprojPath}
-                  onChange={(e) => setField("mmprojPath", e.target.value)}
-                />
-              </label>
-              <label className="block text-xs">
-                <span className="mb-1 block text-text-dim">Alias (optional)</span>
-                <input
-                  className="w-full rounded-md border border-border bg-bg px-2 py-1.5 text-xs"
-                  placeholder="my-model"
-                  value={form.alias}
-                  onChange={(e) => setField("alias", e.target.value)}
-                />
-              </label>
-              <label className="block text-xs">
-                <span className="mb-1 block text-text-dim">
-                  Context size (optional)
-                </span>
-                <input
-                  type="number"
-                  min={512}
-                  step={512}
-                  className="w-full rounded-md border border-border bg-bg px-2 py-1.5 text-xs"
-                  placeholder="8192"
-                  value={form.ctx}
-                  onChange={(e) => setField("ctx", e.target.value)}
-                />
-              </label>
-              <label className="block text-xs sm:col-span-2">
-                <span className="mb-1 block text-text-dim">
-                  Extra llama-server args (optional)
-                </span>
-                <input
-                  className="w-full rounded-md border border-border bg-bg px-2 py-1.5 font-mono text-xs"
-                  placeholder="--threads 8 --flash-attn"
-                  value={form.extraArgs}
-                  onChange={(e) => setField("extraArgs", e.target.value)}
-                />
-              </label>
-              <label className="block text-xs sm:col-span-2">
-                <span className="mb-1 block text-text-dim">
-                  llama-server.exe path (optional)
-                </span>
-                <input
-                  className="w-full rounded-md border border-border bg-bg px-2 py-1.5 font-mono text-xs"
-                  placeholder={"C:\\path\\to\\llama-server.exe"}
-                  value={form.serverExe}
-                  onChange={(e) => setField("serverExe", e.target.value)}
-                />
-              </label>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                className="ui-btn ui-btn-primary"
-                onClick={() => {
-                  void onActivate();
-                }}
-                disabled={activate.isPending}
-              >
-                {activate.isPending ? <Spinner size={14} /> : <Play size={14} />}
-                {activate.isPending ? "Activating…" : "Activate model"}
-              </button>
-              <button
-                type="button"
-                className="ui-btn ui-btn-secondary"
-                onClick={() => {
-                  void onTest();
-                }}
-                disabled={testModel.isPending}
-              >
-                {testModel.isPending ? (
-                  <Spinner size={14} />
-                ) : (
-                  <FlaskConical size={14} />
-                )}
-                {testModel.isPending ? "Testing…" : "Test model"}
-              </button>
-            </div>
-
-            {formError && <InlineError message={formError} />}
-            {activateError && (
-              <div className="space-y-2">
-                <InlineError message={activateError.message} />
-                {activateError.logTail && (
-                  <details className="rounded-md border border-border bg-bg p-2">
-                    <summary className="cursor-pointer text-xs text-text-dim">
-                      llama-server log tail
-                    </summary>
-                    <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-text-dim">
-                      {activateError.logTail}
-                    </pre>
-                  </details>
-                )}
+            <div>
+              <div className="text-xs font-medium text-text-dim">
+                Use a model you already have
               </div>
-            )}
-            {testError && <InlineError message={testError} />}
-            {testResult && (
-              <div className="space-y-1">
-                {testResult.ok ? (
-                  <div
-                    className={`text-xs font-medium ${
-                      testResult.json_valid ? "text-ok" : "text-warn"
-                    }`}
-                  >
-                    OK · {testResult.model || "model"} ·{" "}
-                    {testResult.json_valid ? "valid JSON" : "invalid JSON"} ·{" "}
-                    {testResult.latency_ms !== null
-                      ? `${testResult.latency_ms} ms`
-                      : "no latency reported"}
+              <div className="text-[11px] text-text-dim">
+                Nothing is downloaded. Your app restarts the local AI server
+                with the chosen model.
+              </div>
+            </div>
+
+            {availableProfiles.map((p) => (
+              <div
+                key={p.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-bg px-2 py-1.5"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <span className="font-semibold">{p.name}</span>
+                    <span className="text-text-dim" title={p.source}>
+                      {p.source_name}
+                    </span>
+                    {p.vision && <VisionBadge />}
                   </div>
-                ) : (
-                  <InlineError
-                    message={
-                      testResult.error || testResult.reply || "Model test failed."
-                    }
-                  />
-                )}
-                {testResult.reply && (
-                  <details className="rounded-md border border-border bg-bg p-2">
-                    <summary className="cursor-pointer text-xs text-text-dim">
-                      Model reply
-                    </summary>
-                    <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-text-dim">
-                      {testResult.reply}
-                    </pre>
-                  </details>
-                )}
+                  <div className="text-[11px] text-text-dim">
+                    {p.ctx
+                      ? `${Math.round(p.ctx / 1024)}K context`
+                      : "default context"}
+                  </div>
+                  {p.warnings.map((warning) => (
+                    <div key={warning} className="text-[11px] text-warn">
+                      {warning}
+                    </div>
+                  ))}
+                  <div className="mt-1">
+                    <FitBadge fit={p.fit} />
+                  </div>
+                </div>
+                <SmallButton
+                  type="button"
+                  variant="primary"
+                  aria-label={`Use ${p.name}`}
+                  onClick={() => {
+                    void runActivate({ profile_id: p.id });
+                  }}
+                  disabled={busy}
+                >
+                  Use
+                </SmallButton>
               </div>
+            ))}
+
+            {data.models.length > 0 && (
+              <div>
+                <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2">
+                  <span className="text-xs font-medium text-text-dim">
+                    Discovered models
+                  </span>
+                  <span
+                    className="text-[10px] text-text-dim"
+                    title={data.model_dir}
+                  >
+                    {middleTruncate(data.model_dir, 70)}
+                  </span>
+                </div>
+                <div className={TABLE_SHELL_CLASS}>
+                  <table className={TABLE_CLASS}>
+                    <thead>
+                      <tr className={TABLE_HEAD_ROW_CLASS}>
+                        <th className={TABLE_HEAD_CLASS}>Model</th>
+                        <th className={TABLE_HEAD_CLASS}>Size</th>
+                        <th className={TABLE_HEAD_CLASS}>Vision</th>
+                        <th className={TABLE_HEAD_CLASS}>Fit</th>
+                        <th className={TABLE_HEAD_RIGHT_CLASS}>Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.models.map((m) => (
+                        <tr key={m.path} className="border-b border-border/60">
+                          <td className="px-3 py-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-medium" title={m.path}>
+                                {m.name}
+                              </span>
+                              {m.active && <ActiveBadge />}
+                            </div>
+                            <div
+                              className="text-[10px] text-text-dim"
+                              title={m.path}
+                            >
+                              {middleTruncate(m.path, 80)}
+                            </div>
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-1.5 text-xs">
+                            {fmtSize(m.size_bytes)}
+                          </td>
+                          <td className="px-3 py-1.5">
+                            {m.vision ? (
+                              <VisionBadge />
+                            ) : (
+                              <span className="text-xs text-text-dim">-</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-1.5">
+                            <FitBadge fit={m.fit} />
+                          </td>
+                          <td className="px-3 py-1.5 text-right">
+                            <SmallButton
+                              type="button"
+                              aria-label={`Use ${m.name}`}
+                              onClick={() => {
+                                void runActivate({
+                                  gguf_path: m.path,
+                                  mmproj_path: m.mmproj,
+                                  alias: m.name,
+                                  vision: m.vision,
+                                });
+                              }}
+                              disabled={busy || m.active}
+                            >
+                              Use
+                            </SmallButton>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {!hasChoices && (
+              <EmptyState
+                icon={HardDrive}
+                message={
+                  <>
+                    <div className="font-medium">No models found yet</div>
+                    <div className="text-xs text-text-dim">
+                      Choose a file manually below, or download a model from
+                      the catalog.
+                    </div>
+                  </>
+                }
+              />
             )}
           </div>
 
-          <div>
-            <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2">
-              <span className="text-xs font-medium text-text-dim">
-                Discovered models
-              </span>
-              <span
-                className="text-[10px] text-text-dim"
-                title={installed.data.model_dir}
-              >
-                {middleTruncate(installed.data.model_dir, 70)}
-              </span>
-            </div>
-            <div className={TABLE_SHELL_CLASS}>
-              <table className={TABLE_CLASS}>
-                <thead>
-                  <tr className={TABLE_HEAD_ROW_CLASS}>
-                    <th className={TABLE_HEAD_CLASS}>Model</th>
-                    <th className={TABLE_HEAD_CLASS}>Size</th>
-                    <th className={TABLE_HEAD_CLASS}>Flags</th>
-                    <th className={TABLE_HEAD_RIGHT_CLASS}>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {installed.data.models.map((m) => (
-                    <tr key={m.path} className="border-b border-border/60">
-                      <td className="px-3 py-1.5">
-                        <div className="font-medium" title={m.path}>
-                          {middleTruncate(m.name, 60)}
-                        </div>
-                        <div
-                          className="text-[10px] text-text-dim"
-                          title={m.path}
-                        >
-                          {middleTruncate(m.path, 80)}
-                        </div>
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-1.5 text-xs">
-                        {fmtSize(m.size_bytes)}
-                      </td>
-                      <td className="px-3 py-1.5">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {m.vision && <VisionBadge />}
-                          {m.active && <ActiveBadge />}
-                        </div>
-                      </td>
-                      <td className="px-3 py-1.5 text-right">
-                        <button
-                          type="button"
-                          className="ui-btn ui-btn-secondary"
-                          onClick={() => prefill(m)}
-                          disabled={activate.isPending}
-                        >
-                          Use
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                  {installed.data.models.length === 0 && (
-                    <tr>
-                      <td colSpan={4}>
-                        <EmptyState
-                          icon={HardDrive}
-                          message={`No GGUF models found in ${middleTruncate(
-                            installed.data.model_dir,
-                            60
-                          )}.`}
-                        />
-                      </td>
-                    </tr>
+          <details className="border-t border-border pt-3">
+            <summary className="cursor-pointer text-xs font-medium text-text-dim">
+              Advanced: choose a model file manually
+            </summary>
+            <div className="mt-2 space-y-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <label className="block text-xs sm:col-span-2">
+                  <span className="mb-1 block text-text-dim">
+                    GGUF file path
+                  </span>
+                  <input
+                    className="w-full rounded-md border border-border bg-bg px-2 py-1.5 font-mono text-xs"
+                    placeholder={"C:\\models\\my-model.gguf"}
+                    value={form.ggufPath}
+                    onChange={(e) => setField("ggufPath", e.target.value)}
+                  />
+                </label>
+                <label className="block text-xs sm:col-span-2">
+                  <span className="mb-1 block text-text-dim">
+                    mmproj path (vision, optional)
+                  </span>
+                  <input
+                    className="w-full rounded-md border border-border bg-bg px-2 py-1.5 font-mono text-xs"
+                    placeholder={"C:\\models\\mmproj.gguf"}
+                    value={form.mmprojPath}
+                    onChange={(e) => setField("mmprojPath", e.target.value)}
+                  />
+                </label>
+                <label className="block text-xs">
+                  <span className="mb-1 block text-text-dim">
+                    Alias (optional)
+                  </span>
+                  <input
+                    className="w-full rounded-md border border-border bg-bg px-2 py-1.5 text-xs"
+                    placeholder="my-model"
+                    value={form.alias}
+                    onChange={(e) => setField("alias", e.target.value)}
+                  />
+                </label>
+                <label className="block text-xs">
+                  <span className="mb-1 block text-text-dim">
+                    Context size (optional)
+                  </span>
+                  <input
+                    type="number"
+                    min={512}
+                    step={512}
+                    className="w-full rounded-md border border-border bg-bg px-2 py-1.5 text-xs"
+                    placeholder="8192"
+                    value={form.ctx}
+                    onChange={(e) => setField("ctx", e.target.value)}
+                  />
+                </label>
+                <label className="block text-xs sm:col-span-2">
+                  <span className="mb-1 block text-text-dim">
+                    Extra llama-server args (optional)
+                  </span>
+                  <input
+                    className="w-full rounded-md border border-border bg-bg px-2 py-1.5 font-mono text-xs"
+                    placeholder="--threads 8 --flash-attn"
+                    value={form.extraArgs}
+                    onChange={(e) => setField("extraArgs", e.target.value)}
+                  />
+                </label>
+                <label className="block text-xs sm:col-span-2">
+                  <span className="mb-1 block text-text-dim">
+                    llama-server.exe path (optional)
+                  </span>
+                  <input
+                    className="w-full rounded-md border border-border bg-bg px-2 py-1.5 font-mono text-xs"
+                    placeholder={"C:\\path\\to\\llama-server.exe"}
+                    value={form.serverExe}
+                    onChange={(e) => setField("serverExe", e.target.value)}
+                  />
+                </label>
+                <label className="flex items-center gap-2 text-xs sm:col-span-2">
+                  <input
+                    type="checkbox"
+                    checked={formVision}
+                    onChange={(e) => setFormVision(e.target.checked)}
+                  />
+                  <span className="text-text-dim">Vision model</span>
+                </label>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  className="ui-btn ui-btn-primary"
+                  onClick={() => {
+                    void onActivateFile();
+                  }}
+                  disabled={busy}
+                >
+                  {activate.isPending ? (
+                    <Spinner size={14} />
+                  ) : (
+                    <Play size={14} />
                   )}
-                </tbody>
-              </table>
+                  {activate.isPending ? "Activating…" : "Use this file"}
+                </button>
+              </div>
+
+              {formError && <InlineError message={formError} />}
             </div>
-          </div>
+          </details>
+
         </>
       )}
     </section>

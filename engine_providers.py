@@ -320,14 +320,78 @@ class OpenAIProvider(AIProvider):
             },
         }
         try:
-            return client.chat.completions.create(
+            response = client.chat.completions.create(
                 model=model_name, messages=messages, response_format=fmt,
                 max_tokens=max_tokens)
         except openai.BadRequestError as exc:
             if getattr(exc, "status_code", None) == 400:
-                return client.chat.completions.create(
+                response = client.chat.completions.create(
                     model=model_name, messages=messages, max_tokens=max_tokens)
-            raise
+            else:
+                raise
+        return self._ensure_visible_content(
+            client, model_name, messages, max_tokens, response)
+
+    @staticmethod
+    def _message_text(response: Any) -> tuple[str, str]:
+        """Return ``(content, reasoning)`` for the first choice of a completion."""
+        try:
+            message = response.choices[0].message
+        except (AttributeError, IndexError, TypeError):
+            return "", ""
+        content = getattr(message, "content", None)
+        reasoning = getattr(message, "reasoning_content", None)
+        return (
+            content if isinstance(content, str) else ("" if content is None else str(content)),
+            reasoning if isinstance(reasoning, str) else "",
+        )
+
+    def _ensure_visible_content(self, client: Any, model_name: str,
+                                messages: list[dict[str, Any]], max_tokens: int,
+                                response: Any) -> Any:
+        """Retry once with thinking disabled when a reasoning model answers with no text.
+
+        Qwen3.x and similar models spend the token budget in a separate
+        reasoning channel, so a successful response can carry empty
+        ``content``. llama.cpp accepts ``chat_template_kwargs`` per request;
+        servers that reject the field keep the original response. When nothing
+        visible comes back at all, the error says so instead of leaving the
+        caller with an empty string.
+
+        Args:
+            client: OpenAI client instance.
+            model_name: Model id the server has loaded.
+            messages: Chat messages list.
+            max_tokens: Completion budget.
+            response: The completion to inspect.
+
+        Returns:
+            The original response, or a retry whose content is non-empty.
+
+        Raises:
+            RuntimeError: When neither attempt produced visible text.
+        """
+        content, reasoning = self._message_text(response)
+        if content.strip():
+            return response
+        if reasoning.strip():
+            try:
+                retry = client.chat.completions.create(
+                    model=model_name,
+                    messages=messages,
+                    max_tokens=max_tokens,
+                    extra_body={"chat_template_kwargs": {"enable_thinking": False}},
+                )
+            except Exception:
+                return response
+            retry_content, _ = self._message_text(retry)
+            if retry_content.strip():
+                return retry
+            return response
+        raise RuntimeError(
+            "The model returned an empty reply. It may have spent its whole "
+            "token budget thinking, or the model failed to load correctly."
+        )
 
     def analyze(self, base64_img: str, verbose: bool = False,
                 prompt_override: str | None = None) -> dict[str, Any]:
@@ -361,8 +425,8 @@ class OpenAIProvider(AIProvider):
                     ]
                 }],
             )
-            raw_text = response.choices[0].message.content or ""
-            return self._parse_and_validate(raw_text)
+            content, reasoning = self._message_text(response)
+            return self._parse_and_validate(content or reasoning)
         except Exception as exc:
             result['error'] = 'openai_api_error'
             result['detail'] = f'OpenAI API request failed: {exc}'
@@ -406,8 +470,8 @@ class OpenAIProvider(AIProvider):
                     "content": [{"type": "text", "text": prompt}],
                 }],
             )
-            raw_text = response.choices[0].message.content or ""
-            return self._parse_and_validate(raw_text)
+            content, reasoning = self._message_text(response)
+            return self._parse_and_validate(content or reasoning)
         except Exception as exc:
             result['error'] = 'openai_api_error'
             result['detail'] = f'OpenAI API request failed: {exc}'

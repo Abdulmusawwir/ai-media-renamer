@@ -6,6 +6,7 @@ import {
   deleteSession,
   downloadModel,
   exportStagingCsv,
+  getActivateStatus,
   getConfig,
   getEnvironment,
   getInstalledModels,
@@ -20,6 +21,7 @@ import {
   saveSession,
   testModel,
   type ActivateModelPayload,
+  type ActivateModelStatus,
   type CommitPayload,
   type InstalledModelsResponse,
   type Json,
@@ -60,9 +62,24 @@ export function useActivateModel() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (payload: ActivateModelPayload) => activateModel(payload),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["models", "installed"] });
+    onSuccess: (status) => {
+      // The POST starts a background job and returns its snapshot: show it at
+      // once so the banner appears, then let useActivateStatus poll. The
+      // installed list only changes once the job ends, so it is not
+      // invalidated here.
+      qc.setQueryData(["models", "activate-status"], status);
     },
+  });
+}
+
+export function useActivateStatus() {
+  return useQuery<ActivateModelStatus>({
+    queryKey: ["models", "activate-status"],
+    queryFn: getActivateStatus,
+    // Poll while a load is in flight; a settled job never changes again.
+    refetchInterval: (query) =>
+      query.state.data?.state === "running" ? 1000 : false,
+    staleTime: 0,
   });
 }
 

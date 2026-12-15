@@ -368,13 +368,34 @@ export interface paths {
         put?: never;
         /**
          * Activate Model
-         * @description Use a GGUF the user already has, restart the owned server, roll back on failure.
+         * @description Start loading a model in the background; poll ``/models/activate-status``.
          *
-         *     Refuses while an analysis, commit or model download is in flight (409) and
-         *     on an invalid path (400). The previous configuration is restored when the
-         *     new model cannot start, so one bad file cannot brick a working setup.
+         *     Refuses while an analysis, commit or model download is in flight (409). The
+         *     whole ``model`` config is restored when the new model cannot start, so one
+         *     bad file cannot brick a working setup. Loading a large model takes minutes,
+         *     hence the background job rather than a long-lived request.
          */
         post: operations["activate_model_api_models_activate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/models/activate-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Activate Status
+         * @description Return the current activation job state (``idle``/``running``/``done``/``error``).
+         */
+        get: operations["activate_status_api_models_activate_status_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -414,7 +435,7 @@ export interface paths {
         };
         /**
          * Installed Models
-         * @description List GGUF models on disk plus the active model and server state.
+         * @description List GGUFs and launcher profiles on disk, plus hardware and server state.
          */
         get: operations["installed_models_api_models_installed_get"];
         put?: never;
@@ -1070,10 +1091,38 @@ export interface components {
             /** Vision Models */
             vision_models: string[];
         };
+        /**
+         * GpuInfo
+         * @description One detected GPU.
+         */
+        GpuInfo: {
+            /** Name */
+            name: string;
+            /** Vram Mb */
+            vram_mb: number;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * HardwareInfo
+         * @description Detected GPU VRAM and system RAM, for the fit estimate.
+         */
+        HardwareInfo: {
+            /** Gpus */
+            gpus?: components["schemas"]["GpuInfo"][];
+            /**
+             * Ram Mb
+             * @default 0
+             */
+            ram_mb: number;
+            /**
+             * Vram Total Mb
+             * @default 0
+             */
+            vram_total_mb: number;
         };
         /**
          * InstalledModelEntry
@@ -1085,6 +1134,7 @@ export interface components {
              * @default false
              */
             active: boolean;
+            fit?: components["schemas"]["ModelFit"] | null;
             /** Mmproj */
             mmproj?: string | null;
             /** Name */
@@ -1098,15 +1148,88 @@ export interface components {
         };
         /**
          * InstalledModelsResponse
-         * @description GET /api/models/installed - discovered GGUFs and the active choice.
+         * @description GET /api/models/installed - discovered GGUFs, launcher profiles and hardware.
          */
         InstalledModelsResponse: {
             active?: components["schemas"]["ActiveLocalModel"] | null;
+            hardware: components["schemas"]["HardwareInfo"];
+            llamacpp: components["schemas"]["LlamaCppBinary"];
             /** Model Dir */
             model_dir: string;
             /** Models */
             models: components["schemas"]["InstalledModelEntry"][];
+            /** Profiles */
+            profiles?: components["schemas"]["LauncherProfile"][];
             server: components["schemas"]["LocalModelServer"];
+        };
+        /**
+         * LauncherProfile
+         * @description A ``llama-server`` command line recovered from a launcher script.
+         */
+        LauncherProfile: {
+            /**
+             * Alias
+             * @default
+             */
+            alias: string;
+            /**
+             * Available
+             * @default true
+             */
+            available: boolean;
+            /** Ctx */
+            ctx?: number | null;
+            /**
+             * Extra Args
+             * @default
+             */
+            extra_args: string;
+            fit?: components["schemas"]["ModelFit"] | null;
+            /** Id */
+            id: string;
+            /** Mmproj Path */
+            mmproj_path?: string | null;
+            /** Model Path */
+            model_path: string;
+            /** Name */
+            name: string;
+            /**
+             * Server Exe
+             * @default
+             */
+            server_exe: string;
+            /** Source */
+            source: string;
+            /**
+             * Source Name
+             * @default
+             */
+            source_name: string;
+            /**
+             * Vision
+             * @default false
+             */
+            vision: boolean;
+            /** Warnings */
+            warnings?: string[];
+        };
+        /**
+         * LlamaCppBinary
+         * @description A ``llama-server`` binary found on this machine.
+         */
+        LlamaCppBinary: {
+            /** Found */
+            found: boolean;
+            /**
+             * Path
+             * @default
+             */
+            path: string;
+            /**
+             * Source
+             * @default
+             */
+            source: string;
         };
         /**
          * LocalModelServer
@@ -1122,7 +1245,7 @@ export interface components {
         };
         /**
          * ModelActivateRequest
-         * @description POST /api/models/activate - use a GGUF the user already has.
+         * @description POST /api/models/activate - use a GGUF or a launcher profile.
          */
         ModelActivateRequest: {
             /**
@@ -1141,33 +1264,49 @@ export interface components {
             gguf_path: string;
             /** Mmproj Path */
             mmproj_path?: string | null;
+            /**
+             * Profile Id
+             * @default
+             */
+            profile_id: string;
             /** Server Exe */
             server_exe?: string | null;
+            /** Vision */
+            vision?: boolean | null;
         };
         /**
-         * ModelActivateResponse
-         * @description Result of switching the local model (with rollback on failure).
+         * ModelActivateStatus
+         * @description Activation progress: POST starts it, GET /activate-status polls it.
          */
-        ModelActivateResponse: {
+        ModelActivateStatus: {
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /** Finished At */
+            finished_at?: number | null;
             /**
              * Log Tail
              * @default
              */
             log_tail: string;
-            /** Message */
+            /**
+             * Message
+             * @default
+             */
             message: string;
             /**
              * Model
              * @default
              */
             model: string;
-            /** Ok */
-            ok: boolean;
             /**
              * Restarted
              * @default false
              */
             restarted: boolean;
+            /** Started At */
+            started_at?: number | null;
+            /** State */
+            state: string;
             /**
              * Vision
              * @default false
@@ -1197,6 +1336,46 @@ export interface components {
             state: string;
             /** Total */
             total: number | null;
+        };
+        /**
+         * ModelFit
+         * @description Pre-load estimate of whether a model suits this machine.
+         */
+        ModelFit: {
+            /**
+             * Kv Mb
+             * @default 0
+             */
+            kv_mb: number;
+            /** Level */
+            level: string;
+            /** Message */
+            message: string;
+            /**
+             * Mmproj Mb
+             * @default 0
+             */
+            mmproj_mb: number;
+            /**
+             * Model Mb
+             * @default 0
+             */
+            model_mb: number;
+            /**
+             * Ram Mb
+             * @default 0
+             */
+            ram_mb: number;
+            /**
+             * Required Mb
+             * @default 0
+             */
+            required_mb: number;
+            /**
+             * Vram Mb
+             * @default 0
+             */
+            vram_mb: number;
         };
         /**
          * ModelTestResponse
@@ -1972,7 +2151,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ModelActivateResponse"];
+                    "application/json": components["schemas"]["ModelActivateStatus"];
                 };
             };
             /** @description Validation Error */
@@ -1982,6 +2161,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    activate_status_api_models_activate_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelActivateStatus"];
                 };
             };
         };
