@@ -189,6 +189,11 @@ export default function Setup() {
   const localSummary = localNames.length
     ? `${localNames.join(", ")}${moreNames > 0 ? ` and ${moreNames} more` : ""}`
     : "";
+  const localFolders = Array.from(
+    new Set(localModels.map((model) => model.folder).filter(Boolean))
+  );
+  const folderSummary = localFolders.slice(0, 2).join(", ") +
+    (localFolders.length > 2 ? ` and ${localFolders.length - 2} more` : "");
   const selectedNeeds = Array.from(
     new Set(
       selected.flatMap(
@@ -268,6 +273,12 @@ export default function Setup() {
                     ? `Found ${localModels.length} on this machine: ${localSummary}. Nothing is downloaded — your launcher settings are reused.`
                     : "Nothing is downloaded. Setup finishes without a model, and you pick a GGUF file in Models."}
                 </span>
+                {localModels.length > 0 && folderSummary && (
+                  <span className="mt-1 block text-xs text-text-dim">
+                    Looking in {folderSummary}. A model kept elsewhere can still be picked
+                    under Advanced on the Models page.
+                  </span>
+                )}
               </span>
             </label>
           </div>

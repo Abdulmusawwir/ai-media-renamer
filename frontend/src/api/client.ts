@@ -366,6 +366,8 @@ export type ModelFitLevel = "gpu" | "mixed" | "cpu" | "too_large" | "unknown";
 export interface ModelFit {
   level: ModelFitLevel;
   message: string;
+  /** Rough per-asset time, e.g. "~90 s per asset"; empty when unknown. */
+  speed?: string;
   model_mb: number;
   mmproj_mb: number;
   kv_mb: number;

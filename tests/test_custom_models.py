@@ -574,6 +574,17 @@ def test_estimate_model_fit_too_large(monkeypatch, tmp_path):
     fit = engine.estimate_model_fit(model, ctx=32768)
     assert fit["level"] == "too_large"
     assert "likely fail" in fit["message"]
+    assert fit["speed"] == ""
+
+
+def test_fit_speed_hint_tracks_level_and_size():
+    assert engine._speed_hint("gpu", 6 * 1024) == "~15 s per asset"
+    assert engine._speed_hint("mixed", 22 * 1024) == "~90 s per asset"
+    assert engine._speed_hint("cpu", 4 * 1024) == "~30 s per asset"
+    # Very large models round to minutes rather than a huge seconds number.
+    assert engine._speed_hint("mixed", 90 * 1024) == "~6 min per asset"
+    assert engine._speed_hint("too_large", 22 * 1024) == ""
+    assert engine._speed_hint("unknown", 0) == ""
 
 
 # ---------------------------------------------------------------------------

@@ -3326,6 +3326,33 @@ def _gigabytes(megabytes: float) -> str:
     return f"{megabytes / 1024:.1f} GB"
 
 
+def _speed_hint(level: str, weights_mb: float) -> str:
+    """Rough per-asset time for a model of this size at this fit level.
+
+    Calibrated against real runs on the reference laptop (a 35B MoE at
+    ``mixed`` took 85-112 s per image; a 9B at ``gpu`` ~20 s per document).
+    It exists to stop someone picking a 20 GB model for a 500-file folder, so
+    it only has to be the right order of magnitude.
+
+    Args:
+        level: Fit level from :func:`estimate_model_fit`.
+        weights_mb: Model + projector size in MiB.
+
+    Returns:
+        A short hint such as ``"~90 s per asset"``, or ``""`` when unknown.
+    """
+    per_gb = {"gpu": 2.5, "mixed": 4.0, "cpu": 8.0}.get(level)
+    if per_gb is None:
+        return ""
+    gb = max(weights_mb, 1.0) / 1024.0
+    seconds = max(3.0 if level == "gpu" else 20.0, gb * per_gb)
+    if seconds < 90:
+        step = 5 if seconds < 30 else 10
+        return f"~{int(round(seconds / step) * step)} s per asset"
+    minutes = round(seconds / 30) / 2  # nearest half minute
+    return f"~{minutes:g} min per asset"
+
+
 def estimate_model_fit(gguf_path: str | Path, mmproj_path: str | Path | None = None,
                        ctx: int | None = None) -> dict[str, Any]:
     """Judge, before loading, whether a model is likely to run well here.
@@ -3397,6 +3424,7 @@ def estimate_model_fit(gguf_path: str | Path, mmproj_path: str | Path | None = N
     return {
         "level": level,
         "message": message,
+        "speed": _speed_hint(level, weights_mb),
         "model_mb": round(model_mb, 1),
         "mmproj_mb": round(mmproj_mb, 1),
         "kv_mb": round(kv_mb, 1),

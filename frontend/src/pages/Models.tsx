@@ -149,6 +149,9 @@ function FitBadge({ fit }: { fit: ModelFit | null }) {
   return (
     <div title={fit.message}>
       <span className={`${BADGE_CLASS} ${badge.tone}`}>{badge.label}</span>
+      {fit.speed && (
+        <div className="mt-0.5 text-[10px] font-medium text-text">{fit.speed}</div>
+      )}
       <div className="mt-0.5 text-[10px] text-text-dim">{fit.message}</div>
     </div>
   );

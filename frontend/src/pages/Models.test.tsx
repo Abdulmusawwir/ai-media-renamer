@@ -49,6 +49,7 @@ vi.mock("../hooks/api", () => ({
           fit: {
             level: "gpu",
             message: "Fits in 12 GB VRAM",
+            speed: "~15 s per asset",
             model_mb: 2048,
             mmproj_mb: 0,
             kv_mb: 512,
@@ -152,6 +153,9 @@ describe("Models local AI", () => {
     expect(screen.getByText("2.00 GB")).toBeTruthy();
     expect(screen.getByText("Active")).toBeTruthy();
     expect(screen.getByText(/NVIDIA RTX 4070/)).toBeTruthy();
+    // The rough per-asset time sits next to the fit explanation, before a
+    // big model is picked for a big folder.
+    expect(screen.getByText("~15 s per asset")).toBeTruthy();
   });
 
   it("activates a launcher profile with only its id", async () => {

@@ -13,7 +13,14 @@ const planRef = vi.hoisted(() => ({
     recommendations: { vision: "qwen2.5vl:7b" },
     installed: { llamacpp: true, ffmpeg: true, exiftool: true },
     disk_free_bytes: 100 * 1e9,
-    local_models: [] as { id: string; name: string; vision: boolean; ctx: number | null; source: string }[],
+    local_models: [] as {
+      id: string;
+      name: string;
+      vision: boolean;
+      ctx: number | null;
+      source: string;
+      folder?: string;
+    }[],
   },
 }));
 
@@ -59,13 +66,21 @@ afterEach(() => {
 describe("setup wizard: reusing existing models", () => {
   it("skips the download when models are already on this machine", async () => {
     planRef.current.local_models = [
-      { id: "configured", name: "my-9b", vision: true, ctx: 32768, source: "Saved settings" },
+      {
+        id: "configured",
+        name: "my-9b",
+        vision: true,
+        ctx: 32768,
+        source: "Saved settings",
+        folder: "D:\\gguf",
+      },
     ];
     renderSetup();
 
     const own = await screen.findByRole("checkbox");
     expect((own as HTMLInputElement).checked).toBe(true);
     expect(screen.getByText(/Found 1 on this machine/)).toBeTruthy();
+    expect(screen.getByText(/Looking in D:\\gguf/)).toBeTruthy();
 
     fireEvent.click(screen.getByText("Photos"));
     fireEvent.click(screen.getByRole("button", { name: /review plan/i }));

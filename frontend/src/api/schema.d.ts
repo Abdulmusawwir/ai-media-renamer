@@ -1372,6 +1372,11 @@ export interface components {
              */
             required_mb: number;
             /**
+             * Speed
+             * @default
+             */
+            speed: string;
+            /**
              * Vram Mb
              * @default 0
              */
@@ -1569,6 +1574,11 @@ export interface components {
         SetupLocalModel: {
             /** Ctx */
             ctx?: number | null;
+            /**
+             * Folder
+             * @default
+             */
+            folder: string;
             /** Id */
             id: string;
             /** Name */

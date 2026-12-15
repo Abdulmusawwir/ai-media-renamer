@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -138,6 +139,7 @@ def setup_plan() -> SetupPlanResponse:
                 vision=bool(model.get("vision")),
                 ctx=model.get("ctx"),
                 source=str(model.get("source_name") or ""),
+                folder=str(Path(model.get("model_path") or "").parent),
             )
             for model in engine.find_local_models()
         ],

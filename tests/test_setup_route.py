@@ -349,14 +349,14 @@ def test_setup_plan_lists_local_models(monkeypatch):
     monkeypatch.setattr(engine, "_resolve_binary_path", lambda name: "stub")
     monkeypatch.setattr(engine, "find_local_models", lambda extra=None: [{
         "id": "configured", "name": "my-9b", "vision": True, "ctx": 32768,
-        "source_name": "Saved settings",
+        "source_name": "Saved settings", "model_path": r"D:\gguf\my-9b.gguf",
     }])
 
     body = TestClient(create_app()).get("/api/setup/plan").json()
 
     assert body["local_models"] == [{
         "id": "configured", "name": "my-9b", "vision": True, "ctx": 32768,
-        "source": "Saved settings",
+        "source": "Saved settings", "folder": r"D:\gguf",
     }]
 
 

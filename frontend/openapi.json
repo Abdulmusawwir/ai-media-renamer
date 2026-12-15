@@ -1180,6 +1180,11 @@
             "title": "Required Mb",
             "type": "number"
           },
+          "speed": {
+            "default": "",
+            "title": "Speed",
+            "type": "string"
+          },
           "vram_mb": {
             "default": 0,
             "title": "Vram Mb",
@@ -1581,6 +1586,11 @@
               }
             ],
             "title": "Ctx"
+          },
+          "folder": {
+            "default": "",
+            "title": "Folder",
+            "type": "string"
           },
           "id": {
             "title": "Id",

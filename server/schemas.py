@@ -321,6 +321,7 @@ class SetupLocalModel(BaseModel):
     vision: bool
     ctx: int | None = None
     source: str
+    folder: str = ""
 
 
 class SetupPlanResponse(BaseModel):
@@ -378,6 +379,7 @@ class ModelFit(BaseModel):
 
     level: str
     message: str
+    speed: str = ""
     model_mb: float = 0
     mmproj_mb: float = 0
     kv_mb: float = 0
