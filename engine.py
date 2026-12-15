@@ -1467,8 +1467,26 @@ def get_provider(name: str) -> AIProvider:
         text_model=TEXT_MODEL_NAME,
         llamacpp_base_url=_llamacpp_base_url(),
         llamacpp_gguf_path=config.get("model", {}).get("llamacpp", {}).get("gguf_path", ""),
+        llamacpp_vision=_llamacpp_vision_known(),
         secret_registrar=register_secret,
     )
+
+
+def _llamacpp_vision_known() -> bool | None:
+    """Return whether the configured local model can read images.
+
+    ``None`` when no model is configured (an external server may still serve a
+    vision model), ``True`` when a projector is present or explicitly declared,
+    and ``False`` for a known text-only model so image analysis fails with a
+    clear message instead of a raw server error.
+    """
+    llamacpp = config.get("model", {}).get("llamacpp", {}) or {}
+    if not str(llamacpp.get("gguf_path") or ""):
+        return None
+    if llamacpp.get("vision") is True:
+        return True
+    mmproj = str(llamacpp.get("mmproj_path") or "")
+    return bool(mmproj) and Path(mmproj).exists()
 
 
 def analyze_asset_with_ai(
@@ -2771,8 +2789,13 @@ _LAUNCHER_OWNED_FLAGS = (
 )
 
 _SET_LINE_RE = re.compile(r"^\s*set\s+([A-Za-z_]\w*)\s*=\s*(.*)$", re.IGNORECASE)
+_POSIX_SET_LINE_RE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_]\w*)=(.*)$")
+_PS_SET_LINE_RE = re.compile(r"^\s*\$(?:env:)?([A-Za-z_]\w*)\s*=\s*(.*)$", re.IGNORECASE)
 _PERCENT_VAR_RE = re.compile(r"%([A-Za-z_]\w*)%")
-_DOLLAR_VAR_RE = re.compile(r"\$\{?([A-Za-z_]\w*)\}?")
+_DOLLAR_VAR_RE = re.compile(r"\$(?:env:)?\{?([A-Za-z_]\w*)\}?", re.IGNORECASE)
+# Tokens that may precede the executable: PowerShell's ``&`` call operator,
+# cmd's ``start``/``call``, and the usual shell wrappers.
+_LAUNCHER_CALL_PREFIXES = {"start", "call", "&", "exec", "nohup", "sudo"}
 
 
 def _launcher_basename(token: str) -> str:
@@ -2804,13 +2827,24 @@ def _split_command(text: str) -> list[str]:
     return tokens
 
 
-def _launcher_logical_lines(text: str) -> list[str]:
-    """Join ``^`` (cmd) and backtick (PowerShell) continuations into single lines."""
+def _launcher_logical_lines(text: str, backslash: bool = False) -> list[str]:
+    """Join ``^`` (cmd), backtick (PowerShell) and ``\\`` (bash) continuations.
+
+    Args:
+        text: Script contents.
+        backslash: Join lines ending in ``\\`` too. Only safe for POSIX
+            scripts: a Windows path can legitimately end with a backslash.
+    """
     lines: list[str] = []
     buffer = ""
     for raw in text.splitlines():
         line = raw.rstrip()
+        marker = ""
         if line.endswith("^") or line.endswith("`"):
+            marker = line[-1]
+        elif backslash and line.endswith("\\"):
+            marker = "\\"
+        if marker:
             buffer += line[:-1] + " "
             continue
         buffer += line
@@ -2819,6 +2853,22 @@ def _launcher_logical_lines(text: str) -> list[str]:
     if buffer.strip():
         lines.append(buffer)
     return lines
+
+
+def _split_inline_flags(tokens: list[str]) -> list[str]:
+    """Split ``--model=path`` into a flag and its value for the flags we read.
+
+    Flags belonging to the server (``--temp=0.6``) are left untouched: they are
+    passed through to ``llama-server`` verbatim.
+    """
+    out: list[str] = []
+    for token in tokens:
+        head, sep, tail = token.partition("=")
+        if sep and head.lower() in _LAUNCHER_OWNED_FLAGS:
+            out += [head, tail]
+        else:
+            out.append(token)
+    return out
 
 
 def _expand_launcher_vars(token: str, variables: dict[str, str]) -> str:
@@ -2841,6 +2891,7 @@ def _resolve_launcher_path(raw: str, base: Path) -> Path:
 
 def _launcher_profile(tokens: list[str], base: Path, script: Path) -> dict[str, Any] | None:
     """Turn one ``llama-server`` command line into a model profile."""
+    tokens = _split_inline_flags(tokens)
     model_raw = mmproj_raw = alias_raw = ctx_raw = host_raw = ""
     extra: list[str] = []
     index = 1  # token 0 is the executable
@@ -2943,16 +2994,20 @@ def parse_llamacpp_launcher(path: str | Path) -> list[dict[str, Any]]:
     base = script.parent
     variables: dict[str, str] = {"~dp0": str(base) + os.sep, "pwd": str(base)}
     profiles: list[dict[str, Any]] = []
-    for line in _launcher_logical_lines(text):
+    for line in _launcher_logical_lines(text, backslash=script.suffix.lower() == ".sh"):
         stripped = line.strip()
         if not stripped or stripped.startswith(("::", "rem ", "#")):
             continue
-        assignment = _SET_LINE_RE.match(stripped)
-        if assignment:
-            value = assignment.group(2).strip()
-            if len(value) >= 2 and value[0] == value[-1] == '"':
+        assigned = (
+            _SET_LINE_RE.match(stripped)
+            or _PS_SET_LINE_RE.match(stripped)
+            or _POSIX_SET_LINE_RE.match(stripped)
+        )
+        if assigned:
+            value = assigned.group(2).strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in {'"', "'"}:
                 value = value[1:-1]
-            variables[assignment.group(1).lower()] = value
+            variables[assigned.group(1).lower()] = value
             continue
         if "llama-server" not in stripped.lower():
             continue
@@ -2962,7 +3017,9 @@ def parse_llamacpp_launcher(path: str | Path) -> list[dict[str, Any]]:
             None,
         )
         # ``taskkill /F /IM llama-server.exe`` mentions the binary but starts nothing.
-        if start is None or (start > 0 and tokens[start - 1].lower() not in {"start", "call"}):
+        if start is None or (
+            start > 0 and tokens[start - 1].lower() not in _LAUNCHER_CALL_PREFIXES
+        ):
             continue
         profile = _launcher_profile(tokens[start:], base, script)
         if profile:
@@ -3099,6 +3156,73 @@ def discover_llamacpp_launchers(extra_dirs: list[str | Path] | None = None) -> l
             profile["model_path"], profile.get("mmproj_path"), profile.get("ctx")
         )
     return profiles
+
+
+def _configured_local_model() -> dict[str, Any] | None:
+    """Describe the model saved in settings, when its file is still present.
+
+    Returns:
+        A launcher-shaped profile, or ``None`` when nothing usable is saved.
+    """
+    llamacpp = config.get("model", {}).get("llamacpp", {}) or {}
+    raw = str(llamacpp.get("gguf_path") or "").strip()
+    if not raw:
+        return None
+    gguf = Path(raw).expanduser()
+    if not gguf.is_file():
+        return None
+    mmproj = str(llamacpp.get("mmproj_path") or "").strip()
+    name = str(llamacpp.get("gguf_name") or gguf.stem)
+    return {
+        "id": "configured",
+        "name": name,
+        "alias": name,
+        "source": "config",
+        "source_name": "Saved settings",
+        "model_path": str(gguf),
+        "mmproj_path": mmproj or None,
+        "ctx": llamacpp.get("ctx"),
+        "extra_args": str(llamacpp.get("extra_args") or ""),
+        "server_exe": str(llamacpp.get("server_exe") or ""),
+        "vision": bool(llamacpp.get("vision")) or bool(mmproj),
+        "available": True,
+        "warnings": [],
+    }
+
+
+def find_local_models(extra_dirs: list[str | Path] | None = None) -> list[dict[str, Any]]:
+    """Models already on this machine, so setup can skip a multi-GB download.
+
+    The model saved in settings comes first (using it changes nothing), then
+    every usable launcher profile. Files that are gone are left out: offering a
+    model that cannot load would only fail later at the server step.
+
+    Args:
+        extra_dirs: Additional folders to scan for launcher scripts.
+
+    Returns:
+        Launcher-shaped profiles, each with a ``fit`` estimate.
+    """
+    models: list[dict[str, Any]] = []
+    configured = _configured_local_model()
+    if configured is not None:
+        models.append(configured)
+    for profile in discover_llamacpp_launchers(extra_dirs):
+        if not profile.get("available"):
+            continue
+        same = any(
+            _path_key(model["model_path"]) == _path_key(profile["model_path"])
+            and str(model.get("ctx") or "") == str(profile.get("ctx") or "")
+            for model in models
+        )
+        if not same:
+            models.append(profile)
+    for model in models:
+        if "fit" not in model:
+            model["fit"] = estimate_model_fit(
+                model["model_path"], model.get("mmproj_path"), model.get("ctx")
+            )
+    return models
 
 
 def _total_ram_mb() -> int:

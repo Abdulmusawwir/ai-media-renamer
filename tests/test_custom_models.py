@@ -409,6 +409,66 @@ def test_parse_launcher_flags_a_missing_model(tmp_path):
     assert any("not found" in warning for warning in profile["warnings"])
 
 
+def test_parse_launcher_reads_powershell_scripts(tmp_path):
+    model = _file(tmp_path / "gguf files" / "Qwen3 8B Q4_K_M.gguf")
+    _file(tmp_path / "bin" / "llama-server.exe")
+    script = tmp_path / "start-qwen.ps1"
+    script.write_text(
+        '$env:MODEL_DIR = "gguf files"\n'
+        "& .\\bin\\llama-server.exe `\n"
+        '  --model "$env:MODEL_DIR\\Qwen3 8B Q4_K_M.gguf" `\n'
+        "  --ctx-size 16384 `\n"
+        "  -ngl 99\n",
+        encoding="utf-8",
+    )
+
+    profile = engine.parse_llamacpp_launcher(script)[0]
+
+    assert profile["model_path"] == str(model)
+    assert profile["ctx"] == 16384
+    assert profile["server_exe"] == str(tmp_path / "bin" / "llama-server.exe")
+    assert profile["extra_args"] == "-ngl 99"
+
+
+def test_parse_launcher_reads_bash_scripts(tmp_path):
+    model = _file(tmp_path / "gguf files" / "qwen3-8b.gguf")
+    _file(tmp_path / "bin" / "llama-server.exe")
+    script = tmp_path / "serve.sh"
+    script.write_text(
+        "#!/usr/bin/env bash\n"
+        "export MODEL_DIR='gguf files'\n"
+        "./bin/llama-server.exe \\\n"
+        '  -m "$MODEL_DIR/qwen3-8b.gguf" \\\n'
+        "  -c 4096 --port 9090\n",
+        encoding="utf-8",
+    )
+
+    profile = engine.parse_llamacpp_launcher(script)[0]
+
+    assert profile["model_path"] == str(model)
+    assert profile["ctx"] == 4096
+    assert "--port" not in profile["extra_args"]
+
+
+def test_parse_launcher_accepts_inline_flag_values(tmp_path):
+    model = _file(tmp_path / "m.gguf")
+    mmproj = _file(tmp_path / "mm.gguf")
+    script = tmp_path / "inline.bat"
+    script.write_text(
+        f'llama-server.exe --model="{model}" --mmproj="{mmproj}" '
+        "--alias=inline -c=2048 --temp=0.6\n",
+        encoding="utf-8",
+    )
+
+    profile = engine.parse_llamacpp_launcher(script)[0]
+
+    assert profile["model_path"] == str(model)
+    assert profile["mmproj_path"] == str(mmproj)
+    assert profile["name"] == "inline"
+    assert profile["ctx"] == 2048
+    assert profile["extra_args"] == "--temp=0.6"
+
+
 def test_find_llamacpp_server_prefers_configured_then_detected(monkeypatch, tmp_path):
     exe = _file(tmp_path / "install" / "llama-server.exe")
     monkeypatch.setattr(engine, "LLAMACPP_SERVER_EXE", "llama-server.exe")
@@ -424,6 +484,59 @@ def test_find_llamacpp_server_prefers_configured_then_detected(monkeypatch, tmp_
         "model": {"llamacpp": {"server_exe": str(exe)}},
     })
     assert engine.find_llamacpp_server()["source"] == "configured"
+
+
+# ---------------------------------------------------------------------------
+# Models already on disk (setup can skip the download)
+# ---------------------------------------------------------------------------
+
+
+def test_find_local_models_prefers_the_saved_model(monkeypatch, tmp_path):
+    saved = _file(tmp_path / "saved.gguf")
+    monkeypatch.setattr(engine, "config", {"model": {"llamacpp": {
+        "gguf_path": str(saved), "gguf_name": "saved", "ctx": 16384,
+        "extra_args": "-ngl 99", "server_exe": r"C:\llama\llama-server.exe",
+    }}})
+    monkeypatch.setattr(engine, "discover_llamacpp_launchers", lambda extra=None: [{
+        "id": "abc", "name": "scripted", "model_path": str(tmp_path / "other.gguf"),
+        "mmproj_path": None, "ctx": 8192, "extra_args": "", "server_exe": "",
+        "vision": False, "available": True, "source_name": "run.bat",
+    }])
+
+    models = engine.find_local_models()
+
+    assert [m["name"] for m in models] == ["saved", "scripted"]
+    assert models[0]["source"] == "config"
+    assert models[0]["extra_args"] == "-ngl 99"
+    assert models[0]["fit"]["level"]
+    assert models[1]["fit"]["level"]
+
+
+def test_find_local_models_skips_files_that_are_gone(monkeypatch, tmp_path):
+    monkeypatch.setattr(engine, "config", {"model": {"llamacpp": {
+        "gguf_path": str(tmp_path / "gone.gguf"),
+    }}})
+    monkeypatch.setattr(engine, "discover_llamacpp_launchers", lambda extra=None: [{
+        "id": "stale", "name": "stale", "model_path": str(tmp_path / "stale.gguf"),
+        "mmproj_path": None, "ctx": None, "extra_args": "", "server_exe": "",
+        "vision": False, "available": False, "source_name": "old.bat",
+    }])
+
+    assert engine.find_local_models() == []
+
+
+def test_find_local_models_does_not_repeat_the_saved_model(monkeypatch, tmp_path):
+    saved = _file(tmp_path / "same.gguf")
+    monkeypatch.setattr(engine, "config", {"model": {"llamacpp": {
+        "gguf_path": str(saved), "gguf_name": "same", "ctx": 32768,
+    }}})
+    monkeypatch.setattr(engine, "discover_llamacpp_launchers", lambda extra=None: [{
+        "id": "same", "name": "same", "model_path": str(saved),
+        "mmproj_path": None, "ctx": 32768, "extra_args": "", "server_exe": "",
+        "vision": False, "available": True, "source_name": "run.bat",
+    }])
+
+    assert len(engine.find_local_models()) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -475,13 +588,15 @@ class _Message:
 
 
 class _Choice:
-    def __init__(self, message: _Message):
+    def __init__(self, message: _Message, finish_reason: str = "stop"):
         self.message = message
+        self.finish_reason = finish_reason
 
 
 class _Response:
-    def __init__(self, content: str = "", reasoning: str | None = None):
-        self.choices = [_Choice(_Message(content, reasoning))]
+    def __init__(self, content: str = "", reasoning: str | None = None,
+                 finish_reason: str = "stop"):
+        self.choices = [_Choice(_Message(content, reasoning), finish_reason)]
         self.usage = None
 
 
@@ -543,6 +658,67 @@ def test_empty_completion_without_reasoning_raises():
         engine_providers.OpenAIProvider._ensure_visible_content(
             provider, _Client([]), "m", [], 1024, _Response(""),
         )
+
+
+# ---------------------------------------------------------------------------
+# Truncated answers and vision capability
+# ---------------------------------------------------------------------------
+
+
+def test_truncated_completion_retries_with_a_bigger_budget():
+    provider = object.__new__(engine_providers.OpenAIProvider)
+    client = _Client([_Response('{"new_filename": "complete"}')])
+    truncated = _Response('{"new_filename": "cut', finish_reason="length")
+
+    result = engine_providers.OpenAIProvider._retry_if_truncated(
+        provider, client, "m", [{"role": "user", "content": "hi"}], 1024, truncated,
+    )
+
+    assert result.choices[0].message.content == '{"new_filename": "complete"}'
+    assert client.chat.completions.calls[0]["max_tokens"] == 2048
+
+
+def test_complete_response_is_not_retried():
+    provider = object.__new__(engine_providers.OpenAIProvider)
+    client = _Client([])
+    complete = _Response('{"ok": true}', finish_reason="stop")
+
+    assert engine_providers.OpenAIProvider._retry_if_truncated(
+        provider, client, "m", [], 1024, complete,
+    ) is complete
+    assert client.chat.completions.calls == []
+
+
+def test_text_only_model_refuses_images_with_a_clear_message():
+    provider = engine_providers.LlamaCppProvider(gguf_path="model.gguf", vision=False)
+
+    result = provider.analyze("base64")
+
+    assert result["ok"] is False
+    assert result["error"] == "vision_not_supported"
+    assert "Vision badge" in result["detail"]
+    assert engine_providers._format_ai_error(result) == result["detail"]
+
+
+def test_llamacpp_vision_known_reports_configuration(monkeypatch, tmp_path):
+    monkeypatch.setattr(engine, "config", {"model": {"llamacpp": {}}})
+    assert engine._llamacpp_vision_known() is None  # external server may still see
+
+    monkeypatch.setattr(engine, "config", {
+        "model": {"llamacpp": {"gguf_path": "m.gguf"}},
+    })
+    assert engine._llamacpp_vision_known() is False
+
+    mmproj = _file(tmp_path / "mm.gguf")
+    monkeypatch.setattr(engine, "config", {
+        "model": {"llamacpp": {"gguf_path": "m.gguf", "mmproj_path": str(mmproj)}},
+    })
+    assert engine._llamacpp_vision_known() is True
+
+    monkeypatch.setattr(engine, "config", {
+        "model": {"llamacpp": {"gguf_path": "m.gguf", "vision": True}},
+    })
+    assert engine._llamacpp_vision_known() is True
 
 
 # ---------------------------------------------------------------------------

@@ -708,6 +708,63 @@ def _pick_llamacpp_model(kind: str, rec: dict[str, str]) -> dict:
     return next((m for m in LLAMACPP_GGUF_CATALOG if m["kind"] == kind), None)
 
 
+def _existing_local_model(needs_vision: bool) -> dict | None:
+    """Pick an already-installed model that can serve the selected use cases.
+
+    A launcher carries flags tuned for its own ``llama-server`` build, so it is
+    only reused when that binary is present; otherwise the app's bundled
+    runtime could reject a flag it does not know. A script with no extra flags
+    is safe with either binary.
+    """
+    try:
+        models = engine.find_local_models()
+    except Exception as exc:  # a broken launcher must never break setup
+        _log(f"local model scan failed: {type(exc).__name__}: {exc}")
+        return None
+    for model in models:
+        if not model.get("available"):
+            continue
+        if needs_vision and not model.get("vision"):
+            continue
+        if not (model.get("server_exe") or not model.get("extra_args")):
+            continue
+        return model
+    return None
+
+
+def _configured_model_ready(needs_vision: bool) -> bool:
+    """True when the saved model is present and can serve the selection."""
+    llamacpp = engine.config.get("model", {}).get("llamacpp", {}) or {}
+    raw = str(llamacpp.get("gguf_path") or "").strip()
+    if not raw or not Path(raw).expanduser().is_file():
+        return False
+    if needs_vision and engine._llamacpp_vision_known() is not True:
+        return False
+    return True
+
+
+def _use_existing_model(win, step: int, model: dict) -> None:
+    """Point the runtime at a model the user already has, keeping its flags."""
+    win.set_step(step, f"\u27f3 Using your model: {model.get('name') or 'local model'}...")
+    win.set_progress(50)
+    win.set_info("")
+    win.update()
+    engine.configure_llamacpp_custom(
+        model["model_path"],
+        model.get("mmproj_path") or None,
+        alias=str(model.get("alias") or model.get("name") or ""),
+        ctx=model.get("ctx"),
+        extra_args=model.get("extra_args") or None,
+        server_exe=model.get("server_exe") or None,
+        vision=bool(model.get("vision")),
+    )
+    _log(f"using existing model {model.get('name')}: {model['model_path']}")
+    win.set_step(step, f"\u2713 Using your model: {model.get('name') or 'local model'}")
+    win.set_progress(100)
+    win.set_info("")
+    win.update()
+
+
 def _install_llamacpp_models(win, step: int, needs: set[str],
                              rec: dict[str, str]) -> None:
     """Download the GGUF models the profile needs and record them in config.
@@ -1351,12 +1408,17 @@ def main(argv: list[str] | None = None) -> int:
 
 def run_setup_flow(profile: list[str], win, no_launch: bool = True,
                    no_update_check: bool = True, force_setup: bool = True,
-                   onboarded: bool = False) -> int:
+                   onboarded: bool = False, skip_models: bool = False) -> int:
     """Run the install steps with any progress reporter.
 
     The Tk wizard and the in-app React setup both call this, so there is a
     single setup engine. ``win`` only needs set_step/set_progress/set_info,
     update, close, show_update and wait_for_user.
+
+    Args:
+        skip_models: Never download a catalog GGUF. Used when the user already
+            runs llama.cpp with their own models, so a fresh install does not
+            push several GB at someone who has nothing to gain from it.
     """
     needs = use_cases_needs(profile) if profile else {"ffmpeg", "exiftool"}
     step = 1
@@ -1399,16 +1461,41 @@ def run_setup_flow(profile: list[str], win, no_launch: bool = True,
     needs_vision = "vision_model" in needs
     needs_text = "text_model" in needs
 
+    # Somebody who already runs llama.cpp should never be pushed through a
+    # multi-GB catalog download: their own model is configured in place, with
+    # the flags their launcher was tuned with. Only when nothing usable is
+    # found (and downloading was not refused) does the catalog install run.
+    models_pending = False
     if needs_vision or needs_text:
-        rec_llamacpp = recommended_llamacpp_models(profile)
-        _install_llamacpp_models(win, step, needs, rec_llamacpp)
+        if _configured_model_ready(needs_vision):
+            win.set_step(step, "\u2713 Your own model is already set up")
+            win.set_progress(100)
+            win.set_info("")
+        else:
+            existing = None if skip_models else _existing_local_model(needs_vision)
+            if existing is not None:
+                _use_existing_model(win, step, existing)
+            elif skip_models:
+                models_pending = True
+                win.set_step(step, "\u2713 No download \u2014 choose a model in Models")
+                win.set_progress(100)
+                win.set_info("Open Models after setup and pick one of your GGUF files.")
+            else:
+                rec_llamacpp = recommended_llamacpp_models(profile)
+                _install_llamacpp_models(win, step, needs, rec_llamacpp)
         step += 1
     win.update()
 
     # Start the server only after the model step. A fresh install previously
     # tried this first, so llama-server had no GGUF to load and setup always
     # failed at "Starting llama.cpp server".
-    if not _llamacpp_server_running():
+    if models_pending:
+        # Deliberately no server: there is no model to load yet, and failing
+        # here would look like a broken setup instead of a deferred choice.
+        win.set_step(step, "\u2713 Skip \u2014 no model selected yet")
+        win.set_progress(100)
+        win.set_info("")
+    elif not _llamacpp_server_running():
         if not _start_llamacpp_server(win):
             win.set_step(step, "\u26a0 llama.cpp server did not start")
             win.set_progress(100)

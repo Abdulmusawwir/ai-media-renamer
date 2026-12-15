@@ -609,7 +609,7 @@ export interface paths {
         };
         /**
          * Setup Plan
-         * @description Use cases, their needs and the recommended GGUF for each kind.
+         * @description Use cases, their needs, the recommended GGUF and any local models.
          */
         get: operations["setup_plan_api_setup_plan_get"];
         put?: never;
@@ -1563,6 +1563,22 @@ export interface components {
             llamacpp: boolean;
         };
         /**
+         * SetupLocalModel
+         * @description A model already on this machine, usable without downloading anything.
+         */
+        SetupLocalModel: {
+            /** Ctx */
+            ctx?: number | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Source */
+            source: string;
+            /** Vision */
+            vision: boolean;
+        };
+        /**
          * SetupPlanResponse
          * @description GET /api/setup/plan - use cases, needs, recommendations, disk space.
          */
@@ -1570,6 +1586,8 @@ export interface components {
             /** Disk Free Bytes */
             disk_free_bytes: number | null;
             installed: components["schemas"]["SetupInstalled"];
+            /** Local Models */
+            local_models?: components["schemas"]["SetupLocalModel"][];
             /** Needs */
             needs: string[];
             /** Recommendations */
@@ -1586,6 +1604,11 @@ export interface components {
         SetupStartRequest: {
             /** Profile */
             profile?: string[];
+            /**
+             * Skip Models
+             * @default false
+             */
+            skip_models: boolean;
         };
         /**
          * SetupUseCase

@@ -63,10 +63,10 @@ Processes bulk deliveries from multiple shooters. Needs to enforce consistent na
 - [x] Audio transcription via `faster-whisper` — extract audio track from video, transcribe locally, feed into text analysis pipeline
 
 ### Boot Diagnostics & Environment Lifecycle
-- [x] First-run in-app setup (`bootstrap.py` engine via `/api/setup`) downloads ExifTool, FFmpeg, the llama.cpp runtime, and the selected GGUF models with a live progress step label
+- [x] First-run in-app setup (`bootstrap.py` engine via `/api/setup`) downloads ExifTool, FFmpeg, the llama.cpp runtime, and the selected GGUF models with a live progress step label - or, when the machine already has llama.cpp with models (a launcher script or a model saved in settings), configures that model instead so nothing large is downloaded
 - [x] Settings profile persists the chosen runtime (`runtime: "llamacpp"`) and model selection
 - [x] Models page lists installed GGUF models, starts downloads, and polls `/api/models/{name}/download-status`
-- [x] Bring-your-own local model: one-click activation of GGUF files already on disk or existing llama.cpp launcher scripts (`.bat`/`.cmd`/`.ps1`/`.sh` with their model, `mmproj`, context size and flags), hardware-fit estimate, background activation with progress polling, automatic rollback when a model fails to load, and a one-prompt JSON test (`GET /api/models/installed`, `POST /api/models/activate`, `GET /api/models/activate-status`, `POST /api/models/test`); manual path form under Advanced
+- [x] Bring-your-own local model: one-click activation of GGUF files already on disk or existing llama.cpp launcher scripts (`.bat`/`.cmd`/`.ps1`/`.sh` with their model, `mmproj`, context size and flags - variables, continuations and inline `--flag=value` values are all read), hardware-fit estimate, background activation with progress polling, automatic rollback when a model fails to load, and a one-prompt JSON test (`GET /api/models/installed`, `POST /api/models/activate`, `GET /api/models/activate-status`, `POST /api/models/test`); manual path form under Advanced. Setup reuses such a model (or skips the model download on request) instead of forcing a catalog download
 - [x] Controlled `llama-server` lifecycle: `ensure_llamacpp_server()` starts it windowless, logs to `logs/llamacpp_server.log`, and `stop_llamacpp_server()` shuts it down
 - [x] `/api/environment` reports binary/model readiness for the UI
 - [x] PyInstaller bundle with embedded binary path resolution (`_resolve_binary_path()`)

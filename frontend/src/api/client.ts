@@ -527,8 +527,8 @@ export function getSetupPlan(): Promise<SetupPlan> {
   return request<SetupPlan>("GET", "/api/setup/plan");
 }
 
-export function startSetup(profile: string[]): Promise<Json> {
-  return request<Json>("POST", "/api/setup/start", { profile });
+export function startSetup(profile: string[], skipModels = false): Promise<Json> {
+  return request<Json>("POST", "/api/setup/start", { profile, skip_models: skipModels });
 }
 
 export function getSetupStatus(): Promise<SetupStatus> {

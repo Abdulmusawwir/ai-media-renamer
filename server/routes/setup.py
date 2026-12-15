@@ -17,6 +17,7 @@ import engine
 from server import deps
 from server.schemas import (
     SetupInstalled,
+    SetupLocalModel,
     SetupPlanResponse,
     SetupStartRequest,
     SetupUseCase,
@@ -83,7 +84,7 @@ class _Progress:
                 _last_event_at = now
 
 
-def _worker(profile: list[str]) -> None:
+def _worker(profile: list[str], skip_models: bool = False) -> None:
     try:
         result = bootstrap.run_setup_flow(
             profile,
@@ -92,6 +93,7 @@ def _worker(profile: list[str]) -> None:
             no_update_check=True,
             force_setup=True,
             onboarded=True,
+            skip_models=skip_models,
         )
         with _lock:
             _state["success"] = result == 0
@@ -109,7 +111,7 @@ def _worker(profile: list[str]) -> None:
 
 @router.get("/plan", dependencies=[Depends(deps.require_auth)])
 def setup_plan() -> SetupPlanResponse:
-    """Use cases, their needs and the recommended GGUF for each kind."""
+    """Use cases, their needs, the recommended GGUF and any local models."""
     needs = engine.use_cases_needs(list(engine.SETUP_USE_CASES))
     return SetupPlanResponse(
         use_cases=[
@@ -129,6 +131,16 @@ def setup_plan() -> SetupPlanResponse:
             exiftool=bool(engine._resolve_binary_path("exiftool")),
         ),
         disk_free_bytes=engine.disk_free_bytes(),
+        local_models=[
+            SetupLocalModel(
+                id=str(model.get("id") or ""),
+                name=str(model.get("name") or ""),
+                vision=bool(model.get("vision")),
+                ctx=model.get("ctx"),
+                source=str(model.get("source_name") or ""),
+            )
+            for model in engine.find_local_models()
+        ],
     )
 
 
@@ -157,7 +169,12 @@ def start_setup(req: SetupStartRequest) -> dict:
             progress=0,
             events=[],
         )
-    threading.Thread(target=_worker, args=(profile,), name="in-app-setup", daemon=True).start()
+    threading.Thread(
+        target=_worker,
+        args=(profile, bool(req.skip_models)),
+        name="in-app-setup",
+        daemon=True,
+    ).start()
     return {"accepted": True, "profile": profile}
 
 

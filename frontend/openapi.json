@@ -1568,6 +1568,46 @@
         "title": "SetupInstalled",
         "type": "object"
       },
+      "SetupLocalModel": {
+        "description": "A model already on this machine, usable without downloading anything.",
+        "properties": {
+          "ctx": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ctx"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "vision": {
+            "title": "Vision",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "vision",
+          "source"
+        ],
+        "title": "SetupLocalModel",
+        "type": "object"
+      },
       "SetupPlanResponse": {
         "description": "GET /api/setup/plan - use cases, needs, recommendations, disk space.",
         "properties": {
@@ -1584,6 +1624,13 @@
           },
           "installed": {
             "$ref": "#/components/schemas/SetupInstalled"
+          },
+          "local_models": {
+            "items": {
+              "$ref": "#/components/schemas/SetupLocalModel"
+            },
+            "title": "Local Models",
+            "type": "array"
           },
           "needs": {
             "items": {
@@ -1626,6 +1673,11 @@
             },
             "title": "Profile",
             "type": "array"
+          },
+          "skip_models": {
+            "default": false,
+            "title": "Skip Models",
+            "type": "boolean"
           }
         },
         "title": "SetupStartRequest",
@@ -2851,7 +2903,7 @@
     },
     "/api/setup/plan": {
       "get": {
-        "description": "Use cases, their needs and the recommended GGUF for each kind.",
+        "description": "Use cases, their needs, the recommended GGUF and any local models.",
         "operationId": "setup_plan_api_setup_plan_get",
         "responses": {
           "200": {

@@ -89,12 +89,16 @@ export default function Setup() {
   const [status, setStatus] = useState<SetupStatus>(INITIAL_STATUS);
   const [busy, setBusy] = useState(false);
   const [planError, setPlanError] = useState<string | null>(null);
+  const [useOwnModels, setUseOwnModels] = useState(false);
 
   const loadPlan = async () => {
     setPlanError(null);
     try {
       const data = await getSetupPlan();
       setPlan(data);
+      // Someone who already runs llama.cpp should not be nudged into a
+      // multi-GB download, so the option starts on when models are found.
+      setUseOwnModels((data.local_models ?? []).length > 0);
     } catch (err) {
       setPlanError(String(err));
     }
@@ -141,7 +145,7 @@ export default function Setup() {
     }
     setBusy(true);
     try {
-      await startSetup(selected);
+      await startSetup(selected, useOwnModels);
       setStatus(INITIAL_STATUS);
       setPhase("running");
       toast.info("Setup started.");
@@ -179,6 +183,12 @@ export default function Setup() {
   };
 
   const finished = status.success !== null && !status.running;
+  const localModels = plan?.local_models ?? [];
+  const localNames = localModels.slice(0, 3).map((model) => model.name);
+  const moreNames = localModels.length - localNames.length;
+  const localSummary = localNames.length
+    ? `${localNames.join(", ")}${moreNames > 0 ? ` and ${moreNames} more` : ""}`
+    : "";
   const selectedNeeds = Array.from(
     new Set(
       selected.flatMap(
@@ -241,6 +251,27 @@ export default function Setup() {
             </div>
           </div>
 
+          <div className="ui-surface">
+            <label className="flex items-start gap-3">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={useOwnModels}
+                onChange={(e) => setUseOwnModels(e.target.checked)}
+              />
+              <span className="min-w-0">
+                <span className="block text-sm font-medium">
+                  I already have llama.cpp and my own models
+                </span>
+                <span className="block text-xs text-text-dim">
+                  {localModels.length > 0
+                    ? `Found ${localModels.length} on this machine: ${localSummary}. Nothing is downloaded — your launcher settings are reused.`
+                    : "Nothing is downloaded. Setup finishes without a model, and you pick a GGUF file in Models."}
+                </span>
+              </span>
+            </label>
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="text-xs text-text-dim">
               {selected.length === 0
@@ -286,7 +317,7 @@ export default function Setup() {
         <div className="ui-surface space-y-3">
           <div className="flex items-center gap-2 text-sm font-medium">
             <Download size={16} className="text-accent" />
-            Download plan
+            {useOwnModels ? "What setup will do" : "Download plan"}
           </div>
           <div className="flex flex-wrap gap-2">
             {selectedNeeds.map((need) => (
@@ -297,28 +328,55 @@ export default function Setup() {
                 {need.replace(/_/g, " ")}
               </span>
             ))}
-            {selectedNeeds.includes("vision_model") && plan?.recommendations.vision && (
-              <span className="rounded-full border border-accent/30 bg-accent/10 px-2.5 py-1 text-[11px] font-semibold text-accent">
-                {plan.recommendations.vision}
-              </span>
-            )}
-            {selectedNeeds.includes("text_model") &&
+            {!useOwnModels &&
+              selectedNeeds.includes("vision_model") &&
+              plan?.recommendations.vision && (
+                <span className="rounded-full border border-accent/30 bg-accent/10 px-2.5 py-1 text-[11px] font-semibold text-accent">
+                  {plan.recommendations.vision}
+                </span>
+              )}
+            {!useOwnModels &&
+              selectedNeeds.includes("text_model") &&
               !selectedNeeds.includes("vision_model") &&
               plan?.recommendations.text && (
                 <span className="rounded-full border border-accent/30 bg-accent/10 px-2.5 py-1 text-[11px] font-semibold text-accent">
                   {plan.recommendations.text}
                 </span>
               )}
+            {useOwnModels && (
+              <span className="rounded-full border border-accent/30 bg-accent/10 px-2.5 py-1 text-[11px] font-semibold text-accent">
+                no download
+              </span>
+            )}
           </div>
           <p className="text-xs text-text-dim">
-            {selectedNeeds.includes("vision_model") &&
-              "A vision model is about 4.7 GB with a 0.7 GB projector. "}
-            {selectedNeeds.includes("text_model") &&
-              !selectedNeeds.includes("vision_model") &&
-              "A text model is about 2.1 GB. "}
-            Downloads use the local AI server and stay on this machine.
+            {useOwnModels ? (
+              localModels.length > 0 ? (
+                <>
+                  Your existing llama.cpp stays untouched and the app is pointed at{" "}
+                  <span className="text-text">{localModels[0].name}</span>
+                  {localModels[0].vision ? " (reads images)" : " (text only)"}. You can switch
+                  models any time in Models.
+                </>
+              ) : (
+                <>
+                  No model is downloaded. Setup finishes without one — open Models
+                  afterwards and pick a GGUF file you already have.
+                </>
+              )
+            ) : (
+              <>
+                {selectedNeeds.includes("vision_model") &&
+                  "A vision model is about 4.7 GB with a 0.7 GB projector. "}
+                {selectedNeeds.includes("text_model") &&
+                  !selectedNeeds.includes("vision_model") &&
+                  "A text model is about 2.1 GB. "}
+                Downloads use the local AI server and stay on this machine.
+              </>
+            )}
           </p>
-          {plan?.disk_free_bytes != null &&
+          {!useOwnModels &&
+            plan?.disk_free_bytes != null &&
             plan.disk_free_bytes <
               selectedNeeds.reduce(
                 (sum, need) =>

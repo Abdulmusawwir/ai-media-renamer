@@ -258,6 +258,12 @@ class AIProvider(ABC):
         return result
 
 
+VISION_UNSUPPORTED_DETAIL = (
+    "This model cannot read images. Pick a model with a Vision badge in Models, "
+    "or use this model for documents and audio only."
+)
+
+
 class OpenAIProvider(AIProvider):
     def __init__(self, base_url: str | None = None,
                  models: list[str] | None = None,
@@ -292,7 +298,7 @@ class OpenAIProvider(AIProvider):
         return openai.OpenAI(**kwargs)
 
     def _request_completion(self, client: Any, model_name: str, messages: list[dict[str, Any]],
-                            max_tokens: int = 1024) -> Any:
+                            max_tokens: int = 2048) -> Any:
         """Run a chat-completions call, tolerating servers that reject strict ``json_schema``.
 
         Some local OpenAI-compatible servers (notably older ``llama-server``
@@ -331,6 +337,48 @@ class OpenAIProvider(AIProvider):
                 raise
         return self._ensure_visible_content(
             client, model_name, messages, max_tokens, response)
+
+    @staticmethod
+    def _finish_reason(response: Any) -> str:
+        """Return the first choice's ``finish_reason`` (``""`` when absent)."""
+        try:
+            return str(response.choices[0].finish_reason or "")
+        except (AttributeError, IndexError, TypeError):
+            return ""
+
+    def _retry_if_truncated(self, client: Any, model_name: str,
+                            messages: list[dict[str, Any]], max_tokens: int,
+                            response: Any) -> Any:
+        """Retry once with a larger budget when the answer was cut off.
+
+        A verbose model (or one that thinks before answering) can exhaust
+        ``max_tokens`` mid-JSON, which surfaces as an unhelpful parse error.
+        ``finish_reason == "length"`` says so explicitly, so ask again with
+        double the room.
+
+        Args:
+            client: OpenAI client instance.
+            model_name: Model id the server has loaded.
+            messages: Chat messages list.
+            max_tokens: The budget that was exhausted.
+            response: The truncated completion.
+
+        Returns:
+            The original response, or a complete retry.
+        """
+        if self._finish_reason(response) != "length":
+            return response
+        bigger = min(max_tokens * 2, 8192)
+        if bigger <= max_tokens:
+            return response
+        try:
+            retry = client.chat.completions.create(
+                model=model_name, messages=messages, max_tokens=bigger,
+            )
+        except Exception:
+            return response
+        retry_content, _ = self._message_text(retry)
+        return retry if retry_content.strip() else response
 
     @staticmethod
     def _message_text(response: Any) -> tuple[str, str]:
@@ -428,8 +476,14 @@ class OpenAIProvider(AIProvider):
             content, reasoning = self._message_text(response)
             return self._parse_and_validate(content or reasoning)
         except Exception as exc:
-            result['error'] = 'openai_api_error'
-            result['detail'] = f'OpenAI API request failed: {exc}'
+            message = str(exc)
+            lowered = message.lower()
+            if "image input is not supported" in lowered or "mmproj" in lowered:
+                result['error'] = 'vision_not_supported'
+                result['detail'] = VISION_UNSUPPORTED_DETAIL
+            else:
+                result['error'] = 'openai_api_error'
+                result['detail'] = f'OpenAI API request failed: {message}'
             return result
 
     def _analyze_prompt_only(self, prompt: str, verbose: bool = False) -> dict[str, Any]:
@@ -532,7 +586,7 @@ class LlamaCppProvider(OpenAIProvider):
     """
 
     def __init__(self, base_url: str | None = None, gguf_path: str | None = None,
-                 text_model: str | None = None) -> None:
+                 text_model: str | None = None, vision: bool | None = None) -> None:
         """Point an OpenAI-compatible client at the local llama-server.
 
         Args:
@@ -540,12 +594,16 @@ class LlamaCppProvider(OpenAIProvider):
             gguf_path: Loaded GGUF path used as the model id; the server's own
                 listing when omitted.
             text_model: Text model id; the configured default when omitted.
+            vision: Whether the loaded model has a projector. ``False`` makes
+                image analysis fail fast with an actionable message instead of
+                a raw server 500; ``None`` leaves the server to decide.
         """
         super().__init__(
             base_url=base_url if base_url is not None else _llamacpp_base_url(),
             text_model=text_model,
         )
         self._api_key = "local"
+        self._vision = vision
         # llama-server identifies the loaded model by its GGUF path (not the
         # Ollama-style name stored in the model settings), so resolve the
         # model id from the supplied gguf_path or the server's own listing.
@@ -557,6 +615,21 @@ class LlamaCppProvider(OpenAIProvider):
                 self._model = models[0] if models else ""
             except Exception:
                 self._model = ""
+
+    def analyze(self, base64_img: str, verbose: bool = False,
+                prompt_override: str | None = None) -> dict[str, Any]:
+        """Analyze an image, refusing clearly when the model has no projector.
+
+        llama-server answers a raw 500 ("image input is not supported") for a
+        text-only model; catching it here gives the user an actionable message
+        instantly instead of a server error string.
+        """
+        if self._vision is False:
+            return {
+                'ok': False, 'data': None, 'error': 'vision_not_supported',
+                'detail': VISION_UNSUPPORTED_DETAIL, 'raw_response': None,
+            }
+        return super().analyze(base64_img, verbose=verbose, prompt_override=prompt_override)
 
     def available_models(self) -> list[str]:
         """List models advertised by the running llama-server.
@@ -596,6 +669,7 @@ def get_provider(
     text_model: str | None = None,
     llamacpp_base_url: str | None = None,
     llamacpp_gguf_path: str | None = None,
+    llamacpp_vision: bool | None = None,
     secret_registrar: Callable[[str], None] | None = None,
 ) -> AIProvider:
     """Instantiate and configure a registered provider by name.
@@ -606,6 +680,8 @@ def get_provider(
         text_model: Text model id handed to the provider.
         llamacpp_base_url: Base URL for the llama.cpp provider.
         llamacpp_gguf_path: Loaded GGUF path for the llama.cpp provider.
+        llamacpp_vision: Whether the loaded llama.cpp model can read images
+            (a projector is configured). ``None`` leaves it unknown.
         secret_registrar: Callback registering API keys for redaction.
 
     Returns:
@@ -625,6 +701,7 @@ def get_provider(
             kwargs["base_url"] = llamacpp_base_url
         if llamacpp_gguf_path is not None:
             kwargs["gguf_path"] = llamacpp_gguf_path
+        kwargs["vision"] = llamacpp_vision
     inst = cls(**kwargs)
     inst._secret_registrar = secret_registrar
     pconf = (provider_configs or {}).get(name, {})
@@ -759,6 +836,7 @@ def _format_ai_error(
         'empty_response': detail,
         'api_key_missing': detail,
         'openai_api_error': detail,
+        'vision_not_supported': detail,
     }
     msg = messages.get(error_type, detail)
     if redact is not None:

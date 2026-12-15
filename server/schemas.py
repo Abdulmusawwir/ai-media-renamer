@@ -75,6 +75,7 @@ class SetupStartRequest(BaseModel):
     """Use cases selected in the in-app setup wizard."""
 
     profile: list[str] = Field(default_factory=list)
+    skip_models: bool = False
 
 
 class RollbackRequest(BaseModel):
@@ -312,6 +313,16 @@ class SetupInstalled(BaseModel):
     exiftool: bool
 
 
+class SetupLocalModel(BaseModel):
+    """A model already on this machine, usable without downloading anything."""
+
+    id: str
+    name: str
+    vision: bool
+    ctx: int | None = None
+    source: str
+
+
 class SetupPlanResponse(BaseModel):
     """GET /api/setup/plan - use cases, needs, recommendations, disk space."""
 
@@ -320,6 +331,7 @@ class SetupPlanResponse(BaseModel):
     recommendations: dict[str, str]
     installed: SetupInstalled
     disk_free_bytes: int | None
+    local_models: list[SetupLocalModel] = Field(default_factory=list)
 
 
 class DiagnosticsLogFile(BaseModel):
