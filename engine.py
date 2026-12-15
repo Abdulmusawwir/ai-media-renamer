@@ -22,6 +22,7 @@ from typing import Any
 import requests
 
 import engine_commit as _engine_commit
+import engine_gguf as _engine_gguf
 import engine_hashing as _engine_hashing
 import engine_naming as _engine_naming
 import engine_providers as _engine_providers
@@ -35,6 +36,8 @@ openai = _engine_providers.openai
 
 # Facade re-exports of the extracted modules, so engine.* callers and tests
 # keep working unchanged.
+gguf_model_info = _engine_gguf.gguf_model_info
+read_gguf_metadata = _engine_gguf.read_gguf_metadata
 _template_date = _engine_naming._template_date
 apply_case_style = _engine_naming.apply_case_style
 apply_naming_template = _engine_naming.apply_naming_template
@@ -2790,9 +2793,16 @@ _LAUNCHER_OWNED_FLAGS = (
 
 _SET_LINE_RE = re.compile(r"^\s*set\s+([A-Za-z_]\w*)\s*=\s*(.*)$", re.IGNORECASE)
 _POSIX_SET_LINE_RE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_]\w*)=(.*)$")
-_PS_SET_LINE_RE = re.compile(r"^\s*\$(?:env:)?([A-Za-z_]\w*)\s*=\s*(.*)$", re.IGNORECASE)
+# A PowerShell assignment, optionally typed (``[string]$Dir = ...``) as the
+# entries of a ``param(...)`` block are.
+_PS_SET_LINE_RE = re.compile(
+    r"^\s*(?:\[[^\]]*\]\s*)*\$(?:env:)?([A-Za-z_]\w*)\s*=\s*(.*)$", re.IGNORECASE
+)
+_PARAM_LINE_RE = re.compile(r"^\s*param\s*\((.*)\)\s*$", re.IGNORECASE)
 _PERCENT_VAR_RE = re.compile(r"%([A-Za-z_]\w*)%")
 _DOLLAR_VAR_RE = re.compile(r"\$(?:env:)?\{?([A-Za-z_]\w*)\}?", re.IGNORECASE)
+# ``${VAR:-default}`` (and the ``${VAR-default}`` shorthand).
+_DOLLAR_DEFAULT_RE = re.compile(r"\$\{([A-Za-z_]\w*)(?::-|-)([^}]*)\}")
 # Tokens that may precede the executable: PowerShell's ``&`` call operator,
 # cmd's ``start``/``call``, and the usual shell wrappers.
 _LAUNCHER_CALL_PREFIXES = {"start", "call", "&", "exec", "nohup", "sudo"}
@@ -2827,18 +2837,59 @@ def _split_command(text: str) -> list[str]:
     return tokens
 
 
-def _launcher_logical_lines(text: str, backslash: bool = False) -> list[str]:
+def _strip_launcher_comment(line: str, *, hash_comment: bool, cmd_comment: bool) -> str:
+    """Drop a trailing comment, keeping ``#``/``::`` inside quoted paths.
+
+    Args:
+        line: One physical line.
+        hash_comment: ``#`` starts a comment (PowerShell, bash).
+        cmd_comment: ``::`` / ``rem `` start a comment (cmd).
+    """
+    quote: str | None = None
+    for index, ch in enumerate(line):
+        if quote:
+            if ch == quote:
+                quote = None
+            continue
+        if ch in {'"', "'"}:
+            quote = ch
+            continue
+        at_word_start = index == 0 or line[index - 1].isspace() or line[index - 1] == "&"
+        if hash_comment and ch == "#" and at_word_start:
+            return line[:index]
+        if cmd_comment and at_word_start:
+            if line[index:index + 2] == "::":
+                return line[:index]
+            if line[index:index + 4].lower() == "rem ":
+                return line[:index]
+    return line
+
+
+def _launcher_logical_lines(text: str, backslash: bool = False, *,
+                            hash_comment: bool = False,
+                            cmd_comment: bool = False) -> list[str]:
     """Join ``^`` (cmd), backtick (PowerShell) and ``\\`` (bash) continuations.
+
+    Comments are removed per physical line *before* the continuation is
+    detected, so a marker followed by ``# note`` still continues the command.
 
     Args:
         text: Script contents.
         backslash: Join lines ending in ``\\`` too. Only safe for POSIX
             scripts: a Windows path can legitimately end with a backslash.
+        hash_comment: Strip ``#`` comments (PowerShell, bash).
+        cmd_comment: Strip ``::`` / ``rem`` comments (cmd).
     """
     lines: list[str] = []
     buffer = ""
     for raw in text.splitlines():
-        line = raw.rstrip()
+        line = _strip_launcher_comment(
+            raw, hash_comment=hash_comment, cmd_comment=cmd_comment,
+        ).rstrip()
+        if buffer and not line.strip() and raw.strip():
+            # A comment-only line inside a continuation chain neither ends the
+            # command nor becomes part of it.
+            continue
         marker = ""
         if line.endswith("^") or line.endswith("`"):
             marker = line[-1]
@@ -2872,14 +2923,98 @@ def _split_inline_flags(tokens: list[str]) -> list[str]:
 
 
 def _expand_launcher_vars(token: str, variables: dict[str, str]) -> str:
-    """Substitute ``%VAR%`` and ``$VAR`` references from the script's ``set`` lines."""
+    """Substitute ``%VAR%``, ``$VAR`` and ``${VAR:-default}`` references."""
     def percent(match: re.Match[str]) -> str:
         return variables.get(match.group(1).lower(), match.group(0))
+
+    def default(match: re.Match[str]) -> str:
+        return variables.get(match.group(1).lower()) or match.group(2)
 
     def dollar(match: re.Match[str]) -> str:
         return variables.get(match.group(1).lower(), match.group(0))
 
+    token = _DOLLAR_DEFAULT_RE.sub(default, token)
     return _DOLLAR_VAR_RE.sub(dollar, _PERCENT_VAR_RE.sub(percent, token))
+
+
+def _collapse_join_path(tokens: list[str]) -> list[str]:
+    """Fold PowerShell ``Join-Path <parent> <child>`` into one path token."""
+    out: list[str] = []
+    index = 0
+    while index < len(tokens):
+        if tokens[index].lower().lstrip("(") != "join-path":
+            out.append(tokens[index])
+            index += 1
+            continue
+        index += 1
+        parts: list[str] = []
+        while index < len(tokens):
+            nxt = tokens[index]
+            if nxt.lower() in {"-path", "-childpath"}:
+                index += 1
+                continue
+            if nxt.startswith("-"):
+                if parts:
+                    break
+                index += 1
+                continue
+            parts.append(nxt.rstrip(")"))
+            index += 1
+            if len(parts) == 2:
+                break
+        if len(parts) == 2:
+            out.append(os.path.join(*parts))
+        else:
+            out.extend(parts)
+    return out
+
+
+def _resolve_launcher_value(value: str, variables: dict[str, str]) -> str:
+    """Expand one assignment value, evaluating ``Join-Path`` expressions."""
+    value = value.strip().rstrip(",").strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in {'"', "'"}:
+        value = value[1:-1]
+    expanded = _expand_launcher_vars(value, variables)
+    tokens = _split_command(expanded)
+    if tokens and tokens[0].lower().lstrip("(") == "join-path":
+        collapsed = _collapse_join_path(tokens)
+        if len(collapsed) == 1:
+            return collapsed[0]
+    return expanded
+
+
+def _read_launcher_text(path: Path) -> str | None:
+    """Read a launcher script, honouring the encoding its author's editor used.
+
+    PowerShell 5.1 writes UTF-16LE with a BOM, other editors add a UTF-8 BOM,
+    and some tools save UTF-16 without one. Reading everything as UTF-8 would
+    mangle those files so badly that no command is found.
+
+    Args:
+        path: Script file.
+
+    Returns:
+        Decoded text, or ``None`` when the file cannot be read.
+    """
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if data.startswith(b"\xef\xbb\xbf"):
+        return data.decode("utf-8-sig", errors="replace")
+    if data.startswith(b"\xff\xfe"):
+        return data[2:].decode("utf-16-le", errors="replace")
+    if data.startswith(b"\xfe\xff"):
+        return data[2:].decode("utf-16-be", errors="replace")
+    if b"\x00" in data[:200]:
+        # BOM-less UTF-16: ASCII text has a NUL in every other byte. The side
+        # with fewer NULs is the text side, which tells LE from BE.
+        sample = data[:400]
+        if len(data) % 2:
+            data = data[:-1]
+        little = sample[1::2].count(0) >= sample[0::2].count(0)
+        return data.decode("utf-16-le" if little else "utf-16-be", errors="replace")
+    return data.decode("utf-8", errors="replace")
 
 
 def _resolve_launcher_path(raw: str, base: Path) -> Path:
@@ -2972,11 +3107,60 @@ def _launcher_profile(tokens: list[str], base: Path, script: Path) -> dict[str, 
     }
 
 
+def _split_param_items(body: str) -> list[str]:
+    """Split a one-line ``param(...)`` body on top-level commas."""
+    items: list[str] = []
+    current: list[str] = []
+    depth = 0
+    quote: str | None = None
+    for ch in body:
+        if quote:
+            current.append(ch)
+            if ch == quote:
+                quote = None
+            continue
+        if ch in {'"', "'"}:
+            quote = ch
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            items.append("".join(current))
+            current = []
+            continue
+        current.append(ch)
+    items.append("".join(current))
+    return items
+
+
+def _launcher_assignments(line: str) -> list[tuple[str, str]]:
+    """Variable assignments on one line (cmd, POSIX, PowerShell, param blocks)."""
+    match = (
+        _SET_LINE_RE.match(line)
+        or _PS_SET_LINE_RE.match(line)
+        or _POSIX_SET_LINE_RE.match(line)
+    )
+    if match:
+        return [(match.group(1), match.group(2))]
+    param = _PARAM_LINE_RE.match(line)
+    if not param:
+        return []
+    assignments: list[tuple[str, str]] = []
+    for part in _split_param_items(param.group(1)):
+        item = _PS_SET_LINE_RE.match(part.strip())
+        if item:
+            assignments.append((item.group(1), item.group(2)))
+    return assignments
+
+
 def parse_llamacpp_launcher(path: str | Path) -> list[dict[str, Any]]:
     """Extract every ``llama-server`` invocation from a launcher script.
 
     Understands cmd ``^`` continuations, PowerShell backtick continuations,
-    ``set VAR=value`` indirection and quoted paths, so the flags a user already
+    ``set VAR=value`` / ``$env:VAR`` / ``${VAR:-default}`` indirection, quoted
+    paths, ``param(...)`` defaults, ``$PSScriptRoot`` with ``Join-Path``, and
+    UTF-8/UTF-16 encodings with or without a BOM, so the flags a user already
     tuned by hand (``-ngl``, ``--cpu-moe``, quantized KV cache) carry over
     instead of being retyped.
 
@@ -2987,31 +3171,36 @@ def parse_llamacpp_launcher(path: str | Path) -> list[dict[str, Any]]:
         One profile per invocation; empty when the script has no usable model.
     """
     script = Path(path).expanduser()
-    try:
-        text = script.read_text(encoding="utf-8", errors="replace")
-    except OSError:
+    text = _read_launcher_text(script)
+    if text is None:
         return []
+    suffix = script.suffix.lower()
     base = script.parent
-    variables: dict[str, str] = {"~dp0": str(base) + os.sep, "pwd": str(base)}
+    variables: dict[str, str] = {
+        "~dp0": str(base) + os.sep,
+        "pwd": str(base),
+        "psscriptroot": str(base),
+        "scriptroot": str(base),
+    }
     profiles: list[dict[str, Any]] = []
-    for line in _launcher_logical_lines(text, backslash=script.suffix.lower() == ".sh"):
+    for line in _launcher_logical_lines(
+        text,
+        backslash=suffix == ".sh",
+        hash_comment=suffix in {".ps1", ".sh"},
+        cmd_comment=suffix in {".bat", ".cmd"},
+    ):
         stripped = line.strip()
         if not stripped or stripped.startswith(("::", "rem ", "#")):
             continue
-        assigned = (
-            _SET_LINE_RE.match(stripped)
-            or _PS_SET_LINE_RE.match(stripped)
-            or _POSIX_SET_LINE_RE.match(stripped)
-        )
-        if assigned:
-            value = assigned.group(2).strip()
-            if len(value) >= 2 and value[0] == value[-1] and value[0] in {'"', "'"}:
-                value = value[1:-1]
-            variables[assigned.group(1).lower()] = value
+        assignments = _launcher_assignments(stripped)
+        if assignments:
+            for name, value in assignments:
+                variables[name.lower()] = _resolve_launcher_value(value, variables)
             continue
-        if "llama-server" not in stripped.lower():
-            continue
-        tokens = [_expand_launcher_vars(t, variables) for t in _split_command(stripped)]
+        tokens = _collapse_join_path([
+            _expand_launcher_vars(token, variables)
+            for token in _split_command(stripped)
+        ])
         start = next(
             (i for i, t in enumerate(tokens) if _launcher_basename(t) in {"llama-server", "llama-server.exe"}),
             None,
@@ -3153,7 +3342,10 @@ def discover_llamacpp_launchers(extra_dirs: list[str | Path] | None = None) -> l
         profile["name"] = f"{profile['name']} ({mode}{ctx_label})"
     for profile in profiles:
         profile["fit"] = estimate_model_fit(
-            profile["model_path"], profile.get("mmproj_path"), profile.get("ctx")
+            profile["model_path"],
+            profile.get("mmproj_path"),
+            profile.get("ctx"),
+            profile.get("extra_args"),
         )
     return profiles
 
@@ -3220,7 +3412,10 @@ def find_local_models(extra_dirs: list[str | Path] | None = None) -> list[dict[s
     for model in models:
         if "fit" not in model:
             model["fit"] = estimate_model_fit(
-                model["model_path"], model.get("mmproj_path"), model.get("ctx")
+                model["model_path"],
+                model.get("mmproj_path"),
+                model.get("ctx"),
+                model.get("extra_args"),
             )
     return models
 
@@ -3353,18 +3548,115 @@ def _speed_hint(level: str, weights_mb: float) -> str:
     return f"~{minutes:g} min per asset"
 
 
+# Bytes per KV-cache element for the cache types llama.cpp accepts.
+_KV_CACHE_TYPE_BYTES: dict[str, float] = {
+    "f32": 4.0, "f16": 2.0, "bf16": 2.0, "q8_0": 1.0, "q4_0": 0.5,
+}
+_KV_CACHE_K_FLAGS = {"-ctk", "--cache-type-k"}
+_KV_CACHE_V_FLAGS = {"-ctv", "--cache-type-v"}
+
+
+def _kv_element_bytes(extra_args: str | None, flags: set[str]) -> float:
+    """Bytes per KV element from ``-ctk`` / ``-ctv`` (f16 when unset or unknown)."""
+    tokens = _split_command(extra_args or "")
+    for index, token in enumerate(tokens):
+        head, sep, tail = token.partition("=")
+        if head.lower() not in flags:
+            continue
+        value = tail if sep else (tokens[index + 1] if index + 1 < len(tokens) else "")
+        return _KV_CACHE_TYPE_BYTES.get(value.strip().lower(), 2.0)
+    return 2.0
+
+
+def _heuristic_kv_mb(ctx_tokens: int) -> float:
+    """The size-only KV guess used when the GGUF header cannot be read.
+
+    ~150 MB of KV cache per 8K tokens is a middle ground across model sizes
+    and quantized cache flags; it only has to be the right order of magnitude.
+    """
+    return max(128.0, (ctx_tokens / 8192.0) * 150.0)
+
+
+def _layer_kv_heads(head_count_kv: Any, layer: int, head_count: int) -> int:
+    """KV heads for one layer, from a scalar or a per-layer array."""
+    if isinstance(head_count_kv, list) and head_count_kv:
+        value = head_count_kv[layer] if layer < len(head_count_kv) else head_count_kv[-1]
+        try:
+            return max(int(value), 0)
+        except (TypeError, ValueError):
+            return 0
+    try:
+        value = int(head_count_kv or 0)
+    except (TypeError, ValueError):
+        value = 0
+    return value if value > 0 else head_count
+
+
+def _metadata_kv_mb(info: dict[str, Any], ctx_tokens: int,
+                    k_bytes: float, v_bytes: float) -> float | None:
+    """KV-cache MiB from the model's own shapes, or None when metadata is incomplete."""
+    layers = int(info.get("block_count") or 0)
+    head_count = int(info.get("head_count") or 0)
+    key_length = int(info.get("key_length") or 0)
+    value_length = int(info.get("value_length") or 0)
+    if not layers or not key_length or not value_length:
+        return None
+    head_count_kv = info.get("head_count_kv")
+    interval = int(info.get("full_attention_interval") or 0)
+    # Hybrid stacks (SSM/linear attention plus periodic full attention) keep a
+    # KV cache only on the full-attention layers; the others hold a
+    # constant-size recurrent state instead.
+    positions = [
+        layer for layer in range(layers)
+        if interval <= 1 or (layer + 1) % interval == 0
+    ] or list(range(layers))
+    per_token = 0.0
+    for position, layer in enumerate(positions):
+        full_length_array = isinstance(head_count_kv, list) and len(head_count_kv) == layers
+        kv_heads = _layer_kv_heads(head_count_kv, layer if full_length_array else position,
+                                  head_count)
+        per_token += kv_heads * key_length * k_bytes
+        per_token += kv_heads * value_length * v_bytes
+    if per_token <= 0:
+        return None
+    return per_token * ctx_tokens / (1024 * 1024)
+
+
+def _fit_architecture_note(info: dict[str, Any]) -> str:
+    """Name the architecture, and explain MoE sparsity when the model has it."""
+    arch = str(info.get("architecture") or "")
+    if not arch:
+        return ""
+    note = f" Architecture: {arch}."
+    try:
+        experts = int(info.get("expert_count") or 0)
+        used = int(info.get("expert_used_count") or 0)
+    except (TypeError, ValueError):
+        return note
+    if experts > 0 and 0 < used < experts:
+        note += (
+            f" It runs only {used} of {experts} experts per token, so it is "
+            "faster than a dense model of this size."
+        )
+    return note
+
+
 def estimate_model_fit(gguf_path: str | Path, mmproj_path: str | Path | None = None,
-                       ctx: int | None = None) -> dict[str, Any]:
+                       ctx: int | None = None,
+                       extra_args: str | None = None) -> dict[str, Any]:
     """Judge, before loading, whether a model is likely to run well here.
 
     Deliberately coarse: file size plus a context-proportional KV-cache
-    allowance, compared against VRAM and RAM. It cannot know layer counts or
-    quantized-cache flags, so the result is advisory guidance, not a promise.
+    allowance, compared against VRAM and RAM. When the GGUF header can be
+    read, the KV cache comes from the model's own layer/head/embedding
+    metadata (honouring ``-ctk`` / ``-ctv`` cache types) instead of a flat
+    per-context guess. The result is advisory guidance, not a promise.
 
     Args:
         gguf_path: Model file.
         mmproj_path: Optional vision projector.
         ctx: Context size; defaults to the configured ``model.num_ctx``.
+        extra_args: Extra ``llama-server`` flags, read for ``-ctk`` / ``-ctv``.
 
     Returns:
         ``level`` (``gpu`` / ``mixed`` / ``cpu`` / ``too_large`` / ``unknown``),
@@ -3385,10 +3677,17 @@ def estimate_model_fit(gguf_path: str | Path, mmproj_path: str | Path | None = N
         ctx_tokens = int(ctx or MODEL_NUM_CTX)
     except (TypeError, ValueError):
         ctx_tokens = 8192
-    # ~150 MB of KV cache per 8K tokens is a middle ground across model sizes
-    # and quantized cache flags; it only has to be the right order of magnitude.
-    kv_mb = max(128.0, (ctx_tokens / 8192.0) * 150.0)
+    model_info = gguf_model_info(gguf_path)
+    kv_mb = _metadata_kv_mb(
+        model_info,
+        ctx_tokens,
+        _kv_element_bytes(extra_args, _KV_CACHE_K_FLAGS),
+        _kv_element_bytes(extra_args, _KV_CACHE_V_FLAGS),
+    )
+    if kv_mb is None:
+        kv_mb = _heuristic_kv_mb(ctx_tokens)
     required_mb = weights_mb + kv_mb
+    arch_note = _fit_architecture_note(model_info)
 
     hw = hardware_info()
     vram_mb = int(hw.get("vram_total_mb") or 0)
@@ -3401,25 +3700,26 @@ def estimate_model_fit(gguf_path: str | Path, mmproj_path: str | Path | None = N
         level = "cpu"
         message = (
             f"No NVIDIA GPU detected, so this model ({_gigabytes(weights_mb)}) runs on the "
-            "CPU. It will work but be much slower."
+            f"CPU. It will work but be much slower.{arch_note}"
         )
     elif required_mb <= vram_mb * 0.85:
         level = "gpu"
         message = (
             f"Fits in {gpu_name or 'the GPU'} ({_gigabytes(vram_mb)} VRAM) with room for "
-            "the context window."
+            f"the context window.{arch_note}"
         )
     elif weights_mb <= vram_mb + ram_mb * 0.55:
         level = "mixed"
         message = (
             f"Larger than {_gigabytes(vram_mb)} of VRAM, so it will use GPU + system RAM "
-            f"({_gigabytes(weights_mb)} of weights). Expect slower answers."
+            f"({_gigabytes(weights_mb)} of weights). Expect slower answers.{arch_note}"
         )
     else:
         level = "too_large"
         message = (
             f"{_gigabytes(weights_mb)} of weights exceeds this machine's VRAM + RAM "
             f"({_gigabytes(vram_mb + ram_mb * 0.55)} usable). Loading will likely fail."
+            f"{arch_note}"
         )
     return {
         "level": level,

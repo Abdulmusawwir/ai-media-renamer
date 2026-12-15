@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import struct
 from pathlib import Path
 
 import pytest
@@ -521,6 +522,88 @@ def test_parse_launcher_reads_bash_scripts(tmp_path):
     assert "--port" not in profile["extra_args"]
 
 
+def test_parse_launcher_reads_utf16le_powershell(tmp_path):
+    # PowerShell 5.1 writes .ps1 as UTF-16LE with a BOM; reading it as UTF-8
+    # would leave NUL bytes between every character and find no command.
+    model = _file(tmp_path / "models" / "m.gguf")
+    _file(tmp_path / "bin" / "llama-server.exe")
+    text = (
+        "& .\\bin\\llama-server.exe `\n"
+        '  -m ".\\models\\m.gguf" ` # the model\n'
+        "  -c 4096\n"
+    )
+    script = tmp_path / "utf16.ps1"
+    script.write_bytes(b"\xff\xfe" + text.encode("utf-16-le"))
+
+    profile = engine.parse_llamacpp_launcher(script)[0]
+
+    assert profile["model_path"] == str(model)
+    assert profile["ctx"] == 4096
+
+
+def test_parse_launcher_reads_utf8_bom_bash(tmp_path):
+    model = _file(tmp_path / "models" / "m.gguf")
+    _file(tmp_path / "bin" / "llama-server.exe")
+    text = (
+        "#!/usr/bin/env bash\n"
+        "set -euo pipefail\n"
+        "./bin/llama-server.exe \\\n"
+        '  -m "./models/m.gguf" \\\n'
+        "  -c 2048\n"
+    )
+    script = tmp_path / "bom.sh"
+    script.write_bytes(b"\xef\xbb\xbf" + text.encode("utf-8"))
+
+    profile = engine.parse_llamacpp_launcher(script)[0]
+
+    assert profile["model_path"] == str(model)
+    assert profile["ctx"] == 2048
+
+
+def test_parse_launcher_resolves_psscriptroot_and_join_path(tmp_path):
+    model = _file(tmp_path / "gguf files" / "Qwen3 8B.gguf")
+    _file(tmp_path / "bin" / "llama-server.exe")
+    script = tmp_path / "join.ps1"
+    script.write_text(
+        "param(\n"
+        "    [int]$Ctx = 16384\n"
+        ")\n"
+        "$server = Join-Path $PSScriptRoot 'bin\\llama-server.exe'\n"
+        "$modelDir = Join-Path $PSScriptRoot 'gguf files'\n"
+        "& $server `\n"
+        '  --model "$modelDir\\Qwen3 8B.gguf" `\n'
+        "  --ctx-size $Ctx\n",
+        encoding="utf-8",
+    )
+
+    profile = engine.parse_llamacpp_launcher(script)[0]
+
+    assert profile["model_path"] == str(model)
+    assert profile["server_exe"] == str(tmp_path / "bin" / "llama-server.exe")
+    assert profile["ctx"] == 16384
+
+
+def test_parse_launcher_expands_bash_default_values(tmp_path):
+    model = _file(tmp_path / "gguf files" / "qwen3-8b.gguf")
+    _file(tmp_path / "bin" / "llama-server.exe")
+    script = tmp_path / "defaults.sh"
+    script.write_text(
+        "#!/usr/bin/env bash\n"
+        "set -e\n"
+        'MODEL_DIR="${MODEL_DIR:-gguf files}"\n'
+        'CTX="${CTX:-4096}"\n'
+        "./bin/llama-server.exe \\\n"
+        '  -m "$MODEL_DIR/qwen3-8b.gguf" \\\n'
+        '  -c "$CTX"\n',
+        encoding="utf-8",
+    )
+
+    profile = engine.parse_llamacpp_launcher(script)[0]
+
+    assert profile["model_path"] == str(model)
+    assert profile["ctx"] == 4096
+
+
 def test_parse_launcher_accepts_inline_flag_values(tmp_path):
     model = _file(tmp_path / "m.gguf")
     mmproj = _file(tmp_path / "mm.gguf")
@@ -613,6 +696,135 @@ def test_find_local_models_does_not_repeat_the_saved_model(monkeypatch, tmp_path
 # ---------------------------------------------------------------------------
 # Fit estimate
 # ---------------------------------------------------------------------------
+
+
+def _gguf_string(value: str) -> bytes:
+    raw = value.encode("utf-8")
+    return struct.pack("<Q", len(raw)) + raw
+
+
+def _write_gguf(path: Path, metadata: dict) -> Path:
+    """Write a GGUF header carrying only metadata (no tensors), for fit tests."""
+    def _value(value) -> bytes:
+        if isinstance(value, bool):
+            return struct.pack("<I?", 7, value)
+        if isinstance(value, int):
+            if 0 <= value < 2**32:
+                return struct.pack("<II", 4, value)
+            return struct.pack("<IQ", 10, value)
+        if isinstance(value, float):
+            return struct.pack("<If", 6, value)
+        if isinstance(value, str):
+            return struct.pack("<I", 8) + _gguf_string(value)
+        if isinstance(value, list):
+            body = b"".join(struct.pack("<I", int(item)) for item in value)
+            return struct.pack("<IIQ", 9, 4, len(value)) + body
+        raise TypeError(value)
+
+    payload = [
+        b"GGUF", struct.pack("<IQQ", 3, 0, len(metadata)),
+    ]
+    for key, value in metadata.items():
+        payload += [_gguf_string(key), _value(value)]
+    path.write_bytes(b"".join(payload))
+    return path
+
+
+# 4 layers x (2 KV heads x 128 key + 2 KV heads x 128 value) x 2 bytes (f16)
+# = 4096 bytes per token.
+_GGUF_METADATA = {
+    "general.architecture": "testarch",
+    "testarch.block_count": 4,
+    "testarch.attention.head_count": 8,
+    "testarch.attention.head_count_kv": 2,
+    "testarch.attention.key_length": 128,
+    "testarch.attention.value_length": 128,
+    "testarch.embedding_length": 1024,
+}
+
+
+def _fit_hardware(monkeypatch):
+    monkeypatch.setattr(engine, "hardware_info", lambda refresh=False: {
+        "gpus": [{"name": "Test GPU", "vram_mb": 16384}],
+        "vram_total_mb": 16384, "ram_mb": 32768,
+    })
+
+
+def test_fit_reads_kv_cache_from_gguf_metadata(monkeypatch, tmp_path):
+    _fit_hardware(monkeypatch)
+    model = _write_gguf(tmp_path / "m.gguf", _GGUF_METADATA)
+
+    fit = engine.estimate_model_fit(model, ctx=8192)
+
+    assert fit["kv_mb"] == 32.0
+    assert "testarch" in fit["message"]
+    assert engine.read_gguf_metadata(model)["general.architecture"] == "testarch"
+    # 4096 bytes/token x 16384 tokens = 64 MiB: the estimate scales with ctx.
+    assert engine.estimate_model_fit(model, ctx=16384)["kv_mb"] == 64.0
+
+
+def test_fit_honours_quantized_kv_cache_flags(monkeypatch, tmp_path):
+    _fit_hardware(monkeypatch)
+    model = _write_gguf(tmp_path / "m.gguf", _GGUF_METADATA)
+
+    q8 = engine.estimate_model_fit(model, ctx=8192, extra_args="-ngl 99 -ctk q8_0 -ctv q8_0")
+    inline = engine.estimate_model_fit(
+        model, ctx=8192, extra_args="--cache-type-k=q8_0 --cache-type-v=q8_0",
+    )
+
+    assert q8["kv_mb"] == 16.0  # one byte per element instead of two
+    assert inline["kv_mb"] == 16.0
+
+
+def test_fit_reads_per_layer_kv_heads(monkeypatch, tmp_path):
+    _fit_hardware(monkeypatch)
+    model = _write_gguf(tmp_path / "m.gguf", {
+        **_GGUF_METADATA,
+        "testarch.attention.head_count_kv": [2, 2, 4, 4],
+    })
+
+    # (2 + 2 + 4 + 4) heads x (128 key + 128 value) x 2 bytes x 8192 tokens.
+    assert engine.estimate_model_fit(model, ctx=8192)["kv_mb"] == 48.0
+
+
+def test_fit_counts_only_full_attention_layers_in_hybrid_models(monkeypatch, tmp_path):
+    _fit_hardware(monkeypatch)
+    model = _write_gguf(tmp_path / "m.gguf", {
+        **_GGUF_METADATA,
+        "testarch.full_attention_interval": 4,
+    })
+
+    # One of four layers keeps a KV cache: 4096 / 4 = 1024 bytes per token.
+    assert engine.estimate_model_fit(model, ctx=8192)["kv_mb"] == 8.0
+
+
+def test_fit_falls_back_to_size_heuristic_without_a_header(monkeypatch, tmp_path):
+    _fit_hardware(monkeypatch)
+    garbage = _file(tmp_path / "garbage.gguf", b"not a gguf header at all")
+    truncated = tmp_path / "truncated.gguf"
+    truncated.write_bytes(b"GGUF" + struct.pack("<I", 3) + b"\x00\x00")
+
+    assert engine.estimate_model_fit(garbage, ctx=8192)["kv_mb"] == 150.0
+    assert engine.estimate_model_fit(truncated, ctx=8192)["kv_mb"] == 150.0
+    # Below 8K the heuristic keeps its old 128 MB floor.
+    assert engine.estimate_model_fit(garbage, ctx=4096)["kv_mb"] == 128.0
+
+
+def test_fit_message_explains_moe_sparsity(monkeypatch, tmp_path):
+    _fit_hardware(monkeypatch)
+    dense = _write_gguf(tmp_path / "dense.gguf", _GGUF_METADATA)
+    moe = _write_gguf(tmp_path / "moe.gguf", {
+        **_GGUF_METADATA,
+        "testarch.expert_count": 8,
+        "testarch.expert_used_count": 2,
+    })
+
+    dense_message = engine.estimate_model_fit(dense, ctx=8192)["message"]
+    moe_message = engine.estimate_model_fit(moe, ctx=8192)["message"]
+
+    assert "testarch" in dense_message
+    assert "expert" not in dense_message.lower()
+    assert "8 experts" in moe_message and "2" in moe_message
 
 
 def test_estimate_model_fit_levels(monkeypatch, tmp_path):
