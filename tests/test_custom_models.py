@@ -270,6 +270,77 @@ def test_activate_route_requires_a_model_or_profile():
     assert exc.value.status_code == 400
 
 
+def _fake_launcher_profile(**overrides):
+    profile = {
+        "id": "profile-1",
+        "name": "qwen",
+        "alias": "qwen",
+        "source": r"C:\scripts\run_qwen.bat",
+        "source_name": "run_qwen.bat",
+        "model_path": r"C:\models\qwen.gguf",
+        "mmproj_path": None,
+        "ctx": 32768,
+        "extra_args": "",
+        "server_exe": "",
+        "vision": False,
+        "available": True,
+        "warnings": [],
+    }
+    profile.update(overrides)
+    return profile
+
+
+def test_resolve_profile_keeps_the_launcher_vision_by_default(monkeypatch):
+    monkeypatch.setattr(engine, "discover_llamacpp_launchers", lambda extra=None: [
+        _fake_launcher_profile(vision=True),
+    ])
+
+    resolved = models_route._resolve_profile(ModelActivateRequest(profile_id="profile-1"))
+
+    assert resolved["vision"] is True
+
+
+def test_resolve_profile_applies_an_explicit_vision_override(monkeypatch):
+    monkeypatch.setattr(engine, "discover_llamacpp_launchers", lambda extra=None: [
+        _fake_launcher_profile(vision=False),
+    ])
+
+    resolved = models_route._resolve_profile(
+        ModelActivateRequest(profile_id="profile-1", vision=True)
+    )
+
+    assert resolved["vision"] is True
+
+
+def test_activation_passes_the_vision_override_to_configure(monkeypatch):
+    monkeypatch.setattr(engine, "discover_llamacpp_launchers", lambda extra=None: [
+        _fake_launcher_profile(vision=False),
+    ])
+    monkeypatch.setattr(engine, "find_llamacpp_server", lambda: {
+        "found": False, "path": "", "source": "",
+    })
+    monkeypatch.setattr(engine, "config", {"model": {"llamacpp": {}}})
+    monkeypatch.setattr(engine, "save_config", lambda: None)
+    monkeypatch.setattr(engine, "reload_config", lambda: None)
+    monkeypatch.setattr(engine, "restart_llamacpp_server", lambda timeout=90: {
+        "ok": True, "restarted": True, "foreign": False,
+        "message": "Model loaded.", "log_tail": "",
+    })
+    seen: list[bool | None] = []
+
+    def _configure(*_args, **kwargs):
+        seen.append(kwargs.get("vision"))
+        return {}
+
+    monkeypatch.setattr(engine, "configure_llamacpp_custom", _configure)
+
+    models_route._run_activation(ModelActivateRequest(profile_id="profile-1", vision=True))
+    models_route._run_activation(ModelActivateRequest(profile_id="profile-1"))
+
+    # Explicit override first, then the profile's own value when it is None.
+    assert seen == [True, False]
+
+
 def test_http_activate_returns_at_once_and_status_polls_to_done(monkeypatch, tmp_path):
     import threading
     import time

@@ -74,6 +74,33 @@ vi.mock("../hooks/api", () => ({
           vision: false,
           available: true,
           warnings: [],
+          fit: {
+            level: "gpu",
+            message: "Small profile fits in VRAM",
+            speed: "",
+          },
+        },
+        {
+          // Same GGUF as p1, different context and vision mode, different case
+          // in the path: still one group on Windows.
+          id: "p3",
+          name: "Qwen launcher (vision, 32K)",
+          alias: "qwen",
+          source: "C:\\scripts\\qwen-vision.ps1",
+          source_name: "qwen-vision.ps1",
+          model_path: "c:\\MODELS\\Qwen.GGUF",
+          mmproj_path: "C:\\models\\mmproj.gguf",
+          ctx: 32768,
+          extra_args: "-ngl 99",
+          server_exe: "C:\\llama\\llama-server.exe",
+          vision: true,
+          available: true,
+          warnings: [],
+          fit: {
+            level: "mixed",
+            message: "Bigger context needs shared memory",
+            speed: "~90 s per asset",
+          },
         },
         {
           id: "p2",
@@ -158,11 +185,55 @@ describe("Models local AI", () => {
     expect(screen.getByText("~15 s per asset")).toBeTruthy();
   });
 
-  it("activates a launcher profile with only its id", async () => {
+  it("groups profiles of one model into one row with a variant selector", () => {
     renderPage();
-    fireEvent.click(screen.getByRole("button", { name: "Use Qwen launcher" }));
+    // Two profiles point at the same GGUF: one row, one selector, two variants.
+    expect(screen.getByText("qwen")).toBeTruthy();
+    expect(
+      screen.getByRole("combobox", { name: "Variant for qwen" })
+    ).toBeTruthy();
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+    expect(screen.getByRole("option", { name: "8K · qwen.bat" })).toBeTruthy();
+    expect(
+      screen.getByRole("option", { name: "32K · vision · qwen-vision.ps1" })
+    ).toBeTruthy();
+  });
+
+  it("activates the selected variant with only its id", async () => {
+    renderPage();
+    expect(screen.getByText("8K context")).toBeTruthy();
+    expect(screen.getByText("Small profile fits in VRAM")).toBeTruthy();
+
+    fireEvent.change(
+      screen.getByRole("combobox", { name: "Variant for qwen" }),
+      { target: { value: "p3" } }
+    );
+
+    expect(screen.getByText("32K context")).toBeTruthy();
+    expect(screen.getByText("Bigger context needs shared memory")).toBeTruthy();
+    expect(screen.queryByText("Small profile fits in VRAM")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Use qwen" }));
     await waitFor(() => {
-      expect(activateMutate).toHaveBeenCalledWith({ profile_id: "p1" });
+      expect(activateMutate).toHaveBeenCalledWith({ profile_id: "p3" });
+    });
+  });
+
+  it("sends a vision override only after the checkbox changes", async () => {
+    renderPage();
+    const checkbox = screen.getByRole("checkbox", {
+      name: "Reads images (vision)",
+    });
+    expect((checkbox as HTMLInputElement).checked).toBe(false);
+
+    fireEvent.click(checkbox);
+    fireEvent.click(screen.getByRole("button", { name: "Use qwen" }));
+
+    await waitFor(() => {
+      expect(activateMutate).toHaveBeenCalledWith({
+        profile_id: "p1",
+        vision: true,
+      });
     });
   });
 
@@ -205,8 +276,11 @@ describe("Models local AI", () => {
 
   it("hides launcher profiles that are not available", () => {
     renderPage();
-    expect(screen.getByText("Qwen launcher")).toBeTruthy();
+    expect(
+      screen.getByRole("combobox", { name: "Variant for qwen" })
+    ).toBeTruthy();
     expect(screen.queryByText("Broken launcher")).toBeNull();
+    expect(screen.queryByText(/broken\.ps1/)).toBeNull();
   });
 
   it("shows the activation message and log tail on failure", async () => {

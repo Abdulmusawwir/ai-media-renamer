@@ -18,6 +18,7 @@ import {
   ApiError,
   getModelDownloadStatus,
   type ActivateModelPayload,
+  type LauncherProfile,
   type LocalModelServer,
   type ModelDownloadStatus,
   type ModelFit,
@@ -157,6 +158,47 @@ function FitBadge({ fit }: { fit: ModelFit | null }) {
   );
 }
 
+interface LauncherProfileGroup {
+  key: string;
+  label: string;
+  profiles: LauncherProfile[];
+}
+
+/**
+ * One row per model file: the same GGUF often appears in several launcher
+ * scripts (a 64K coding mode, a 32K vision mode...). Windows paths are
+ * case-insensitive, so group on the lower-cased path.
+ */
+function groupLauncherProfiles(profiles: LauncherProfile[]): LauncherProfileGroup[] {
+  const groups: LauncherProfileGroup[] = [];
+  const byPath = new Map<string, LauncherProfileGroup>();
+  for (const profile of profiles) {
+    const key = (profile.model_path || profile.id).toLowerCase();
+    let group = byPath.get(key);
+    if (!group) {
+      group = {
+        key,
+        label: profile.alias || profile.name || profile.model_path,
+        profiles: [],
+      };
+      byPath.set(key, group);
+      groups.push(group);
+    }
+    group.profiles.push(profile);
+  }
+  return groups;
+}
+
+/** Label a variant by what actually differs: context, vision, source script. */
+function variantLabel(profile: LauncherProfile): string {
+  const parts = [
+    profile.ctx ? `${Math.round(profile.ctx / 1024)}K` : "default context",
+  ];
+  if (profile.vision) parts.push("vision");
+  if (profile.source_name) parts.push(profile.source_name);
+  return parts.join(" · ");
+}
+
 function LocalAISection() {
   const toast = useToast();
   const installed = useInstalledModels();
@@ -169,11 +211,14 @@ function LocalAISection() {
   const running = status.data?.state === "running";
   const busy = activate.isPending || running;
   const availableProfiles = (data?.profiles ?? []).filter((p) => p.available);
+  const profileGroups = groupLauncherProfiles(availableProfiles);
   const hasChoices =
     availableProfiles.length > 0 || (data?.models.length ?? 0) > 0;
 
   const [form, setForm] = useState<LocalModelForm>(EMPTY_FORM);
   const [formVision, setFormVision] = useState(false);
+  const [variantChoice, setVariantChoice] = useState<Record<string, string>>({});
+  const [visionOverrides, setVisionOverrides] = useState<Record<string, boolean>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [activateError, setActivateError] = useState<{
     message: string;
@@ -424,46 +469,107 @@ function LocalAISection() {
               </div>
             </div>
 
-            {availableProfiles.map((p) => (
-              <div
-                key={p.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-bg px-2 py-1.5"
-              >
-                <div className="min-w-0 space-y-0.5">
-                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                    <span className="font-semibold">{p.name}</span>
-                    <span className="text-text-dim" title={p.source}>
-                      {p.source_name}
-                    </span>
-                    {p.vision && <VisionBadge />}
-                  </div>
-                  <div className="text-[11px] text-text-dim">
-                    {p.ctx
-                      ? `${Math.round(p.ctx / 1024)}K context`
-                      : "default context"}
-                  </div>
-                  {p.warnings.map((warning) => (
-                    <div key={warning} className="text-[11px] text-warn">
-                      {warning}
-                    </div>
-                  ))}
-                  <div className="mt-1">
-                    <FitBadge fit={p.fit} />
-                  </div>
-                </div>
-                <SmallButton
-                  type="button"
-                  variant="primary"
-                  aria-label={`Use ${p.name}`}
-                  onClick={() => {
-                    void runActivate({ profile_id: p.id });
-                  }}
-                  disabled={busy}
+            {profileGroups.map((group) => {
+              const selected =
+                group.profiles.find((p) => p.id === variantChoice[group.key]) ??
+                group.profiles[0];
+              const hasVisionOverride = selected.id in visionOverrides;
+              const vision = hasVisionOverride
+                ? visionOverrides[selected.id]
+                : selected.vision;
+              const setVision = (checked: boolean) =>
+                setVisionOverrides((prev) => {
+                  const next = { ...prev };
+                  // Only carry a real change: the default stays implicit.
+                  if (checked === selected.vision) delete next[selected.id];
+                  else next[selected.id] = checked;
+                  return next;
+                });
+              return (
+                <div
+                  key={group.key}
+                  className="flex flex-wrap items-start justify-between gap-2 rounded-md border border-border bg-bg px-2 py-1.5"
                 >
-                  Use
-                </SmallButton>
-              </div>
-            ))}
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                      <span className="font-semibold" title={selected.model_path}>
+                        {group.label}
+                      </span>
+                      {selected.vision && <VisionBadge />}
+                    </div>
+                    {group.profiles.length > 1 ? (
+                      <select
+                        aria-label={`Variant for ${group.label}`}
+                        title={selected.source}
+                        className="max-w-full rounded-md border border-border bg-bg px-1.5 py-1 text-xs text-text"
+                        value={selected.id}
+                        onChange={(e) =>
+                          setVariantChoice((prev) => ({
+                            ...prev,
+                            [group.key]: e.target.value,
+                          }))
+                        }
+                        disabled={busy}
+                      >
+                        {group.profiles.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {variantLabel(p)}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <div
+                        className="text-[11px] text-text-dim"
+                        title={selected.source}
+                      >
+                        {selected.source_name}
+                      </div>
+                    )}
+                    <div className="text-[11px] text-text-dim">
+                      {selected.ctx
+                        ? `${Math.round(selected.ctx / 1024)}K context`
+                        : "default context"}
+                    </div>
+                    <label className="flex items-center gap-1.5 text-xs">
+                      <input
+                        type="checkbox"
+                        checked={vision}
+                        onChange={(e) => setVision(e.target.checked)}
+                        disabled={busy}
+                      />
+                      <span className="text-text-dim">Reads images (vision)</span>
+                    </label>
+                    <div className="text-[10px] text-text-dim">
+                      Only tick this when the model really reads images - analysis
+                      fails otherwise with a clear message.
+                    </div>
+                    {selected.warnings.map((warning) => (
+                      <div key={warning} className="text-[11px] text-warn">
+                        {warning}
+                      </div>
+                    ))}
+                    <div className="mt-1">
+                      <FitBadge fit={selected.fit} />
+                    </div>
+                  </div>
+                  <SmallButton
+                    type="button"
+                    variant="primary"
+                    aria-label={`Use ${group.label}`}
+                    onClick={() => {
+                      const payload: ActivateModelPayload = {
+                        profile_id: selected.id,
+                      };
+                      if (hasVisionOverride) payload.vision = vision;
+                      void runActivate(payload);
+                    }}
+                    disabled={busy}
+                  >
+                    Use
+                  </SmallButton>
+                </div>
+              );
+            })}
 
             {data.models.length > 0 && (
               <div>

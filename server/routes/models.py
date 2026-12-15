@@ -154,7 +154,9 @@ def _resolve_profile(req: ModelActivateRequest) -> dict[str, Any]:
             "ctx": profile["ctx"],
             "extra_args": profile["extra_args"],
             "server_exe": profile["server_exe"] or req.server_exe,
-            "vision": req.vision,
+            # An explicit request wins; otherwise keep what the launcher says
+            # (a model can be multimodal without a separate mmproj file).
+            "vision": req.vision if req.vision is not None else bool(profile.get("vision")),
         }
     raise HTTPException(status_code=400, detail="That launcher profile no longer exists.")
 
