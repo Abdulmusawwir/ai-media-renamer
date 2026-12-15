@@ -11,6 +11,17 @@ import { formatUpdateError } from "../desktop/updateErrors";
 import { Tooltip } from "../components/Tooltip";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { InlineError } from "../ui/InlineError";
+import { SmallButton } from "../ui/SmallButton";
+
+/** A model-folder setting may be a list or a ;-separated string. */
+function folderList(value: unknown): string[] {
+  const parts = Array.isArray(value)
+    ? value
+    : typeof value === "string"
+      ? value.split(";")
+      : [];
+  return parts.map((part) => String(part).trim()).filter(Boolean);
+}
 
 /**
  * Settings is rendered without a router in unit tests, where useNavigate
@@ -46,6 +57,11 @@ export default function Settings() {
   const [text, setText] = useState<string>("");
   const [dirty, setDirty] = useState(false);
   const [closeToTray, setCloseToTray] = useState<boolean>(true);
+  const [scanDirs, setScanDirs] = useState<string[]>([]);
+  const [newFolder, setNewFolder] = useState("");
+  const [foldersDirty, setFoldersDirty] = useState(false);
+  const [foldersError, setFoldersError] = useState("");
+  const [seededDirsKey, setSeededDirsKey] = useState("");
   const pendingUpdateCheck = useStore((s) => s.pendingUpdateCheck);
   const setPendingUpdateCheck = useStore((s) => s.setPendingUpdateCheck);
 
@@ -237,6 +253,54 @@ export default function Settings() {
       )
     : [];
 
+  const llamacpp = ((config?.model as Json | undefined)?.llamacpp as Json | undefined) ?? {};
+  const modelDir = String(llamacpp.model_dir ?? "").trim();
+  const configuredDirs = folderList(llamacpp.scan_dirs);
+  const dirsKey = configuredDirs.join("\n");
+  if (!foldersDirty && dirsKey !== seededDirsKey) {
+    setScanDirs(configuredDirs);
+    setSeededDirsKey(dirsKey);
+  }
+
+  const addFolder = (folder?: string) => {
+    const value = (folder ?? newFolder).trim();
+    if (!value) return;
+    setScanDirs((prev) =>
+      prev.some((dir) => dir.toLowerCase() === value.toLowerCase()) ? prev : [...prev, value]
+    );
+    setNewFolder("");
+    setFoldersDirty(true);
+    setFoldersError("");
+  };
+
+  const removeFolder = (folder: string) => {
+    setScanDirs((prev) => prev.filter((dir) => dir !== folder));
+    setFoldersDirty(true);
+    setFoldersError("");
+  };
+
+  const pickModelFolder = async () => {
+    try {
+      const picked = await desktop.pickFolder();
+      if (picked) addFolder(picked);
+    } catch (err) {
+      toast.error(`Could not open the folder picker: ${String(err)}`);
+    }
+  };
+
+  const saveFolders = async () => {
+    setFoldersError("");
+    try {
+      const res = await put.mutateAsync({ model: { llamacpp: { scan_dirs: scanDirs } } });
+      setConfig(res);
+      setFoldersDirty(false);
+      toast.success("Model folders saved.");
+    } catch (err) {
+      setFoldersError(err instanceof Error ? err.message : String(err));
+      toast.error("Could not save model folders.");
+    }
+  };
+
   return (
     <div className="space-y-4">
       <div>
@@ -412,6 +476,96 @@ export default function Settings() {
             )}
           </div>
           <ManageModelsLink />
+        </div>
+      </div>
+
+      <div className="ui-surface">
+        <div className="mb-3 flex items-center gap-2 text-xs font-medium text-text-dim">
+          <FolderOpen size={14} /> Local model folders
+        </div>
+        <div className="space-y-3">
+          <div>
+            <div className="text-xs text-text-dim">Download folder</div>
+            <div className="break-all text-sm font-medium">
+              {modelDir || "App default (models folder in app data)"}
+            </div>
+          </div>
+          <div>
+            <div className="mb-1 text-xs text-text-dim">Extra search folders</div>
+            {scanDirs.length === 0 ? (
+              <p className="text-sm text-text-dim">
+                No extra folders. Models are only discovered in the download
+                folder and standard llama.cpp locations.
+              </p>
+            ) : (
+              <ul className="space-y-1">
+                {scanDirs.map((dir) => (
+                  <li
+                    key={dir}
+                    className="flex items-center justify-between gap-2 rounded-md border border-border bg-bg px-2 py-1 text-sm"
+                  >
+                    <span className="truncate" title={dir}>
+                      {dir}
+                    </span>
+                    <SmallButton
+                      type="button"
+                      variant="danger"
+                      aria-label={`Remove ${dir}`}
+                      onClick={() => removeFolder(dir)}
+                    >
+                      Remove
+                    </SmallButton>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                aria-label="Add a model folder"
+                className="min-w-0 flex-1 rounded-md border border-border bg-bg px-2 py-1.5 text-xs"
+                placeholder="E:\\AI\\models"
+                value={newFolder}
+                onChange={(e) => setNewFolder(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    addFolder();
+                  }
+                }}
+              />
+              <SmallButton
+                type="button"
+                variant="secondary"
+                disabled={!newFolder.trim()}
+                onClick={() => addFolder()}
+              >
+                Add
+              </SmallButton>
+              {isDesktop && (
+                <SmallButton
+                  type="button"
+                  variant="secondary"
+                  icon={FolderOpen}
+                  onClick={pickModelFolder}
+                >
+                  Browse…
+                </SmallButton>
+              )}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <SmallButton
+              type="button"
+              variant="primary"
+              disabled={!foldersDirty || put.isPending}
+              onClick={saveFolders}
+            >
+              Save folders
+            </SmallButton>
+            {foldersDirty && <span className="text-xs text-warn">Unsaved changes</span>}
+          </div>
+          {foldersError && <InlineError message={foldersError} />}
         </div>
       </div>
 
