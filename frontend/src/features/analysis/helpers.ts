@@ -36,6 +36,20 @@ export function autoRouteEnabled(config: Record<string, unknown> | null): boolea
   return pp?.auto_route !== false;
 }
 
+/**
+ * Elapsed time for the asset being analysed: "12 s" under a minute, "1:34"
+ * above. Negative or unusable input reads as "0 s" so the badge never shows
+ * junk when a timestamp is missing.
+ */
+export function formatElapsed(ms: number): string {
+  if (!Number.isFinite(ms)) return "0 s";
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  if (totalSeconds < 60) return `${totalSeconds} s`;
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
+
 export type FileKind = "visual" | "audio" | "spreadsheet" | "document";
 
 /** Classify a path using the SAME config extension lists the engine uses. */

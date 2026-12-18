@@ -54,9 +54,11 @@ import {
   ANALYSIS_STEPS,
   autoRouteEnabled,
   classifyFile,
+  formatElapsed,
   profileOptions,
   stepIndexFor,
 } from "../features/analysis/helpers";
+import { useElapsed } from "../features/analysis/useElapsed";
 import { LostConnectionBanner } from "../features/analysis/LostConnectionBanner";
 import { ResultsGrid } from "../features/analysis/ResultsGrid";
 import { SettingsPanel } from "../features/analysis/SettingsPanel";
@@ -248,6 +250,9 @@ export default function Analysis() {
   const [results, setResults] = useState<Record<string, LiveResult>>({});
   const [completedCount, setCompletedCount] = useState(0);
   const [fileStatus, setFileStatus] = useState<Record<string, FileStatus>>({});
+  // When the asset currently being analysed started. Analysis is sequential
+  // (Phase 2 streams one result per asset), so one timestamp covers the row.
+  const [currentStartedAt, setCurrentStartedAt] = useState<number | null>(null);
   // Disconnect recovery state: the socket is never silently re-opened with
   // the file list (that would start a second run). Instead we probe
   // GET /staging for THIS run's id (see probeRun below).
@@ -436,8 +441,10 @@ export default function Analysis() {
           const startedPath = String(assetStarted.path ?? assetStarted.name ?? "");
           if (startedPath) {
             setFileStatus((prev) => markFileStatus(prev, startedPath, "analysing"));
+            setCurrentStartedAt(Date.now());
           }
         } else if (assetAnalyzed) {
+          setCurrentStartedAt(null);
           // The union models `asset` loosely (Record<string, unknown>); the UI
           // needs the richer shape, so this cast stays on the permissive field.
           const asset = data.asset as AnalyzedAsset | undefined;
@@ -455,6 +462,7 @@ export default function Analysis() {
             log: [...p.log, `✓ analyzed ${name ?? "asset"}`],
           }));
         } else if (assetError) {
+          setCurrentStartedAt(null);
           const failedName = String(
             assetError.path ?? assetError.name ?? "asset"
           );
@@ -476,6 +484,7 @@ export default function Analysis() {
           // emits only cancelled), so a success toast is truthful.
           cleanEndRef.current = true;
           setLostCheck({ phase: null, runId: null });
+          setCurrentStartedAt(null);
           const count = Number(complete.count ?? 0);
           const failed = Number(complete.failed ?? failedCountRef.current);
           setCompletedCount(count);
@@ -518,6 +527,7 @@ export default function Analysis() {
         } else if (cancelled) {
           cleanEndRef.current = true;
           setLostCheck({ phase: null, runId: null });
+          setCurrentStartedAt(null);
           const kept = Number(cancelled.kept ?? completedCount);
           const total = Number(cancelled.total ?? 0);
           const notStarted = Math.max(0, total - kept - failedCountRef.current);
@@ -558,6 +568,7 @@ export default function Analysis() {
         } else if (errorEvent) {
           cleanEndRef.current = true;
           setLostCheck({ phase: null, runId: null });
+          setCurrentStartedAt(null);
           setProgress((p) => ({
             ...p,
             running: false,
@@ -670,6 +681,7 @@ export default function Analysis() {
     resumeAttemptsRef.current = 0;
     runStartedAtRef.current = Date.now();
     failedCountRef.current = 0;
+    setCurrentStartedAt(null);
     setCancelRequested(false);
     setLostCheck({ phase: null, runId: null });
     setResults({});
@@ -769,6 +781,10 @@ export default function Analysis() {
     progress.total > 0
       ? Math.round((progress.processed / progress.total) * 100)
       : 0;
+
+  // One timer for the page (never one per row): it ticks only while an asset
+  // is analysing and clears itself when the run stops or the asset finishes.
+  const elapsedMs = useElapsed(progress.running ? currentStartedAt : null);
 
   // Keep the newest log lines visible during a run.
   useEffect(() => {
@@ -1046,7 +1062,16 @@ export default function Analysis() {
                         : status === "failed"
                           ? "Failed"
                           : status === "analysing"
-                            ? "Analysing…"
+                            ? (
+                              <>
+                                Analysing…
+                                {/* Not aria-live: a per-second announcement
+                                    would spam screen readers. */}
+                                <span className="inline-block min-w-[4ch] text-right tabular-nums">
+                                  {formatElapsed(elapsedMs)}
+                                </span>
+                              </>
+                            )
                             : "Queued"}
                     </span>
                   )}
