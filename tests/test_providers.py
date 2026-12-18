@@ -51,38 +51,38 @@ class TestProviderRegistry:
 
 class TestParseAndValidate:
     def test_valid_json(self):
-        prov = LlamaCppProvider()
+        prov = LlamaCppProvider(gguf_path="model.gguf")
         raw = '{"new_filename": "test_file", "topic": "test"}'
         result = prov._parse_and_validate(raw)
         assert result["ok"] is True
         assert result["data"]["new_filename"] == "test_file"
 
     def test_invalid_json(self):
-        prov = LlamaCppProvider()
+        prov = LlamaCppProvider(gguf_path="model.gguf")
         result = prov._parse_and_validate("not json")
         assert result["ok"] is False
         assert result["error"] == "json_parse_error"
 
     def test_missing_new_filename(self):
-        prov = LlamaCppProvider()
+        prov = LlamaCppProvider(gguf_path="model.gguf")
         result = prov._parse_and_validate('{"topic": "test"}')
         assert result["ok"] is False
         assert result["error"] == "missing_keys"
 
     def test_empty_string(self):
-        prov = LlamaCppProvider()
+        prov = LlamaCppProvider(gguf_path="model.gguf")
         result = prov._parse_and_validate("")
         assert result["ok"] is False
         assert result["error"] == "empty_response"
 
     def test_json_with_code_block(self):
-        prov = LlamaCppProvider()
+        prov = LlamaCppProvider(gguf_path="model.gguf")
         raw = '```json\n{"new_filename": "test", "topic": "x"}\n```'
         result = prov._parse_and_validate(raw)
         assert result["ok"] is True
 
     def test_json_with_plain_block(self):
-        prov = LlamaCppProvider()
+        prov = LlamaCppProvider(gguf_path="model.gguf")
         raw = '```\n{"new_filename": "test", "topic": "x"}\n```'
         result = prov._parse_and_validate(raw)
         assert result["ok"] is True
@@ -94,7 +94,7 @@ class TestParseAndValidate:
 
 class TestLlamaCppProvider:
     def setup_method(self):
-        self.prov = LlamaCppProvider()
+        self.prov = LlamaCppProvider(gguf_path="model.gguf")
 
     def test_inherits_from_openai(self):
         assert isinstance(self.prov, OpenAIProvider)
