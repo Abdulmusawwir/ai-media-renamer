@@ -3649,28 +3649,55 @@ def _gigabytes(megabytes: float) -> str:
 def _speed_hint(level: str, weights_mb: float) -> str:
     """Rough per-asset time for a model of this size at this fit level.
 
-    Calibrated against real runs on the reference laptop (a 35B MoE at
-    ``mixed`` took 85-112 s per image; a 9B at ``gpu`` ~20 s per document).
-    It exists to stop someone picking a 20 GB model for a 500-file folder, so
-    it only has to be the right order of magnitude.
+    Calibrated against real runs on the reference laptop (RTX 5060 Laptop
+    8 GB VRAM, 32 GB RAM, measured 2026-12-18): a 21.7 GB 35B MoE vision
+    model at ``mixed`` took 84-114 s per asset (26-file overlay batch:
+    2732 s for 24 assets; earlier single runs 85, 112 and 84 s), and a
+    5.7 GB 9B at ``gpu`` analysed a document in 22.5 s. It exists to stop
+    someone picking a 20 GB model for a 500-file folder, so it only has to
+    be the right order of magnitude.
 
     Args:
         level: Fit level from :func:`estimate_model_fit`.
         weights_mb: Model + projector size in MiB.
 
     Returns:
-        A short hint such as ``"~90 s per asset"``, or ``""`` when unknown.
+        A short hint such as ``"~90 s per asset"`` or a range such as
+        ``"~1.5-2 min per asset"``, or ``""`` when unknown.
     """
-    per_gb = {"gpu": 2.5, "mixed": 4.0, "cpu": 8.0}.get(level)
+    # Seconds per GB of weights. ``mixed`` is a (low, high) range because the
+    # 35B measurements spanned 84-114 s at 21.7 GB: 21.7 * 4.0 = 87 s and
+    # 21.7 * 5.25 = 114 s. ``gpu`` stays at 2.5: the only GPU run (9B, 22.5 s
+    # for a document) was prompt-bound, not weights-bound, and no image run
+    # exists, so a higher factor would overfit one text measurement. It stays
+    # clearly faster than ``mixed``. ``cpu`` is UNCALIBRATED - no measurement
+    # exists - so its old factor is kept untouched.
+    per_gb = {"gpu": 2.5, "mixed": (4.0, 5.25), "cpu": 8.0}.get(level)
     if per_gb is None:
         return ""
     gb = max(weights_mb, 1.0) / 1024.0
-    seconds = max(3.0 if level == "gpu" else 20.0, gb * per_gb)
-    if seconds < 90:
-        step = 5 if seconds < 30 else 10
-        return f"~{int(round(seconds / step) * step)} s per asset"
-    minutes = round(seconds / 30) / 2  # nearest half minute
-    return f"~{minutes:g} min per asset"
+    if level == "gpu":
+        seconds = max(3.0, gb * per_gb)
+        low = high = seconds
+    else:
+        floor = 20.0
+        if level == "mixed":
+            low = max(floor, gb * per_gb[0])
+            high = max(floor, gb * per_gb[1])
+        else:
+            low = high = max(floor, gb * per_gb)
+    if high < 90:
+        step = 5 if high < 30 else 10
+        low_s = int(round(low / step) * step)
+        high_s = int(round(high / step) * step)
+        if low_s == high_s:
+            return f"~{low_s} s per asset"
+        return f"~{low_s}-{high_s} s per asset"
+    low_m = round(low / 30) / 2  # nearest half minute
+    high_m = round(high / 30) / 2
+    if low_m == high_m:
+        return f"~{low_m:g} min per asset"
+    return f"~{low_m:g}-{high_m:g} min per asset"
 
 
 # Bytes per KV-cache element for the cache types llama.cpp accepts.

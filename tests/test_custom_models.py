@@ -862,12 +862,20 @@ def test_estimate_model_fit_too_large(monkeypatch, tmp_path):
 
 def test_fit_speed_hint_tracks_level_and_size():
     assert engine._speed_hint("gpu", 6 * 1024) == "~15 s per asset"
-    assert engine._speed_hint("mixed", 22 * 1024) == "~90 s per asset"
+    assert engine._speed_hint("mixed", 22 * 1024) == "~1.5-2 min per asset"
     assert engine._speed_hint("cpu", 4 * 1024) == "~30 s per asset"
     # Very large models round to minutes rather than a huge seconds number.
-    assert engine._speed_hint("mixed", 90 * 1024) == "~6 min per asset"
+    assert engine._speed_hint("mixed", 90 * 1024) == "~6-8 min per asset"
     assert engine._speed_hint("too_large", 22 * 1024) == ""
     assert engine._speed_hint("unknown", 0) == ""
+
+
+def test_fit_speed_hint_pins_measured_35b_profile():
+    # qwen3.6-35b-a3b vision, 21.7 GB at "mixed": measured 84-114 s per asset.
+    hint = engine._speed_hint("mixed", 21.7 * 1024)
+    low, high = hint.removeprefix("~").removesuffix(" min per asset").split("-")
+    assert float(low) * 60 >= 84
+    assert float(high) * 60 >= 114
 
 
 # ---------------------------------------------------------------------------
