@@ -145,6 +145,26 @@ class TestFilenameStyleBlock:
         assert prompt.startswith(own)
 
 
+class TestCategoryHintBlock:
+    MEDIA_PROFILES = TestFilenameStyleBlock.MEDIA_PROFILES
+
+    def test_media_profiles_get_hints_exactly_once(self):
+        for name in self.MEDIA_PROFILES:
+            with engine.profile_scope(name):
+                prompt = engine.get_active_prompt()
+            assert prompt.count(engine.CATEGORY_HINT_BLOCK) == 1, name
+
+    def test_text_profiles_get_no_hints(self):
+        for name in ("document_naming", "spreadsheet_naming", "audio_naming"):
+            with engine.profile_scope(name):
+                assert engine.CATEGORY_HINT_BLOCK not in engine.get_active_prompt(), name
+
+    def test_hints_use_real_hue_words(self):
+        block = engine.FILENAME_STYLE_BLOCK
+        for word in ("pink", "cyan", "magenta", "teal", "violet"):
+            assert word in block, word
+
+
 class TestRunAnalysisRouting:
     def test_mixed_batch_uses_routed_profiles(self, tmp_path, monkeypatch):
         img = tmp_path / "clip.jpg"

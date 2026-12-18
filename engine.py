@@ -338,9 +338,28 @@ FILENAME STYLE (applies to new_filename):
   unless the background is the subject; overlays sit on black by nature.
 - Use only nouns and shapes the image actually shows: no "sphere" for a flat splatter,
   no "crystal" for a bubble, no "fireball" for smoke.
-- Use the real hue words (pink, cyan, magenta, orange) instead of defaulting to red or blue.
+- Use the real hue words (pink, cyan, magenta, orange, teal, violet, crimson)
+  instead of defaulting to red or blue: pink is not red, cyan is not blue,
+  orange is not yellow.
+- Keep the same colour fidelity in overall_visual_summary.
 - Keep 3-6 keywords in snake_case with no spaces; these rules refine the style above,
   never override a profile's own instructions."""
+
+# Common overlay subjects mapped to the existing taxonomy, so a model picks the
+# closest category instead of stretching one (wings are not "geometric").
+CATEGORY_HINT_BLOCK = """
+
+CATEGORY HINTS (pick the closest allowed category; never invent one):
+- Plain shapes, grids, lines, polygons, concentric patterns → geometric_elements.
+- Figurative emblems, crests, mascots, angel wings, magic circles, glowing energy
+  or lightning arcs → abstract_art.
+- Logos, brand marks, badges and their reveal animations → logo_stings.
+- Icon glyphs, sticker-style symbols, emoji-like graphics → animated_icons.
+- Fire, flames, smoke, explosions, sparks → fire_smoke_explosions.
+- Floating dust, sand, glitter, snow, bokeh specks, particle fields → particles_dust.
+- Light leaks, lens flares, bloom, soft bokeh → light_leaks_bokeh.
+- Water, splashes, drips, liquid blobs → water_liquid_splashes.
+- Digital distortion, scanlines, RGB tearing, glitch bursts → glitch_vfx."""
 
 # Text-only naming profiles (documents, spreadsheets, audio) have no image
 # content, so the visual filename rules would only add noise to their prompts.
@@ -350,13 +369,15 @@ TEXT_ONLY_PROFILES = frozenset({"document_naming", "spreadsheet_naming", "audio_
 def get_active_prompt() -> str:
     """Return the active prompt text with categories expanded into the template.
 
-    Media profiles also get the shared :data:`FILENAME_STYLE_BLOCK` appended;
-    text-only profiles (documents, spreadsheets, audio) do not.
+    Media profiles also get the shared :data:`FILENAME_STYLE_BLOCK` and
+    :data:`CATEGORY_HINT_BLOCK` appended; text-only profiles (documents,
+    spreadsheets, audio) do not.
     """
     profile = get_active_profile()
     prompt = get_profile_prompt(profile)
     if profile not in TEXT_ONLY_PROFILES:
         prompt += FILENAME_STYLE_BLOCK
+        prompt += CATEGORY_HINT_BLOCK
     return prompt
 
 
