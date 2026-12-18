@@ -33,7 +33,8 @@ jobs:
         run: python -m pytest -q
 
       - name: Version consistency
-        run: python scripts/check_versions.py --tag v2.2.6
+        shell: pwsh
+        run: python scripts/check_versions.py --tag "v$(Get-Content VERSION)"
 
       - name: Documentation links and coverage
         run: python scripts/check_doc_links.py
