@@ -202,7 +202,8 @@
   "preview": {
     "image_max_edge": 1024,
     "video_grid_scale": 300,
-    "extraction_workers": 0
+    "extraction_workers": 0,
+    "video_frames": 2
   },
   "logging": {
     "directory": "logs",

@@ -271,7 +271,12 @@ def _minimal_config() -> dict[str, Any]:
             "last_provider": "llamacpp",
             "providers": {},
         },
-        "preview": {"image_max_edge": 384, "video_grid_scale": 300, "extraction_workers": 0},
+        "preview": {
+            "image_max_edge": 384,
+            "video_grid_scale": 300,
+            "extraction_workers": 0,
+            "video_frames": 2,
+        },
         "naming": {"case_style": "snake_case", "max_filename_chars": 0, "sort_folders": True},
         "naming_templates": {"default": "{topic}_{description}"},
         "logging": {"directory": "logs", "max_upload_size": 10737418240},
@@ -437,6 +442,12 @@ MODEL_NUM_CTX = config['model']['num_ctx']
 IMAGE_PREVIEW_MAX_EDGE = config['preview']['image_max_edge']
 VIDEO_GRID_SCALE = config['preview']['video_grid_scale']
 EXTRACTION_WORKERS = _resolve_workers(config['preview'].get('extraction_workers', 0))
+# Frames sent to the vision model per video (1-3). One frame cannot cover
+# motion: an overlay visible for 0.2 s is blank in most frames.
+try:
+    VIDEO_FRAME_COUNT = max(1, min(3, int(config['preview'].get('video_frames', 2))))
+except (TypeError, ValueError):
+    VIDEO_FRAME_COUNT = 2
 
 DEFAULT_CASE_STYLE = config.get('naming', {}).get('case_style', 'title_case')
 DEFAULT_MAX_FILENAME_CHARS = config.get('naming', {}).get('max_filename_chars', 0)
@@ -495,7 +506,7 @@ def reload_config() -> None:
     global EXTRACTION_WORKERS, DEFAULT_CASE_STYLE, DEFAULT_MAX_FILENAME_CHARS
     global DEFAULT_SORT_FOLDERS
     global NAMED_TEMPLATES, DEFAULT_TEMPLATE_STRING, PROMPT_PROFILES, CURRENT_PROVIDER
-    global IMAGE_PREVIEW_MAX_EDGE, VIDEO_GRID_SCALE, DOCUMENT_EXTENSIONS, CONFIG_LOAD_ERROR
+    global IMAGE_PREVIEW_MAX_EDGE, VIDEO_GRID_SCALE, VIDEO_FRAME_COUNT, DOCUMENT_EXTENSIONS, CONFIG_LOAD_ERROR
     global LOG_DIR
     try:
         config = load_config(quiet=True)
@@ -518,6 +529,10 @@ def reload_config() -> None:
     MODEL_NUM_CTX = config['model']['num_ctx']
     IMAGE_PREVIEW_MAX_EDGE = config['preview']['image_max_edge']
     VIDEO_GRID_SCALE = config['preview']['video_grid_scale']
+    try:
+        VIDEO_FRAME_COUNT = max(1, min(3, int(config['preview'].get('video_frames', 2))))
+    except (TypeError, ValueError):
+        VIDEO_FRAME_COUNT = 2
     EXTRACTION_WORKERS = _resolve_workers(config['preview'].get('extraction_workers', 0))
     DEFAULT_CASE_STYLE = config.get('naming', {}).get('case_style', 'title_case')
     DEFAULT_MAX_FILENAME_CHARS = config.get('naming', {}).get('max_filename_chars', 0)
@@ -1132,18 +1147,18 @@ def _best_frame_offset(video_path: str | Path, hw_accel: str | None = None) -> f
     return best_offset
 
 
-def _extract_frame_to_base64(video_path: str | Path, hw_accel: str | None) -> str | None:
-    """Extract the most informative frame of a video and return as base64 JPEG.
+def _extract_frame_at_offset_to_base64(video_path: str | Path, offset: float,
+                                       hw_accel: str | None) -> str | None:
+    """Extract one frame at ``offset`` seconds and return it as base64 JPEG.
 
     Args:
         video_path: Path to the video file.
+        offset: Seek position in seconds.
         hw_accel: Hardware accelerator name or None for software decoding.
 
     Returns:
         Base64-encoded JPEG string, or None on failure.
     """
-    offset = _best_frame_offset(video_path, hw_accel)
-
     cmd = ['ffmpeg', '-y', '-hide_banner', '-loglevel', 'error']
     if hw_accel:
         cmd.extend(['-hwaccel', hw_accel])
@@ -1163,6 +1178,112 @@ def _extract_frame_to_base64(video_path: str | Path, hw_accel: str | None) -> st
         return base64.b64encode(process.stdout).decode('utf-8')
     except (subprocess.CalledProcessError, FileNotFoundError):
         return None
+
+
+def _extract_frame_to_base64(video_path: str | Path, hw_accel: str | None) -> str | None:
+    """Extract the most informative frame of a video and return as base64 JPEG.
+
+    Args:
+        video_path: Path to the video file.
+        hw_accel: Hardware accelerator name or None for software decoding.
+
+    Returns:
+        Base64-encoded JPEG string, or None on failure.
+    """
+    offset = _best_frame_offset(video_path, hw_accel)
+    return _extract_frame_at_offset_to_base64(video_path, offset, hw_accel)
+
+
+def _clamp_video_frame_count(frame_count: int | None) -> int:
+    """Clamp a requested per-video frame count to the supported 1-3 range."""
+    try:
+        count = int(frame_count)
+    except (TypeError, ValueError):
+        count = VIDEO_FRAME_COUNT
+    return max(1, min(3, count))
+
+
+def _video_frame_offsets(video_path: str | Path, hw_accel: str | None = None,
+                         frame_count: int | None = None) -> list[float]:
+    """Pick ``frame_count`` timestamps from different parts of a video.
+
+    The clip is split into equal windows and the existing detail scoring picks
+    the best frame inside each window, so the frames show different moments
+    instead of two adjacent samples of the same shot. Offsets are kept
+    distinct (a duplicate is nudged forward) so a short clip still yields
+    different seeks.
+
+    Args:
+        video_path: Path to the video file.
+        hw_accel: Hardware accelerator name or None for software decoding.
+        frame_count: Frames to pick; the configured value when omitted and
+            always clamped to 1-3.
+
+    Returns:
+        One offset per requested frame, in playback order.
+    """
+    count = _clamp_video_frame_count(frame_count)
+    if count <= 1:
+        return [_best_frame_offset(video_path, hw_accel)]
+    duration = get_video_duration(video_path)
+    if duration <= 0:
+        return [1.0 + index for index in range(count)]
+
+    window = duration / count
+    offsets: list[float] = []
+    for index in range(count):
+        start = index * window
+        end = duration if index == count - 1 else (index + 1) * window
+        best_offset: float | None = None
+        best_score = 0.0
+        for fraction in _VIDEO_SAMPLE_FRACTIONS:
+            offset = min(start + (end - start) * fraction, max(end - 0.1, start))
+            score = _frame_detail_score(video_path, offset, hw_accel)
+            if score > best_score:
+                best_offset, best_score = offset, score
+        candidate = best_offset if best_offset is not None else (start + end) / 2
+        # Distinct moments: nudge a candidate that collides with an earlier
+        # window's pick (very short clips compress the windows together).
+        for _ in range(100):
+            if all(abs(candidate - previous) >= 0.05 for previous in offsets):
+                break
+            candidate = min(candidate + 0.05, max(duration - 0.001, 0.0))
+        offsets.append(round(candidate, 3))
+    return offsets
+
+
+def process_video_to_base64_frames(video_path: str | Path, hw_accel: str | None,
+                                   fallback_log: dict[str, bool] | None = None,
+                                   frame_count: int | None = None) -> list[str]:
+    """Extract up to N informative frames of a video as base64 JPEG strings.
+
+    Same CPU fallback contract as :func:`process_video_to_base64`, applied to
+    the whole window-selected set: if any hardware-decoded frame fails, the
+    missing frames are retried with software decoding and the file is recorded
+    in ``fallback_log``. The count is capped at 3 (``preview.video_frames``),
+    so a batch never holds an unbounded number of full frames.
+
+    Args:
+        video_path: Path to the video file.
+        hw_accel: Hardware accelerator name or None for software decoding.
+        fallback_log: Optional dict; file names that needed CPU fallback are
+            recorded here (name -> True).
+        frame_count: Frames to extract; the configured value when omitted.
+
+    Returns:
+        Base64-encoded JPEG strings in playback order (empty on failure).
+    """
+    offsets = _video_frame_offsets(video_path, hw_accel, frame_count)
+    frames = [_extract_frame_at_offset_to_base64(video_path, offset, hw_accel)
+              for offset in offsets]
+    if hw_accel and any(frame is None for frame in frames):
+        if fallback_log is not None:
+            fallback_log[Path(video_path).name] = True
+        software = [_extract_frame_at_offset_to_base64(video_path, offset, None)
+                    for offset in offsets]
+        frames = [frame if frame is not None else fallback
+                  for frame, fallback in zip(frames, software)]
+    return [frame for frame in frames if frame]
 
 
 def process_video_to_base64(video_path: str | Path, hw_accel: str | None,
@@ -1619,19 +1740,20 @@ def _llamacpp_vision_known() -> bool | None:
 
 
 def analyze_asset_with_ai(
-    base64_img: str,
+    base64_img: str | list[str],
     verbose: bool = False,
     retry: bool = True,
     audio_transcription: str | None = None,
 ) -> dict[str, Any]:
-    """Analyze an image using the active AI provider.
+    """Analyze an image (or several video frames) using the active AI provider.
 
     Thin facade wrapper: CURRENT_PROVIDER, the model name and the active prompt
     are read at call time so ``reload_config()`` rebinding (and monkeypatching)
     stay effective. ``get_provider`` is passed in so tests can monkeypatch it.
 
     Args:
-        base64_img: Base64-encoded JPEG image data.
+        base64_img: Base64-encoded JPEG image data, or a list of frames that
+            are sent together in one message.
         verbose: If True, include raw response in error details.
         retry: Unused, kept for API compatibility.
         audio_transcription: Optional audio transcription text to include in the prompt.

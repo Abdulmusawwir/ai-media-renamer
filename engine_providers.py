@@ -200,7 +200,7 @@ class AIProvider(ABC):
         self._secret_registrar: Callable[[str], None] | None = None
 
     @abstractmethod
-    def analyze(self, base64_img: str, verbose: bool = False,
+    def analyze(self, base64_img: str | list[str], verbose: bool = False,
                 prompt_override: str | None = None) -> dict[str, Any]:
         ...
 
@@ -298,6 +298,46 @@ VISION_UNSUPPORTED_DETAIL = (
     "This model cannot read images. Pick a model with a Vision badge in Models, "
     "or use this model for documents and audio only."
 )
+
+# Server messages that mean "this model has no vision", not "this request shape
+# is wrong": a multi-image request must never be retried for those.
+_VISION_REFUSAL_HINTS = (
+    "image input is not supported",
+    "mmproj",
+    "does not support image",
+    "not a multimodal",
+)
+
+
+def _normalize_images(base64_img: str | list[str]) -> list[str]:
+    """Return the requested images as a non-empty list (strings stay strings)."""
+    if isinstance(base64_img, str):
+        return [base64_img]
+    return [image for image in base64_img if image]
+
+
+def _image_content_parts(images: list[str]) -> list[dict[str, Any]]:
+    """Build one OpenAI ``image_url`` content part per base64 image."""
+    return [
+        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image}"}}
+        for image in images
+    ]
+
+
+def _is_multi_image_rejection(exc: Exception) -> bool:
+    """Return True when a server rejected the multi-image request shape.
+
+    Only a 400/422 about the content or image parts qualifies: older builds
+    accept a single image but refuse several. A vision refusal (no projector,
+    text-only model) is explicitly excluded - retrying with one frame cannot
+    help and would waste the user's time.
+    """
+    if getattr(exc, "status_code", None) not in (400, 422):
+        return False
+    text = str(exc).lower()
+    if any(hint in text for hint in _VISION_REFUSAL_HINTS):
+        return False
+    return any(hint in text for hint in ("content", "image", "invalid", "multipart"))
 
 
 class OpenAIProvider(AIProvider):
@@ -540,12 +580,53 @@ class OpenAIProvider(AIProvider):
         repaired_content, repaired_reasoning = self._message_text(repaired)
         return self._parse_and_validate(repaired_content or repaired_reasoning)
 
-    def analyze(self, base64_img: str, verbose: bool = False,
-                prompt_override: str | None = None) -> dict[str, Any]:
-        """Analyze an image using the OpenAI vision API.
+    def _analyze_with_image_fallback(self, client: Any, model_name: str, prompt: str,
+                                     images: list[str]) -> dict[str, Any]:
+        """Analyze the frames, retrying once with the first frame if rejected.
+
+        llama.cpp with an mmproj projector accepts several image parts in one
+        message. Older builds or models may reject that shape with a 400/422
+        about the content; those get exactly ONE retry carrying only the first
+        frame, so the old single-image path still works. Any other failure
+        (including a vision refusal) propagates unchanged.
 
         Args:
-            base64_img: Base64-encoded JPEG image data.
+            client: OpenAI client instance.
+            model_name: Model id the server has loaded.
+            prompt: Prompt text (unchanged for both attempts).
+            images: Base64 JPEG frames, first frame is the fallback.
+
+        Returns:
+            Result dict from ``_analyze_messages``.
+        """
+        messages = [{
+            "role": "user",
+            "content": [
+                {"type": "text", "text": prompt},
+                *_image_content_parts(images),
+            ],
+        }]
+        try:
+            return self._analyze_messages(client, model_name, messages)
+        except Exception as exc:
+            if len(images) < 2 or not _is_multi_image_rejection(exc):
+                raise
+            single = [{
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": prompt},
+                    *_image_content_parts(images[:1]),
+                ],
+            }]
+            return self._analyze_messages(client, model_name, single)
+
+    def analyze(self, base64_img: str | list[str], verbose: bool = False,
+                prompt_override: str | None = None) -> dict[str, Any]:
+        """Analyze one or more images using the OpenAI vision API.
+
+        Args:
+            base64_img: Base64-encoded JPEG image data, or a list of frames
+                (video analysis) sent together in the same user message.
             verbose: If True, include raw response in error details.
             prompt_override: Optional custom prompt.
 
@@ -561,16 +642,8 @@ class OpenAIProvider(AIProvider):
             prompt = prompt_override or ""
             client = self._make_client()
             model_name = self._model or "gpt-4o"
-            return self._analyze_messages(
-                client,
-                model_name,
-                messages=[{
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": prompt},
-                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{base64_img}"}}
-                    ]
-                }],
+            return self._analyze_with_image_fallback(
+                client, model_name, prompt, _normalize_images(base64_img)
             )
         except Exception as exc:
             message = str(exc)
@@ -719,7 +792,7 @@ class LlamaCppProvider(OpenAIProvider):
             except Exception:
                 self._model = ""
 
-    def analyze(self, base64_img: str, verbose: bool = False,
+    def analyze(self, base64_img: str | list[str], verbose: bool = False,
                 prompt_override: str | None = None) -> dict[str, Any]:
         """Analyze an image, refusing clearly when the model has no projector.
 
@@ -839,7 +912,7 @@ register_provider("llamacpp", LlamaCppProvider)
 
 
 def analyze_asset_with_ai(
-    base64_img: str,
+    base64_img: str | list[str],
     verbose: bool = False,
     retry: bool = True,
     audio_transcription: str | None = None,
@@ -850,10 +923,11 @@ def analyze_asset_with_ai(
     provider_factory: Callable[[str], AIProvider] | None = None,
     fallback_provider: str = "llamacpp",
 ) -> dict[str, Any]:
-    """Analyze an image using the active AI provider.
+    """Analyze an image (or several frames) using the active AI provider.
 
     Args:
-        base64_img: Base64-encoded JPEG image data.
+        base64_img: Base64-encoded JPEG image data, or a list of frames sent
+            together in one message.
         verbose: If True, include raw response in error details.
         retry: Unused, kept for API compatibility.
         audio_transcription: Optional audio transcription text to include in the prompt.

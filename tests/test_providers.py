@@ -557,3 +557,92 @@ class TestRequestTimeout:
 
         assert result["error"] == "openai_api_error"
         assert "30" in result["detail"]
+
+
+# ---------------------------------------------------------------------------
+# Multiple video frames in one message
+# ---------------------------------------------------------------------------
+
+class _BadImageRequestError(Exception):
+    """Stand-in for a 400/422 about the content or image parts."""
+
+    status_code = 400
+
+
+def _image_parts(call) -> list[dict]:
+    content = call.kwargs["messages"][0]["content"]
+    return [part for part in content if part.get("type") == "image_url"]
+
+
+class TestMultiImageAnalysis:
+    def test_two_frames_become_two_image_parts(self, monkeypatch):
+        client = MagicMock()
+        client.chat.completions.create.return_value = _completion('{"new_filename": "x"}')
+        prov = _provider_with_client(monkeypatch, client)
+
+        result = prov.analyze(["frame-a", "frame-b"], prompt_override="describe")
+
+        assert result["ok"] is True
+        parts = _image_parts(client.chat.completions.create.call_args)
+        assert [p["image_url"]["url"] for p in parts] == [
+            "data:image/jpeg;base64,frame-a",
+            "data:image/jpeg;base64,frame-b",
+        ]
+
+    def test_one_frame_list_builds_one_image_part(self, monkeypatch):
+        client = MagicMock()
+        client.chat.completions.create.return_value = _completion('{"new_filename": "x"}')
+        prov = _provider_with_client(monkeypatch, client)
+
+        prov.analyze(["frame-a"], prompt_override="describe")
+
+        assert len(_image_parts(client.chat.completions.create.call_args)) == 1
+
+    def test_plain_string_still_builds_one_image_part(self, monkeypatch):
+        client = MagicMock()
+        client.chat.completions.create.return_value = _completion('{"new_filename": "x"}')
+        prov = _provider_with_client(monkeypatch, client)
+
+        prov.analyze("frame-a", prompt_override="describe")
+
+        assert len(_image_parts(client.chat.completions.create.call_args)) == 1
+
+    def test_rejected_multi_image_falls_back_to_the_first_frame(self, monkeypatch):
+        client = MagicMock()
+        client.chat.completions.create.side_effect = [
+            _BadImageRequestError("invalid content: expected a single image part"),
+            _completion('{"new_filename": "x"}'),
+        ]
+        prov = _provider_with_client(monkeypatch, client)
+
+        result = prov.analyze(["frame-a", "frame-b"], prompt_override="describe")
+
+        assert result["ok"] is True
+        assert client.chat.completions.create.call_count == 2
+        parts = _image_parts(client.chat.completions.create.call_args_list[1])
+        assert len(parts) == 1
+        assert parts[0]["image_url"]["url"].endswith("frame-a")
+
+    def test_vision_refusal_is_not_retried_with_one_frame(self, monkeypatch):
+        client = MagicMock()
+        client.chat.completions.create.side_effect = _BadImageRequestError(
+            "image input is not supported without the mmproj projector"
+        )
+        prov = _provider_with_client(monkeypatch, client)
+
+        result = prov.analyze(["frame-a", "frame-b"], prompt_override="describe")
+
+        assert result["ok"] is False
+        assert result["error"] == "vision_not_supported"
+        assert client.chat.completions.create.call_count == 1
+
+    def test_text_only_model_refuses_before_any_request(self, monkeypatch):
+        client = MagicMock()
+        prov = _provider_with_client(monkeypatch, client)
+        prov._vision = False
+
+        result = prov.analyze(["frame-a", "frame-b"], prompt_override="describe")
+
+        assert result["error"] == "vision_not_supported"
+        assert client.chat.completions.create.call_count == 0
+

@@ -80,10 +80,15 @@ def _classify(path: Path) -> tuple[str, bool]:
 
 
 def _extract(path: Path, kind: str):
-    """Extract a preview/base64 (or text) for the asset."""
+    """Extract a preview/base64 (or text) for the asset.
+
+    Videos return a short list of frames (capped by the engine at 3, configured
+    via ``preview.video_frames``); the first entry is the UI preview. Every
+    other kind returns a single string, exactly as before.
+    """
     hw_accel = engine.detect_hw_accel()
     if kind == "video":
-        return engine.process_video_to_base64(path, hw_accel)
+        return engine.process_video_to_base64_frames(path, hw_accel)
     if kind == "audio":
         result = engine.transcribe_audio(path)
         if isinstance(result, dict):
@@ -255,11 +260,23 @@ def run_analysis(
             kind, is_text = _classify(path)
             emit(make_event("asset_started", name=path.name, path=str(path), index=idx, total=total, kind=kind))
             try:
-                preview = _extract(path, kind)
+                extracted = _extract(path, kind)
             except Exception as exc:  # extraction can fail (missing ffmpeg etc.)
                 emit(make_event("asset_error", name=path.name, path=str(path), error=str(exc), index=idx, total=total))
                 note_error(path.name, str(exc), idx)
                 continue
+
+            # A video carries a short list of frames; only the first is kept as
+            # the asset preview (UI thumbnail, staging, draft). The extra
+            # frames live in this loop iteration - at most 3 per asset - and are
+            # released when ``frames`` is rebound for the next file, so a
+            # 100-file batch never accumulates them.
+            if isinstance(extracted, list):
+                frames: str | list[str] = extracted
+                preview = frames[0] if frames else ""
+            else:
+                frames = extracted
+                preview = extracted
 
             if not preview:
                 emit(make_event(
@@ -279,12 +296,15 @@ def run_analysis(
                         if is_text
                         else engine.analyze_asset_with_ai
                     )
+                    # Text assets carry one string; visual assets may carry
+                    # several frames (one image for non-video kinds).
+                    analyze_input: str | list[str] = preview if is_text else frames
 
                     def _attempt() -> dict:
                         # A provider that raises (reset connection, timeout) is
                         # a failed attempt like any other, so the retry covers it.
                         try:
-                            return analyze(preview)
+                            return analyze(analyze_input)
                         except Exception as exc:  # noqa: BLE001 - reported below
                             logger.warning(
                                 "analysis: %r raised %s: %s", path.name, type(exc).__name__, exc

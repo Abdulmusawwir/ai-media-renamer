@@ -77,3 +77,65 @@ def test_best_frame_offset_without_duration_probe(monkeypatch):
     monkeypatch.setattr(engine, "_frame_detail_score", lambda *a, **k: 0.0)
 
     assert engine._best_frame_offset("v.mp4") == 1.0
+
+
+class TestMultiFrameSelection:
+    """Two frames from different windows cover motion a single frame misses."""
+
+    def test_returns_one_distinct_offset_per_window(self, monkeypatch):
+        monkeypatch.setattr(engine, "get_video_duration", lambda path: 10.0)
+        # Detail always peaks at the end of the current window.
+        monkeypatch.setattr(
+            engine, "_frame_detail_score",
+            lambda video_path, offset, hw_accel=None: offset,
+        )
+
+        offsets = engine._video_frame_offsets("v.mp4", frame_count=2)
+
+        assert len(offsets) == 2
+        assert len(set(offsets)) == 2
+        assert offsets[0] < 5.0 <= offsets[1]
+
+    def test_offsets_stay_distinct_on_a_short_clip(self, monkeypatch):
+        monkeypatch.setattr(engine, "get_video_duration", lambda path: 0.4)
+        monkeypatch.setattr(engine, "_frame_detail_score", lambda *a, **k: 1.0)
+
+        offsets = engine._video_frame_offsets("v.mp4", frame_count=3)
+
+        assert len(offsets) == 3
+        assert len(set(offsets)) == 3
+
+    def test_frame_count_is_clamped_to_one_through_three(self, monkeypatch):
+        monkeypatch.setattr(engine, "get_video_duration", lambda path: 10.0)
+        monkeypatch.setattr(engine, "_frame_detail_score", lambda *a, **k: 0.0)
+
+        assert len(engine._video_frame_offsets("v.mp4", frame_count=0)) == 1
+        assert len(engine._video_frame_offsets("v.mp4", frame_count=-2)) == 1
+        assert len(engine._video_frame_offsets("v.mp4", frame_count=5)) == 3
+        assert len(engine._video_frame_offsets("v.mp4", frame_count=None)) == engine.VIDEO_FRAME_COUNT
+
+    def test_process_video_frames_extracts_each_offset(self, monkeypatch):
+        monkeypatch.setattr(engine, "get_video_duration", lambda path: 10.0)
+        monkeypatch.setattr(engine, "_frame_detail_score", lambda *a, **k: 0.0)
+        monkeypatch.setattr(
+            engine, "_extract_frame_at_offset_to_base64",
+            lambda path, offset, hw_accel: f"frame@{offset}",
+        )
+
+        frames = engine.process_video_to_base64_frames("v.mp4", None, frame_count=2)
+
+        assert len(frames) == 2
+        assert len(set(frames)) == 2
+
+    def test_process_video_to_base64_still_returns_one_frame(self, monkeypatch):
+        monkeypatch.setattr(engine, "get_video_duration", lambda path: 10.0)
+        monkeypatch.setattr(engine, "_frame_detail_score", lambda *a, **k: 1.0)
+        monkeypatch.setattr(
+            engine, "_extract_frame_at_offset_to_base64",
+            lambda path, offset, hw_accel: f"frame@{offset}",
+        )
+
+        result = engine.process_video_to_base64("v.mp4", None)
+
+        assert isinstance(result, str)
+        assert result.startswith("frame@")
