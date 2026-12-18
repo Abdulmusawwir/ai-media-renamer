@@ -306,11 +306,12 @@ def run_analysis(
                 preview = extracted
 
             if not preview:
+                error = engine.describe_extraction_failure(path, kind)
                 emit(make_event(
                     "asset_error", name=path.name, path=str(path),
-                    error="extraction failed", index=idx, total=total,
+                    error=error, index=idx, total=total,
                 ))
-                note_error(path.name, "extraction failed", idx)
+                note_error(path.name, error, idx)
                 continue
 
             # Text assets (documents/spreadsheets/audio) are analyzed with their own

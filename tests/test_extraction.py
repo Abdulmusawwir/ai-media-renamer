@@ -11,11 +11,14 @@ import pytest
 from engine import (
     _NO_WINDOW,
     _has_audio_track,
+    asset_kind,
+    describe_extraction_failure,
     extract_audio_from_video,
     process_image_to_base64,
     process_video_to_base64,
     transcribe_audio,
 )
+from server.routes.analysis import _classify
 
 _HAS_FFMPEG = shutil.which("ffmpeg") is not None
 _HAS_EXIFTOOL = shutil.which("exiftool") is not None
@@ -159,6 +162,36 @@ class TestImageExtraction:
         result = process_image_to_base64(img)
         assert isinstance(result, str)
         assert len(result) > 100
+
+
+class TestExtractionFailureMessages:
+    """Listed formats must not pretend they work: failures name the format."""
+
+    def test_heic_failure_names_the_format_and_hints(self, tmp_path: Path):
+        heic = tmp_path / "photo.heic"
+        heic.write_bytes(b"not really heic")
+        assert asset_kind(heic) == "image"
+        assert _classify(heic) == ("image", False)
+        # Real extraction fails (garbage bytes decode nowhere), but the
+        # message must not depend on this build's HEIC support.
+        assert process_image_to_base64(heic) is None
+        message = describe_extraction_failure(heic, "image")
+        assert ".heic" in message
+        assert "convert" in message.lower()
+
+    def test_video_failure_keeps_the_generic_message(self, tmp_path: Path):
+        clip = tmp_path / "clip.mp4"
+        clip.write_bytes(b"not really mp4")
+        assert asset_kind(clip) == "video"
+        assert _classify(clip) == ("video", False)
+        assert describe_extraction_failure(clip, "video") == "extraction failed"
+
+    def test_plain_image_failure_still_names_the_extension(self, tmp_path: Path):
+        png = tmp_path / "broken.png"
+        png.write_bytes(b"not really png")
+        message = describe_extraction_failure(png, "image")
+        assert ".png" in message
+        assert "convert" not in message.lower()
 
 
 @pytest.mark.skipif(not _HAS_FFMPEG, reason="FFmpeg not installed")

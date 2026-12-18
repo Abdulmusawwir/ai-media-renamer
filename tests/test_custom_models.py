@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import struct
 from pathlib import Path
 
@@ -64,6 +65,62 @@ def test_discover_models_ignores_missing_dirs(monkeypatch, tmp_path):
         "model": {"llamacpp": {"model_dir": str(tmp_path / "nope")}},
     })
     assert engine.discover_llamacpp_models() == []
+
+
+def test_install_dirs_posix_uses_conventional_places_and_no_drives(monkeypatch):
+    monkeypatch.setattr(engine, "_is_windows", lambda: False)
+    monkeypatch.setattr(engine, "config", {"model": {"llamacpp": {}}})
+    monkeypatch.setattr(engine, "_resolve_binary_path", lambda name: None)
+    probed: list[str] = []
+    real_exists = Path.exists
+
+    def spy_exists(self):
+        probed.append(str(self))
+        return real_exists(self)
+
+    monkeypatch.setattr(Path, "exists", spy_exists)
+
+    dirs = [str(folder) for folder in engine._llamacpp_install_dirs()]
+    home = Path.home()
+
+    assert str(engine.BASE_DIR) in dirs
+    assert str(home / ".local" / "bin") in dirs
+    assert str(Path("/usr/local/bin")) in dirs
+    assert str(Path("/opt/homebrew/bin")) in dirs
+    assert str(Path("/usr/bin")) in dirs
+    assert str(home / "llama.cpp") in dirs
+    # No Windows drive root was probed (they look like "C:/").
+    assert not [path for path in probed if re.fullmatch(r"[A-Za-z]:[\\/]", path)]
+
+
+def test_install_dirs_windows_sequence_is_unchanged(monkeypatch):
+    monkeypatch.setattr(engine, "_is_windows", lambda: True)
+    monkeypatch.setattr(engine, "config", {"model": {"llamacpp": {}}})
+    monkeypatch.setattr(engine, "_resolve_binary_path", lambda name: None)
+    monkeypatch.setenv("LOCALAPPDATA", "C:/Users/tester/AppData/Local")
+    monkeypatch.setenv("ProgramFiles", "C:/Program Files")
+
+    dirs = engine._llamacpp_install_dirs()
+    home = Path.home()
+    expected = [
+        engine.LLAMACPP_MODELS_DIR,
+        home / "llama.cpp",
+        home / "llama.cpp" / "build" / "bin",
+        home / "llama-cpp",
+        home / "llama-cpp" / "models",
+        Path("C:/Users/tester/AppData/Local") / "llama.cpp",
+        Path("C:/Program Files") / "llama.cpp",
+    ]
+    for letter in "CDEFG":
+        root = Path(f"{letter}:/")
+        if not root.exists():
+            continue
+        expected += [
+            root / "llama-cpp", root / "llama-cpp" / "models",
+            root / "llama.cpp", root / "llama.cpp" / "models",
+        ]
+
+    assert dirs == expected
 
 
 # ---------------------------------------------------------------------------
@@ -539,6 +596,25 @@ def test_parse_launcher_reads_utf16le_powershell(tmp_path):
 
     assert profile["model_path"] == str(model)
     assert profile["ctx"] == 4096
+
+
+def test_parse_launcher_reads_cp1252_batch_file_with_accented_path(tmp_path):
+    # cmd files are often cp1252 with no BOM; a naive errors="replace" decode
+    # would turn "modèle" into "mod?le" and silently miss the model.
+    model = _file(tmp_path / "models" / "modèle-vision.gguf")
+    script = tmp_path / "run.bat"
+    script.write_bytes(
+        (
+            "@echo off\n"
+            'llama-server.exe -m ".\\models\\modèle-vision.gguf" -c 2048\n'
+        ).encode("cp1252")
+    )
+
+    profile = engine.parse_llamacpp_launcher(script)[0]
+
+    assert profile["model_path"] == str(model)
+    assert profile["available"] is True
+    assert profile["ctx"] == 2048
 
 
 def test_parse_launcher_reads_utf8_bom_bash(tmp_path):

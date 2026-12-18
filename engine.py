@@ -1513,6 +1513,39 @@ def asset_kind(path: str | Path) -> str:
     return 'image'
 
 
+# Formats that are commonly listed but need extra FFmpeg support (or a
+# different container entirely). The message names the extension and says what
+# to do instead of pretending the format always works.
+_IMAGE_FORMAT_HINTS = {
+    ".heic": "HEIC/HEIF needs an FFmpeg build with HEIF support; convert it to JPEG or PNG first",
+    ".heif": "HEIC/HEIF needs an FFmpeg build with HEIF support; convert it to JPEG or PNG first",
+    ".raw": "raw camera data is often not decodable; convert it to JPEG, PNG or TIFF first",
+    ".tif": "some TIFF variants are unsupported; convert it to PNG or JPEG first",
+    ".tiff": "some TIFF variants are unsupported; convert it to PNG or JPEG first",
+}
+
+
+def describe_extraction_failure(path: str | Path, kind: str) -> str:
+    """Explain a failed extraction without claiming an unreadable format works.
+
+    Args:
+        path: The asset that failed.
+        kind: Its ``asset_kind()`` (image/video/audio/...).
+
+    Returns:
+        A message naming the extension for images, with a conversion hint for
+        known-tricky formats, or the generic message for everything else.
+    """
+    suffix = Path(path).suffix.lower()
+    if kind != 'image':
+        return "extraction failed"
+    label = suffix or "image"
+    hint = _IMAGE_FORMAT_HINTS.get(suffix)
+    if hint:
+        return f"could not decode {label}: {hint}"
+    return f"could not decode {label} image"
+
+
 def resolve_profile_for_path(
     path: str | Path,
     selected: str | None = None,
@@ -3295,6 +3328,14 @@ def _read_launcher_text(path: Path) -> str | None:
             data = data[:-1]
         little = sample[1::2].count(0) >= sample[0::2].count(0)
         return data.decode("utf-16-le" if little else "utf-16-be", errors="replace")
+    # No BOM, no NULs: cmd files are often cp1252, POSIX scripts UTF-8. Decode
+    # strictly first so a non-ASCII path is never silently mangled, and only
+    # fall back to replacement as a last resort.
+    for encoding in ("utf-8", "cp1252"):
+        try:
+            return data.decode(encoding)
+        except UnicodeDecodeError:
+            continue
     return data.decode("utf-8", errors="replace")
 
 
@@ -3497,12 +3538,19 @@ def parse_llamacpp_launcher(path: str | Path) -> list[dict[str, Any]]:
     return profiles
 
 
+def _is_windows() -> bool:
+    """Return whether the app runs on Windows (tests monkeypatch this)."""
+    return os.name == "nt"
+
+
 def _llamacpp_install_dirs() -> list[Path]:
     """Folders worth scanning for GGUFs, launchers and a llama.cpp binary.
 
     Ordered by confidence: the configured model folder, the app's own folder,
     the configured/detected binary's folder, then conventional installs. Drive
     roots are probed with a single ``exists`` call each, so the scan stays cheap.
+    Drive letters and Windows-only environment variables are only probed on
+    Windows; POSIX platforms get the conventional Unix install locations.
     """
     llamacpp = config.get("model", {}).get("llamacpp", {})
     dirs: list[Path] = []
@@ -3522,16 +3570,27 @@ def _llamacpp_install_dirs() -> list[Path]:
     dirs += [
         home / "llama.cpp", home / "llama.cpp" / "build" / "bin",
         home / "llama-cpp", home / "llama-cpp" / "models",
-        Path(os.environ.get("LOCALAPPDATA") or home) / "llama.cpp",
-        Path(os.environ.get("ProgramFiles") or "C:/Program Files") / "llama.cpp",
     ]
-    for letter in "CDEFG":
-        root = Path(f"{letter}:/")
-        if not root.exists():
-            continue
+    if _is_windows():
         dirs += [
-            root / "llama-cpp", root / "llama-cpp" / "models",
-            root / "llama.cpp", root / "llama.cpp" / "models",
+            Path(os.environ.get("LOCALAPPDATA") or home) / "llama.cpp",
+            Path(os.environ.get("ProgramFiles") or "C:/Program Files") / "llama.cpp",
+        ]
+        for letter in "CDEFG":
+            root = Path(f"{letter}:/")
+            if not root.exists():
+                continue
+            dirs += [
+                root / "llama-cpp", root / "llama-cpp" / "models",
+                root / "llama.cpp", root / "llama.cpp" / "models",
+            ]
+    else:
+        dirs += [
+            BASE_DIR,
+            home / ".local" / "bin",
+            Path("/usr/local/bin"),
+            Path("/opt/homebrew/bin"),
+            Path("/usr/bin"),
         ]
     scan_dirs = llamacpp.get("scan_dirs") or []
     if isinstance(scan_dirs, str):
