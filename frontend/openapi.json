@@ -1896,7 +1896,7 @@
   },
   "info": {
     "title": "AI Media Renamer API",
-    "version": "2.2.6"
+    "version": "2.2.7"
   },
   "openapi": "3.1.0",
   "paths": {

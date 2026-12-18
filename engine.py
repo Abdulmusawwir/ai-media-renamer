@@ -55,7 +55,7 @@ extract_text_plain = _engine_text.extract_text_plain
 extract_text_pptx = _engine_text.extract_text_pptx
 extract_text_xlsx = _engine_text.extract_text_xlsx
 
-VERSION = "2.2.6"
+VERSION = "2.2.7"
 
 
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)

@@ -2,7 +2,9 @@
 
 ## [Unreleased]
 
-> Note (2026-12-06): the fixes below shipped in the v2.2.6 asset replacements (Nov–Dec 2026) and are kept here for traceability; the version number intentionally stayed at 2.2.6. The **Emil skills pilot** entries at the top of the list below are newer: they are on `main` via PR #47 and are **not** yet in the published v2.2.6 assets (next release/replacement decision pending), still at version 2.2.6. The **UX reliability pipeline** section below is newer still and lives on the local `pipeline/2026-12-06` branch, not yet merged or released.
+## [2.2.7] - 2026-12-18
+
+> Note: the entries under Modernization, Security triage and UX reliability pipeline accumulated while the version number stayed at 2.2.6 across asset replacements; 2.2.7 is the first release that carries all of them.
 
 ### Bring your own local model (PR #70)
 - **Use a model you already have:** the Models page lists GGUF files and every usable llama.cpp launcher script with one click to load it. Your script's model, projector, context size, GPU layers, MoE and cache flags carry over; the app only takes over the model, projector, alias, context, host and port arguments, and always binds `127.0.0.1`.
@@ -11,6 +13,11 @@
 - **Fit estimate before loading:** the app compares the model size plus a context allowance against your VRAM/RAM, labels it GPU / mixed / CPU / too large, and shows a rough per-asset time so a 20 GB model is not picked for a 500-file folder by accident. It never blocks a load.
 - **Background activation with rollback:** loading runs as a job you can watch (a 20 GB model takes minutes); if it fails, the previous model is restored and the server log is shown.
 - **Replies that no longer break:** truncated answers are retried with a larger budget, reasoning models that answer with empty content are retried with thinking disabled, and a text-only model given an image now says to pick a Vision model instead of showing a server error.
+- **Model folders from Settings:** the Models folder and extra search folders are editable in Settings (with the native folder picker in the desktop app) instead of only in `config.json`; a folder that does not exist is refused with the offending path named, so a typo never becomes an invisible dead entry.
+- **Grouped launcher rows and a vision override:** one row per model file with a variant selector (context size, vision, source script) instead of one row per script, and a "Reads images" checkbox for models with built-in multimodal support but no separate projector.
+- **Fit from the model's own metadata:** the estimate now reads the GGUF header (bounded, never the tensor data) for layer/KV-head counts, architecture and expert counts, computes the real KV cache for the chosen context (honouring quantized KV flags from your launcher), and names MoE models. Unreadable files keep the old size-based guess.
+- **Elapsed time on the running asset:** the Analysing badge counts seconds, so a slow vision call on a big model no longer looks hung.
+- **Wizard parity and cleanup:** the legacy Tk wizard gets the same "I already have llama.cpp" option, and the permanently-zero `confidence` field was removed from analysis results.
 
 ### Modernization
 - **React 19:** `react`/`react-dom` upgraded to 19.3 (with the React 19 type packages). One `Tooltip` `cloneElement` typing fix and two fake-timer tests wrapped in `act`; all 59 frontend tests, the type check, the production build and the browser journey pass.
@@ -28,7 +35,7 @@
 - **Commit/rollback errors no longer echo raw exception text** to the API client; the detail is logged and the response carries the exception type only.
 - **Dependency updates:** `frontend/` upgraded to vite 6.4.6, vitest 5.1.2, react-router-dom 7.18.7 and @vitejs/plugin-react 4.7.0 (`npm audit`: 0 advisories); `cookie` bumped to 0.18.3 in the Rust lockfile; the `glib` advisory dismissed as not used (Linux-only GTK path).
 
-### UX reliability pipeline (branch `pipeline/2026-12-06` — pending merge)
+### UX reliability pipeline (merged via PR #49)
 - **Commits are safer and more honest.** Every file gets a structured result (committed / moved but metadata failed / failed with a plain-English error). Undo records every file that moved, even when its metadata write failed. Rollback never overwrites a file recreated at the original path (it suffixes and says so), partial rollbacks can be retried, and a batch that was already consumed says so clearly. Rows already committed are skipped and reported. A confirmation dialog shows the exact destinations (with predicted collisions) before anything moves, Cancel is focused first, and a source file changed since analysis is flagged with a warning. After committing you get a summary card, a CSV receipt export, and an undo-history list per batch.
 - **Staging can no longer lose your edits.** Autosave is single-flight with a visible state (Saving / Saved / Unsaved / failed with Retry), and the staging draft is written to disk (without thumbnails) so a backend restart no longer silently discards "saved" work. Selection keys on the full path, shift-select follows the visible order, and bulk/delete actions warn before touching rows hidden by a filter.
 - **Analysis survives a dropped connection.** Each run has an id and every event a sequence number; a lost socket reconnects and replays only the missed events (falling back to a run-id staging probe for expired history) instead of starting a second run. Cancel is honest ("stopping after this file", with a final kept/failed/not-started row), a second concurrent run is refused, an ETA is shown while running, and failed files can be re-run alone.

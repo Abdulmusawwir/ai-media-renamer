@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "ai-media-renamer"
-version = "2.2.6"
+version = "2.2.7"
 dependencies = [
  "dunce",
  "serde",
