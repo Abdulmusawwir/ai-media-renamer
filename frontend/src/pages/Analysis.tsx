@@ -14,6 +14,7 @@ import {
 import {
   browseFolder,
   connectAnalysisWS,
+  discardAnalysisResume,
   getAnalysisToken,
   getStaging,
   loadSession,
@@ -22,7 +23,7 @@ import {
   type BrowseEntry,
 } from "../api/client";
 import { asEvent } from "../api/wsEventNarrow";
-import { useEnvironment, useSessions } from "../hooks/api";
+import { useAnalysisResume, useEnvironment, useSessions } from "../hooks/api";
 import { openSetup } from "../utils/openSetup";
 import { SmallButton } from "../ui/SmallButton";
 import { ProgressBar } from "../ui/ProgressBar";
@@ -259,6 +260,11 @@ export default function Analysis() {
   // the median ignores one slow outlier that would skew a plain average.
   const assetStartedAtRef = useRef<number | null>(null);
   const recentDurationsRef = useRef<number[]>([]);
+  // An interrupted run's journal, offered as a banner when no run is active.
+  const [resumeHidden, setResumeHidden] = useState(false);
+  const resumeQuery = useAnalysisResume(!progress.running);
+  const resumeSummary =
+    !resumeHidden && !progress.running ? resumeQuery.data ?? null : null;
   // Disconnect recovery state: the socket is never silently re-opened with
   // the file list (that would start a second run). Instead we probe
   // GET /staging for THIS run's id (see probeRun below).
@@ -714,6 +720,8 @@ export default function Analysis() {
     assetStartedAtRef.current = null;
     recentDurationsRef.current = [];
     setCurrentStartedAt(null);
+    // The journal banner is for a stopped run only; starting any run hides it.
+    setResumeHidden(true);
     setCancelRequested(false);
     setLostCheck({ phase: null, runId: null });
     setResults({});
@@ -730,6 +738,30 @@ export default function Analysis() {
   };
 
   const runAnalysis = () => startRun(files);
+
+  const resumePreviousRun = () => {
+    const remaining = resumeSummary?.remaining ?? [];
+    if (!remaining.length) {
+      toast.info("Nothing left to resume - the previous run reached every file.");
+      return;
+    }
+    // Seed the queue with exactly the unprocessed files, then run them
+    // through the normal flow (no separate resume mechanism on the server).
+    filesRef.current = remaining;
+    setFiles(remaining);
+    startRun(remaining);
+  };
+
+  const discardPreviousRun = () => {
+    discardAnalysisResume()
+      .then(() => {
+        setResumeHidden(true);
+        void resumeQuery.refetch();
+      })
+      .catch((err) => {
+        toast.error(`Could not discard the previous run. (${String(err)})`);
+      });
+  };
 
   const failedFiles = files.filter((f) => fileStatus[f] === "failed");
   const rerunFailed = () => {
@@ -1156,6 +1188,41 @@ export default function Analysis() {
         showAdvanced={showSettings}
         onToggleAdvanced={() => setShowSettings((v) => !v)}
       />
+
+      {/* Interrupted run: offer the unprocessed tail back (never while running) */}
+      {resumeSummary && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warn/40 bg-warn/10 px-4 py-2.5 text-xs">
+          <span className="text-text-dim">
+            A previous run stopped at{" "}
+            <span className="font-semibold text-text">{resumeSummary.processed}</span> of{" "}
+            <span className="font-semibold text-text">{resumeSummary.total}</span>
+            {resumeSummary.changed.length > 0 && (
+              <>
+                {" "}
+                · {resumeSummary.changed.length} file
+                {resumeSummary.changed.length === 1 ? "" : "s"} changed on disk
+              </>
+            )}
+          </span>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              className="ui-btn ui-btn-primary"
+              onClick={resumePreviousRun}
+              disabled={resumeSummary.remaining.length === 0}
+            >
+              Resume
+            </button>
+            <button
+              type="button"
+              className="ui-btn ui-btn-secondary"
+              onClick={discardPreviousRun}
+            >
+              Discard
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Run */}
       <div className="flex items-center gap-3">

@@ -4,6 +4,52 @@
  */
 
 export interface paths {
+    "/api/analysis/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Analysis Resume
+         * @description The interrupted run's remaining queue, or null when there is none.
+         *
+         *     The whole remaining list is returned inline: the client has to seed its
+         *     queue with exactly those paths to resume, so paging would only make it
+         *     reassemble the same list. Paths are the bulk of a 100k-file answer (~10 MB
+         *     of JSON); that is still cheaper than re-deriving the list client-side, and
+         *     it is a one-off local read, not a polled endpoint.
+         */
+        get: operations["get_analysis_resume_api_analysis_resume_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analysis/resume/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Discard Analysis Resume
+         * @description Drop the interrupted run's journal (the staging draft is untouched).
+         */
+        post: operations["discard_analysis_resume_api_analysis_resume_discard_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/analyze": {
         parameters: {
             query?: never;
@@ -828,6 +874,28 @@ export interface components {
              * @default false
              */
             vision: boolean;
+        };
+        /**
+         * AnalysisResumeSummary
+         * @description GET /api/analysis/resume - what is left of an interrupted analysis run.
+         *
+         *     ``remaining`` is the unprocessed tail of the journal's input list (the
+         *     client seeds its queue with exactly these paths); ``changed`` lists files
+         *     whose size/mtime no longer match what the journal recorded.
+         */
+        AnalysisResumeSummary: {
+            /** Changed */
+            changed: string[];
+            /** Processed */
+            processed: number;
+            /** Remaining */
+            remaining: string[];
+            /** Run Id */
+            run_id: string;
+            /** Started At */
+            started_at: string;
+            /** Total */
+            total: number;
         };
         /**
          * AnalyzeRequest
@@ -1764,6 +1832,48 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_analysis_resume_api_analysis_resume_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisResumeSummary"] | null;
+                };
+            };
+        };
+    };
+    discard_analysis_resume_api_analysis_resume_discard_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
     post_analyze_api_analyze_post: {
         parameters: {
             query?: never;

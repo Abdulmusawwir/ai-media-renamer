@@ -20,11 +20,11 @@ import time
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 
 import engine
 from server import auth, deps, desktop, events
-from server.schemas import AnalyzeRequest
+from server.schemas import AnalysisResumeSummary, AnalyzeRequest
 from server.ws import make_event, manager
 
 logger = logging.getLogger(__name__)
@@ -246,6 +246,9 @@ def run_analysis(
             {"id": run_id, "status": "running", "processed": 0, "total": total, "errors": []}
         )
         deps.reset_run_events()
+        # Crash journal: the resolved input list with its size/mtime, so a
+        # backend that dies mid-batch can offer the unprocessed tail back.
+        deps.start_run_journal(run_id, [str(_resolve_input_path(raw)) for raw in files])
 
         def emit(event: dict) -> None:
             # Every event of this run carries run_id + a monotonic seq
@@ -266,6 +269,12 @@ def run_analysis(
                     event.get("type"),
                     problem,
                 )
+            # One journal write per finished asset (never per token): a crash
+            # now costs at most the in-flight file, not the whole batch.
+            if event.get("type") in ("asset_analyzed", "asset_error"):
+                index = event.get("index")
+                if isinstance(index, int):
+                    deps.update_run_journal(processed=index)
             with deps.run_event_route_lock():
                 stored = deps.append_run_event(event)
                 # Prefer the CURRENT subscriber's sender (a resumed socket
@@ -304,6 +313,7 @@ def run_analysis(
                 "AI isn't set up yet - open AI setup from the banner at the top of the app."
             )
             deps.update_run_state(status="failed", errors=[{"name": "", "error": detail}])
+            deps.clear_run_journal()
             emit(make_event("error", detail=detail))
             logger.info("analysis finish [run %s]: failed; AI server unavailable", run_id)
             return staging
@@ -491,6 +501,7 @@ def run_analysis(
             # state, and the still-running flag clears right after this
             # emit instead of after a draft fsync.
             deps.update_run_state(status="cancelled", processed=len(staging))
+            deps.clear_run_journal()
             emit(make_event("cancelled", kept=len(staging), total=total))
             logger.info(
                 "analysis finish [run %s]: cancelled; kept=%d failed=%d total=%d",
@@ -498,6 +509,7 @@ def run_analysis(
             )
             return staging
         deps.update_run_state(status="complete", processed=total)
+        deps.clear_run_journal()
         emit(make_event("complete", staged=staging, count=len(staging), failed=len(run_errors)))
         logger.info(
             "analysis finish [run %s]: complete; kept=%d failed=%d total=%d",
@@ -548,6 +560,71 @@ def cancel_analysis() -> dict:
     clients whose WebSocket dropped)."""
     deps.get_cancel_event().set()
     return {"cancelled": True}
+
+
+def _resume_summary(journal: dict) -> dict:
+    """Turn a journal into the resume summary, re-checking files on disk."""
+    files = journal.get("files") or []
+    processed = max(0, min(int(journal.get("processed") or 0), len(files)))
+    changed: list[str] = []
+    for entry in files:
+        path = str(entry.get("path") or "")
+        try:
+            stat = os.stat(path)
+            size: int | None = stat.st_size
+            mtime: float | None = stat.st_mtime
+        except OSError:
+            size = mtime = None
+        recorded_size = entry.get("size")
+        recorded_mtime = entry.get("mtime")
+        if recorded_size != size:
+            changed.append(path)
+        elif (
+            recorded_mtime is not None
+            and mtime is not None
+            and abs(float(recorded_mtime) - mtime) > 1e-6
+        ):
+            changed.append(path)
+    return {
+        "run_id": journal["run_id"],
+        "started_at": journal.get("started_at") or "",
+        "total": len(files),
+        "processed": processed,
+        "remaining": [str(entry["path"]) for entry in files[processed:]],
+        "changed": changed,
+    }
+
+
+@router.get(
+    "/analysis/resume",
+    dependencies=[Depends(deps.require_auth)],
+    response_model=AnalysisResumeSummary | None,
+)
+def get_analysis_resume() -> AnalysisResumeSummary | None:
+    """The interrupted run's remaining queue, or null when there is none.
+
+    The whole remaining list is returned inline: the client has to seed its
+    queue with exactly those paths to resume, so paging would only make it
+    reassemble the same list. Paths are the bulk of a 100k-file answer (~10 MB
+    of JSON); that is still cheaper than re-deriving the list client-side, and
+    it is a one-off local read, not a polled endpoint.
+    """
+    # A live run owns the journal; the banner is only for a run that stopped.
+    if deps.analysis_running():
+        return None
+    journal = deps.read_run_journal()
+    if journal is None or journal.get("status") != "running":
+        return None
+    return AnalysisResumeSummary(**_resume_summary(journal))
+
+
+@router.post("/analysis/resume/discard", dependencies=[Depends(deps.require_auth)])
+def discard_analysis_resume() -> dict:
+    """Drop the interrupted run's journal (the staging draft is untouched)."""
+    if deps.analysis_running():
+        raise HTTPException(status_code=409, detail="analysis is running")
+    deps.clear_run_journal()
+    return {"discarded": True}
 
 
 @router.websocket("/analyze/stream")

@@ -41,6 +41,51 @@
         "title": "ActiveLocalModel",
         "type": "object"
       },
+      "AnalysisResumeSummary": {
+        "description": "GET /api/analysis/resume - what is left of an interrupted analysis run.\n\n``remaining`` is the unprocessed tail of the journal's input list (the\nclient seeds its queue with exactly these paths); ``changed`` lists files\nwhose size/mtime no longer match what the journal recorded.",
+        "properties": {
+          "changed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Changed",
+            "type": "array"
+          },
+          "processed": {
+            "title": "Processed",
+            "type": "integer"
+          },
+          "remaining": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Remaining",
+            "type": "array"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "run_id",
+          "started_at",
+          "total",
+          "processed",
+          "remaining",
+          "changed"
+        ],
+        "title": "AnalysisResumeSummary",
+        "type": "object"
+      },
       "AnalyzeRequest": {
         "description": "Payload to start an analysis run (POST or WS init message).",
         "properties": {
@@ -1964,6 +2009,60 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/analysis/resume": {
+      "get": {
+        "description": "The interrupted run's remaining queue, or null when there is none.\n\nThe whole remaining list is returned inline: the client has to seed its\nqueue with exactly those paths to resume, so paging would only make it\nreassemble the same list. Paths are the bulk of a 100k-file answer (~10 MB\nof JSON); that is still cheaper than re-deriving the list client-side, and\nit is a one-off local read, not a polled endpoint.",
+        "operationId": "get_analysis_resume_api_analysis_resume_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/AnalysisResumeSummary"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Analysis Resume Api Analysis Resume Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Analysis Resume",
+        "tags": [
+          "analysis"
+        ]
+      }
+    },
+    "/api/analysis/resume/discard": {
+      "post": {
+        "description": "Drop the interrupted run's journal (the staging draft is untouched).",
+        "operationId": "discard_analysis_resume_api_analysis_resume_discard_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Discard Analysis Resume Api Analysis Resume Discard Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Discard Analysis Resume",
+        "tags": [
+          "analysis"
+        ]
+      }
+    },
     "/api/analyze": {
       "post": {
         "description": "Kick off analysis in a background thread and accept the job.\n\nThe WebSocket ``/api/analyze/stream`` is the primary way to observe\nprogress; this endpoint exists for fire-and-forget callers.",

@@ -249,6 +249,17 @@ export function putStaging(rows: StagedAsset[]): Promise<StagingSaveResponse> {
   return request<StagingSaveResponse>("PUT", "/api/staging", rows);
 }
 
+/** What is left of an interrupted analysis run (null when there is none). */
+export type AnalysisResumeSummary = components["schemas"]["AnalysisResumeSummary"];
+
+export function getAnalysisResume(): Promise<AnalysisResumeSummary | null> {
+  return request<AnalysisResumeSummary | null>("GET", "/api/analysis/resume");
+}
+
+export function discardAnalysisResume(): Promise<{ discarded: boolean }> {
+  return request<{ discarded: boolean }>("POST", "/api/analysis/resume/discard");
+}
+
 export function bulkUpdateStaging(payload: {
   selected: string[];
   updates: Json;

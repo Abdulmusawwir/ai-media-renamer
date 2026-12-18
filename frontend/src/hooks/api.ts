@@ -7,6 +7,7 @@ import {
   downloadModel,
   exportStagingCsv,
   getActivateStatus,
+  getAnalysisResume,
   getConfig,
   getEnvironment,
   getInstalledModels,
@@ -22,6 +23,7 @@ import {
   testModel,
   type ActivateModelPayload,
   type ActivateModelStatus,
+  type AnalysisResumeSummary,
   type CommitPayload,
   type InstalledModelsResponse,
   type Json,
@@ -93,6 +95,20 @@ export function useSessions() {
   return useQuery<{ sessions: SessionInfo[] }>({
     queryKey: ["sessions"],
     queryFn: listSessions,
+  });
+}
+
+/**
+ * An interrupted run's remaining queue. Disabled while a run is active (the
+ * server hides the journal then anyway); `staleTime: 0` keeps a fresh read
+ * after a run ends so a completed batch never shows a stale banner.
+ */
+export function useAnalysisResume(enabled = true) {
+  return useQuery<AnalysisResumeSummary | null>({
+    queryKey: ["analysis", "resume"],
+    queryFn: getAnalysisResume,
+    enabled,
+    staleTime: 0,
   });
 }
 

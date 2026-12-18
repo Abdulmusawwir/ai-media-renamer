@@ -147,6 +147,22 @@ class RunState(BaseModel):
     errors: list[RunError]
 
 
+class AnalysisResumeSummary(BaseModel):
+    """GET /api/analysis/resume - what is left of an interrupted analysis run.
+
+    ``remaining`` is the unprocessed tail of the journal's input list (the
+    client seeds its queue with exactly these paths); ``changed`` lists files
+    whose size/mtime no longer match what the journal recorded.
+    """
+
+    run_id: str
+    started_at: str
+    total: int
+    processed: int
+    remaining: list[str]
+    changed: list[str]
+
+
 class StagingResponse(BaseModel):
     """GET /api/staging - staged rows plus the last analysis run state."""
 

@@ -14,6 +14,7 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime, timezone
 
 from fastapi import HTTPException, Request
 
@@ -268,6 +269,18 @@ DRAFT_FILE = engine.USER_DATA_DIR / "staging-draft.json"
 _draft_lock = threading.Lock()
 
 
+def _atomic_write_json(path, payload) -> None:
+    """Write JSON through a temp file + replace, so readers never see a half
+    file (a crash mid-write leaves the previous version intact)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(payload, f, default=str)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
 def write_staging_draft(rows: list[dict] | None = None) -> None:
     """Atomically persist the staging draft (thumbnails excluded)."""
     source = ACTIVE_STAGING if rows is None else rows
@@ -276,13 +289,7 @@ def write_staging_draft(rows: list[dict] | None = None) -> None:
     ]
     try:
         with _draft_lock:
-            DRAFT_FILE.parent.mkdir(parents=True, exist_ok=True)
-            tmp = DRAFT_FILE.with_name(DRAFT_FILE.name + ".tmp")
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(snapshot, f, default=str)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp, DRAFT_FILE)
+            _atomic_write_json(DRAFT_FILE, snapshot)
     except Exception:
         logging.getLogger(__name__).warning("staging draft write failed", exc_info=True)
 
@@ -316,6 +323,122 @@ def clear_staging_draft() -> None:
         DRAFT_FILE.unlink(missing_ok=True)
     except Exception:
         logging.getLogger(__name__).warning("staging draft clear failed", exc_info=True)
+
+
+# Run journal: a crash-resumable record of the current analysis batch. It is
+# written when a run starts, updated once per finished asset (never per token),
+# and cleared on every graceful terminal outcome (complete / cancel / reported
+# error). A backend crash leaves it "running" on disk, so the next start can
+# offer to resume the files that were not processed yet. The staging draft is
+# separate: rows already analysed stay in Staging regardless.
+RUN_JOURNAL_FILE = engine.USER_DATA_DIR / "cache" / "analysis-run.json"
+_run_journal_lock = threading.Lock()
+
+_JOURNAL_VERSION = 1
+
+
+def _validate_run_journal(raw) -> dict | None:
+    """Return a normalized journal, or None for anything unusable/corrupt."""
+    if not isinstance(raw, dict):
+        return None
+    files = raw.get("files")
+    if not isinstance(files, list) or not isinstance(raw.get("run_id"), str):
+        return None
+    try:
+        processed = int(raw.get("processed", 0))
+        total = int(raw.get("total", len(files)))
+    except (TypeError, ValueError):
+        return None
+    if total != len(files) or processed < 0:
+        return None
+    entries = []
+    for item in files:
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+            return None
+        entries.append(
+            {"path": item["path"], "size": item.get("size"), "mtime": item.get("mtime")}
+        )
+    return {
+        "version": int(raw.get("version", _JOURNAL_VERSION)),
+        "run_id": raw["run_id"],
+        "started_at": str(raw.get("started_at") or ""),
+        "status": str(raw.get("status") or "running"),
+        "total": total,
+        "processed": min(processed, total),
+        "files": entries,
+    }
+
+
+def _read_run_journal_unlocked() -> dict | None:
+    try:
+        raw = json.loads(RUN_JOURNAL_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    return _validate_run_journal(raw)
+
+
+def start_run_journal(run_id: str, files: list[str]) -> None:
+    """Write the journal for a starting run, replacing any previous one.
+
+    Each input is recorded with its current size/mtime so a later resume can
+    tell which files changed on disk in the meantime. A file that cannot be
+    stat'ed is recorded with null metadata (and will count as changed if it
+    appears later).
+    """
+    entries = []
+    for raw_path in files:
+        path = str(raw_path)
+        try:
+            stat = os.stat(path)
+            size, mtime = stat.st_size, stat.st_mtime
+        except OSError:
+            size = mtime = None
+        entries.append({"path": path, "size": size, "mtime": mtime})
+    journal = {
+        "version": _JOURNAL_VERSION,
+        "run_id": run_id,
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "status": "running",
+        "total": len(entries),
+        "processed": 0,
+        "files": entries,
+    }
+    try:
+        with _run_journal_lock:
+            _atomic_write_json(RUN_JOURNAL_FILE, journal)
+    except Exception:
+        logging.getLogger(__name__).warning("run journal write failed", exc_info=True)
+
+
+def update_run_journal(processed: int | None = None, status: str | None = None) -> None:
+    """Advance the journal after one asset (or mark a status). Best-effort."""
+    try:
+        with _run_journal_lock:
+            journal = _read_run_journal_unlocked()
+            if journal is None:
+                return
+            if processed is not None:
+                journal["processed"] = max(0, min(int(processed), journal["total"]))
+            if status is not None:
+                journal["status"] = status
+            _atomic_write_json(RUN_JOURNAL_FILE, journal)
+    except Exception:
+        logging.getLogger(__name__).warning("run journal update failed", exc_info=True)
+
+
+def read_run_journal() -> dict | None:
+    """The current journal, or None when absent/corrupt."""
+    with _run_journal_lock:
+        return _read_run_journal_unlocked()
+
+
+def clear_run_journal() -> None:
+    """Remove the journal (a terminal run has nothing left to resume)."""
+    try:
+        with _run_journal_lock:
+            RUN_JOURNAL_FILE.unlink(missing_ok=True)
+    except Exception:
+        logging.getLogger(__name__).warning("run journal clear failed", exc_info=True)
 
 
 def sanitize_config(cfg: dict) -> dict:
