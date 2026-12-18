@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -60,6 +61,47 @@ def commit_running() -> bool:
     """Return True while a commit is in progress."""
     with _running_lock:
         return _commit_running
+
+
+# ---------------------------------------------------------------------------
+# Local AI server activity (idle unloading)
+# ---------------------------------------------------------------------------
+# The local llama-server keeps its model in VRAM/RAM for as long as it runs.
+# The watchdog uses this clock to stop an app-owned server once nothing has
+# used it for a while, and this flag remembers that the stop was deliberate so
+# the watchdog does not immediately start it again.
+_llm_activity_lock = threading.Lock()
+_llm_last_used = time.monotonic()
+_llm_hibernated = False
+
+
+def note_llm_activity() -> None:
+    """Record that the local AI server is in use (or about to be)."""
+    global _llm_last_used, _llm_hibernated
+    with _llm_activity_lock:
+        _llm_last_used = time.monotonic()
+        _llm_hibernated = False
+
+
+def llm_idle_seconds() -> float:
+    """Seconds since the local AI server was last used."""
+    with _llm_activity_lock:
+        return time.monotonic() - _llm_last_used
+
+
+def set_llm_hibernated(value: bool) -> None:
+    """Mark the server as deliberately unloaded (or wanted again)."""
+    global _llm_last_used, _llm_hibernated
+    with _llm_activity_lock:
+        _llm_hibernated = bool(value)
+        if not value:
+            _llm_last_used = time.monotonic()
+
+
+def llm_hibernated() -> bool:
+    """True when the server was stopped on purpose to free memory."""
+    with _llm_activity_lock:
+        return _llm_hibernated
 
 
 # Last analysis run identity/state, exposed additively on GET /staging so a

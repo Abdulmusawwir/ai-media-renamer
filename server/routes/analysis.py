@@ -194,8 +194,12 @@ def run_analysis(
             files[0] if files else None,
         )
 
-        # Upfront check: if the local AI server is not running, fail fast with a
-        # clear error instead of silently erroring on every file.
+        # Upfront check: if the local AI server is not running, try to load it
+        # first - it may have been stopped while idle to free memory - then fail
+        # fast with a clear error instead of silently erroring on every file.
+        deps.note_llm_activity()
+        if not engine._llamacpp_server_running():
+            engine.ensure_llamacpp_server(timeout=180)
         if not engine._llamacpp_server_running():
             detail = (
                 "The llama.cpp server is not running on "

@@ -181,6 +181,7 @@ def _finish_activation(state: str, message: str, started: float, *,
 def _run_activation(req: ModelActivateRequest) -> None:
     """Background worker: apply the model, restart the server, roll back on failure."""
     started = time.time()
+    deps.note_llm_activity()  # a fresh load resets the idle-unload clock
     _set_activation(state="running", message="Loading the model…", log_tail="",
                     started_at=started, finished_at=None, duration_ms=None,
                     model="", vision=False, restarted=False)
@@ -300,6 +301,10 @@ def activate_status() -> ModelActivateStatus:
 @router.post("/models/test", dependencies=[Depends(deps.require_auth)])
 def test_model() -> ModelTestResponse:
     """Send one tiny JSON prompt to the running model and report the result."""
+    deps.note_llm_activity()
+    if not engine._llamacpp_server_running():
+        # The server may have been unloaded while idle; load it for the test.
+        engine.ensure_llamacpp_server(timeout=180)
     return ModelTestResponse.model_validate(engine.probe_llamacpp_model())
 
 
