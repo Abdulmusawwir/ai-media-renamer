@@ -1,13 +1,11 @@
 """AI provider layer: response schema, provider classes, registry and entry points.
 
 Leaf module of the engine package split. Settings-derived values (provider
-settings, model ids, the active prompt) arrive as explicit parameters, and the
-provider registry lives here because register/get/list all operate on it. The
-facade pushes the configured default text model through
+settings, model ids, the active prompt, the request timeout) arrive as explicit
+parameters, and the provider registry lives here because register/get/list all
+operate on it. The facade pushes the configured default text model through
 :func:`set_default_text_model` so directly constructed providers match the
-active configuration. The one value read back from the live config is the
-optional request timeout (``model.llamacpp.request_timeout_s``), resolved at
-call time by :func:`_request_timeout_s` so a config reload takes effect.
+active configuration.
 
 Re-exported from the engine facade so existing callers and tests keep working.
 """
@@ -121,22 +119,13 @@ DEFAULT_TEXT_MODEL = ""
 DEFAULT_REQUEST_TIMEOUT_S = 900.0
 
 
-def _request_timeout_s() -> float:
-    """Resolve the per-request timeout from the live config (default 900 s).
+def _coerce_timeout(raw: Any) -> float:
+    """Return a usable per-request timeout in seconds.
 
-    Reads ``model.llamacpp.request_timeout_s`` through the ``engine`` facade at
-    call time so ``reload_config()`` rebinding (and tests monkeypatching
-    ``engine.config``) stay effective. When the leaf is used on its own and no
-    facade is loaded, the default applies.
+    The facade reads ``model.llamacpp.request_timeout_s``; anything missing or
+    nonsensical falls back to the generous default (a 70B on CPU can take
+    minutes per asset, while a hung server is still bounded).
     """
-    try:
-        from engine import config as active_config
-    except Exception:
-        return DEFAULT_REQUEST_TIMEOUT_S
-    if not isinstance(active_config, dict):
-        return DEFAULT_REQUEST_TIMEOUT_S
-    llamacpp = (active_config.get("model") or {}).get("llamacpp") or {}
-    raw = llamacpp.get("request_timeout_s") if isinstance(llamacpp, dict) else None
     try:
         value = float(raw)
     except (TypeError, ValueError):
@@ -152,9 +141,8 @@ def _is_timeout_error(exc: Exception) -> bool:
     return "timeout" in text or "timed out" in text
 
 
-def _timeout_detail() -> str:
-    """Readable timeout detail naming the configured limit."""
-    seconds = _request_timeout_s()
+def _timeout_detail(seconds: float) -> str:
+    """Readable timeout detail naming the limit in force for this request."""
     return (
         f"The AI request timed out after {seconds:g} seconds. The local model may "
         "still be loading, or the server may be stuck; raise "
@@ -315,17 +303,21 @@ VISION_UNSUPPORTED_DETAIL = (
 class OpenAIProvider(AIProvider):
     def __init__(self, base_url: str | None = None,
                  models: list[str] | None = None,
-                 text_model: str | None = None) -> None:
+                 text_model: str | None = None,
+                 timeout: float | None = None) -> None:
         """Initialize OpenAI provider with optional base URL override.
 
         Args:
             base_url: Custom API base URL, or None for the default OpenAI endpoint.
             models: Model ids this provider advertises.
             text_model: Text model id; the configured default when omitted.
+            timeout: Per-request timeout in seconds; the facade passes the
+                configured value, the default applies when omitted.
         """
         super().__init__(text_model=text_model)
         self._base_url = base_url
         self._models = list(models or [])
+        self._timeout = _coerce_timeout(timeout)
 
     def _make_client(self) -> Any:
         """Create and return an OpenAI client instance.
@@ -342,7 +334,7 @@ class OpenAIProvider(AIProvider):
         # minutes). Completions get a generous ceiling for slow local inference
         # (``model.llamacpp.request_timeout_s``, default 900 s);
         # ``available_models`` relies on the no-retry setting to return [] quickly.
-        kwargs["timeout"] = _request_timeout_s()
+        kwargs["timeout"] = self._timeout
         kwargs["max_retries"] = 0
         return openai.OpenAI(**kwargs)
 
@@ -526,6 +518,9 @@ class OpenAIProvider(AIProvider):
             Result dict with keys 'ok', 'data', 'error', 'detail', 'raw_response'.
         """
         response = self._request_completion(client, model_name, messages, max_tokens)
+        # A verbose or thinking model can exhaust the budget mid-JSON; ask once
+        # with more room before validating (finish_reason says it explicitly).
+        response = self._retry_if_truncated(client, model_name, messages, max_tokens, response)
         content, reasoning = self._message_text(response)
         text = content or reasoning
         result = self._parse_and_validate(text)
@@ -582,7 +577,7 @@ class OpenAIProvider(AIProvider):
             lowered = message.lower()
             if _is_timeout_error(exc):
                 result['error'] = 'openai_api_error'
-                result['detail'] = _timeout_detail()
+                result['detail'] = _timeout_detail(self._timeout)
             elif "image input is not supported" in lowered or "mmproj" in lowered:
                 result['error'] = 'vision_not_supported'
                 result['detail'] = VISION_UNSUPPORTED_DETAIL
@@ -631,7 +626,7 @@ class OpenAIProvider(AIProvider):
             )
         except Exception as exc:
             result['error'] = 'openai_api_error'
-            result['detail'] = _timeout_detail() if _is_timeout_error(exc) \
+            result['detail'] = _timeout_detail(self._timeout) if _is_timeout_error(exc) \
                 else f'OpenAI API request failed: {exc}'
             return result
 
@@ -690,7 +685,8 @@ class LlamaCppProvider(OpenAIProvider):
     """
 
     def __init__(self, base_url: str | None = None, gguf_path: str | None = None,
-                 text_model: str | None = None, vision: bool | None = None) -> None:
+                 text_model: str | None = None, vision: bool | None = None,
+                 timeout: float | None = None) -> None:
         """Point an OpenAI-compatible client at the local llama-server.
 
         Args:
@@ -701,10 +697,13 @@ class LlamaCppProvider(OpenAIProvider):
             vision: Whether the loaded model has a projector. ``False`` makes
                 image analysis fail fast with an actionable message instead of
                 a raw server 500; ``None`` leaves the server to decide.
+            timeout: Per-request timeout in seconds; the facade passes the
+                configured value, the default applies when omitted.
         """
         super().__init__(
             base_url=base_url if base_url is not None else _llamacpp_base_url(),
             text_model=text_model,
+            timeout=timeout,
         )
         self._api_key = "local"
         self._vision = vision
@@ -774,6 +773,7 @@ def get_provider(
     llamacpp_base_url: str | None = None,
     llamacpp_gguf_path: str | None = None,
     llamacpp_vision: bool | None = None,
+    request_timeout_s: float | None = None,
     secret_registrar: Callable[[str], None] | None = None,
 ) -> AIProvider:
     """Instantiate and configure a registered provider by name.
@@ -786,6 +786,9 @@ def get_provider(
         llamacpp_gguf_path: Loaded GGUF path for the llama.cpp provider.
         llamacpp_vision: Whether the loaded llama.cpp model can read images
             (a projector is configured). ``None`` leaves it unknown.
+        request_timeout_s: Per-request timeout in seconds (the facade reads
+            ``model.llamacpp.request_timeout_s``); the provider default applies
+            when omitted.
         secret_registrar: Callback registering API keys for redaction.
 
     Returns:
@@ -800,6 +803,8 @@ def get_provider(
     kwargs: dict[str, Any] = {}
     if text_model is not None:
         kwargs["text_model"] = text_model
+    if issubclass(cls, OpenAIProvider):
+        kwargs["timeout"] = request_timeout_s
     if issubclass(cls, LlamaCppProvider):
         if llamacpp_base_url is not None:
             kwargs["base_url"] = llamacpp_base_url

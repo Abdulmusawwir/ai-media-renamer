@@ -1596,6 +1596,7 @@ def get_provider(name: str) -> AIProvider:
         llamacpp_base_url=_llamacpp_base_url(),
         llamacpp_gguf_path=config.get("model", {}).get("llamacpp", {}).get("gguf_path", ""),
         llamacpp_vision=_llamacpp_vision_known(),
+        request_timeout_s=config.get("model", {}).get("llamacpp", {}).get("request_timeout_s"),
         secret_registrar=register_secret,
     )
 

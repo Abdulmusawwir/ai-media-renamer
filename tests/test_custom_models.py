@@ -980,6 +980,21 @@ def test_truncated_completion_retries_with_a_bigger_budget():
     assert client.chat.completions.calls[0]["max_tokens"] == 2048
 
 
+def test_truncated_completion_is_retried_inside_the_flow():
+    provider = engine_providers.OpenAIProvider()
+    truncated = _Response('{"new_filename": "cut', finish_reason="length")
+    complete = _Response('{"new_filename": "complete"}')
+    client = _Client([complete])
+    provider._request_completion = lambda _c, _m, _msgs, _mt: truncated
+
+    result = provider._analyze_messages(
+        client, "m", [{"role": "user", "content": "hi"}], 2048,
+    )
+
+    assert result["ok"] is True
+    assert client.chat.completions.calls[0]["max_tokens"] == 4096
+
+
 def test_complete_response_is_not_retried():
     provider = object.__new__(engine_providers.OpenAIProvider)
     client = _Client([])

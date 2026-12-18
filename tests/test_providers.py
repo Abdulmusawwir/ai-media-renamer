@@ -431,8 +431,10 @@ def _completion(content: str, finish_reason: str = "stop", reasoning: str = ""):
     return response
 
 
-def _provider_with_client(monkeypatch, client):
-    prov = LlamaCppProvider(base_url="http://127.0.0.1:8080/v1", gguf_path="model.gguf")
+def _provider_with_client(monkeypatch, client, timeout=None):
+    prov = LlamaCppProvider(
+        base_url="http://127.0.0.1:8080/v1", gguf_path="model.gguf", timeout=timeout
+    )
     monkeypatch.setattr(prov, "_make_client", lambda: client)
     return prov
 
@@ -507,27 +509,35 @@ class TestMalformedJsonRepair:
 # ---------------------------------------------------------------------------
 
 class TestRequestTimeout:
-    def test_configured_timeout_is_used(self, monkeypatch):
+    def test_configured_timeout_reaches_the_provider(self, monkeypatch):
         monkeypatch.setattr(engine, "config", {
             "model": {"llamacpp": {"request_timeout_s": 42}},
         })
+        captured = {}
+        monkeypatch.setattr(
+            engine._engine_providers,
+            "get_provider",
+            lambda name, **kwargs: captured.update(kwargs),
+        )
+
+        engine.get_provider("llamacpp")
+
+        assert captured["request_timeout_s"] == 42
+
+    def test_configured_timeout_is_used(self):
         with patch("engine.openai.OpenAI") as mock_openai:
-            OpenAIProvider()._make_client()
+            OpenAIProvider(timeout=42)._make_client()
         assert mock_openai.call_args.kwargs["timeout"] == 42
 
-    def test_default_timeout_when_key_is_absent(self, monkeypatch):
-        monkeypatch.setattr(engine, "config", {"model": {"llamacpp": {}}})
+    def test_default_timeout_when_key_is_absent(self):
         with patch("engine.openai.OpenAI") as mock_openai:
             OpenAIProvider()._make_client()
         assert mock_openai.call_args.kwargs["timeout"] == 900
 
     def test_timeout_error_is_readable(self, monkeypatch):
-        monkeypatch.setattr(engine, "config", {
-            "model": {"llamacpp": {"request_timeout_s": 42}},
-        })
         client = MagicMock()
         client.chat.completions.create.side_effect = TimeoutError("Request timed out")
-        prov = _provider_with_client(monkeypatch, client)
+        prov = _provider_with_client(monkeypatch, client, timeout=42)
 
         result = prov.analyze("fake_base64")
 
@@ -538,13 +548,10 @@ class TestRequestTimeout:
         assert client.chat.completions.create.call_count == 1
 
     def test_sdk_timeout_error_is_readable(self, monkeypatch):
-        monkeypatch.setattr(engine, "config", {
-            "model": {"llamacpp": {"request_timeout_s": 30}},
-        })
         client = MagicMock()
         client.chat.completions.create.side_effect = openai.APITimeoutError(
             request=MagicMock())
-        prov = _provider_with_client(monkeypatch, client)
+        prov = _provider_with_client(monkeypatch, client, timeout=30)
 
         result = prov.analyze("fake_base64")
 
