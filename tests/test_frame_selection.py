@@ -1,0 +1,79 @@
+"""Frame selection for video analysis: the most informative frame, not just
+the midpoint, with the old midpoint kept as the fallback."""
+
+from __future__ import annotations
+
+import subprocess
+
+import pytest
+
+import engine
+
+
+class _Completed:
+    def __init__(self, stdout: bytes = b""):
+        self.stdout = stdout
+        self.returncode = 0
+
+
+def test_frame_detail_score_ranks_flat_below_structured(monkeypatch):
+    outputs = {
+        0.1: bytes([0] * (32 * 18)),          # pure black
+        0.2: bytes([255] * (32 * 18)),        # pure white
+        0.3: bytes([0, 255] * (32 * 18 // 2)),  # half black, half white
+    }
+
+    def fake_run(cmd, **kwargs):
+        marker = float(cmd[cmd.index("-ss") + 1])
+        return _Completed(outputs[marker])
+
+    monkeypatch.setattr(engine.subprocess, "run", fake_run)
+
+    flat = engine._frame_detail_score("v.mp4", 0.1)
+    bright = engine._frame_detail_score("v.mp4", 0.2)
+    content = engine._frame_detail_score("v.mp4", 0.3)
+
+    assert content > flat
+    assert content > bright
+    assert flat == 0
+
+
+def test_frame_detail_score_is_zero_when_extraction_fails(monkeypatch):
+    def failing(cmd, **kwargs):
+        raise subprocess.CalledProcessError(1, cmd)
+
+    monkeypatch.setattr(engine.subprocess, "run", failing)
+
+    assert engine._frame_detail_score("v.mp4", 1.0) == 0.0
+
+
+def test_best_frame_offset_picks_the_most_detailed_sample(monkeypatch):
+    monkeypatch.setattr(engine, "get_video_duration", lambda path: 10.0)
+    scores = {1.5: 0.0, 3.0: 0.0, 5.0: 1.0, 7.0: 9.5, 8.5: 2.0}
+    seen: list[float] = []
+
+    def fake_score(video_path, offset, hw_accel=None):
+        seen.append(offset)
+        return scores.get(round(offset, 1), 0.0)
+
+    monkeypatch.setattr(engine, "_frame_detail_score", fake_score)
+
+    assert engine._best_frame_offset("v.mp4") == pytest.approx(7.0)
+    # Every configured sample point was considered.
+    assert len(seen) == len(engine._VIDEO_SAMPLE_FRACTIONS)
+
+
+def test_best_frame_offset_falls_back_to_midpoint(monkeypatch):
+    monkeypatch.setattr(engine, "get_video_duration", lambda path: 4.0)
+    monkeypatch.setattr(engine, "_frame_detail_score", lambda *a, **k: 0.0)
+
+    assert engine._best_frame_offset("v.mp4") == 2.0
+
+
+def test_best_frame_offset_without_duration_probe(monkeypatch):
+    # get_video_duration returns 10.0 when ffprobe fails, so sampling still
+    # yields a sane offset and never a negative seek.
+    monkeypatch.setattr(engine, "get_video_duration", lambda path: 0.0)
+    monkeypatch.setattr(engine, "_frame_detail_score", lambda *a, **k: 0.0)
+
+    assert engine._best_frame_offset("v.mp4") == 1.0

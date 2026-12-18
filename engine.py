@@ -1006,8 +1006,84 @@ def get_video_duration(video_path: str | Path) -> float:
     return duration
 
 
+_VIDEO_SAMPLE_FRACTIONS = (0.02, 0.15, 0.3, 0.5, 0.7, 0.85, 0.98)
+_FRAME_SCORE_SIZE = "32:18"
+
+
+def _frame_detail_score(video_path: str | Path, offset: float,
+                        hw_accel: str | None = None) -> float:
+    """Return how much visible detail the frame at ``offset`` has.
+
+    Decodes one tiny grayscale frame and scores it by standard deviation plus
+    a little mean brightness: a flat black (or flat white) frame scores near
+    zero, while any content - a small overlay sparkle included - raises it.
+    This is what a single midpoint frame cannot see.
+
+    Args:
+        video_path: Path to the video file.
+        offset: Seek position in seconds.
+        hw_accel: Hardware accelerator name or None for software decoding.
+
+    Returns:
+        A positive score, or 0.0 when the frame could not be read.
+    """
+    cmd = ['ffmpeg', '-y', '-hide_banner', '-loglevel', 'error']
+    if hw_accel:
+        cmd.extend(['-hwaccel', hw_accel])
+    cmd.extend([
+        '-ss', f'{max(offset, 0.0):.3f}',
+        '-i', str(video_path),
+        '-vframes', '1',
+        '-vf', f'scale={_FRAME_SCORE_SIZE},format=gray',
+        '-f', 'rawvideo',
+        '-'
+    ])
+    try:
+        pixels = subprocess.run(
+            cmd, capture_output=True, check=True, creationflags=_NO_WINDOW
+        ).stdout
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return 0.0
+    if not pixels:
+        return 0.0
+    count = len(pixels)
+    mean = sum(pixels) / count
+    variance = sum((value - mean) ** 2 for value in pixels) / count
+    return variance ** 0.5 + mean * 0.25
+
+
+def _best_frame_offset(video_path: str | Path, hw_accel: str | None = None) -> float:
+    """Pick the most informative timestamp for a video's single frame.
+
+    The midpoint alone is a blind spot: an overlay that is blank exactly there
+    (a sparkle that only appears at the start, a fade, a transition) would be
+    described as "completely black". Sampling a few cheap low-resolution
+    frames and keeping the most detailed one costs a handful of seeks and
+    leaves the per-asset prompt unchanged.
+
+    Args:
+        video_path: Path to the video file.
+        hw_accel: Hardware accelerator name or None for software decoding.
+
+    Returns:
+        Offset in seconds; the old midpoint when sampling finds nothing.
+    """
+    duration = get_video_duration(video_path)
+    best_offset: float | None = None
+    best_score = 0.0
+    for fraction in _VIDEO_SAMPLE_FRACTIONS:
+        offset = min(duration * fraction, max(duration - 0.1, 0.0))
+        score = _frame_detail_score(video_path, offset, hw_accel)
+        if score > best_score:
+            best_offset, best_score = offset, score
+    if best_offset is None:
+        # Nothing readable (or every sample flat): keep the old midpoint.
+        return max(1.0, duration * 0.5)
+    return best_offset
+
+
 def _extract_frame_to_base64(video_path: str | Path, hw_accel: str | None) -> str | None:
-    """Extract the midpoint frame of a video and return as base64 JPEG.
+    """Extract the most informative frame of a video and return as base64 JPEG.
 
     Args:
         video_path: Path to the video file.
@@ -1016,15 +1092,14 @@ def _extract_frame_to_base64(video_path: str | Path, hw_accel: str | None) -> st
     Returns:
         Base64-encoded JPEG string, or None on failure.
     """
-    duration = get_video_duration(video_path)
-    mid_offset = max(1.0, duration * 0.5)
+    offset = _best_frame_offset(video_path, hw_accel)
 
     cmd = ['ffmpeg', '-y', '-hide_banner', '-loglevel', 'error']
     if hw_accel:
         cmd.extend(['-hwaccel', hw_accel])
 
     cmd.extend([
-        '-ss', str(mid_offset),
+        '-ss', str(offset),
         '-i', str(video_path),
         '-vframes', '1',
         '-vf', f"scale={VIDEO_GRID_SCALE}:-1",
