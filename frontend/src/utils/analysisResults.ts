@@ -49,6 +49,29 @@ export function mergeLiveResult(
   };
 }
 
+/** Newest live result cards kept in memory; older ones stay in Staging. */
+export const MAX_LIVE_RESULTS = 1000;
+
+/**
+ * Keep only the newest `max` result cards, preserving their order.
+ *
+ * Results are keyed by original path in arrival order (an update to an
+ * existing path keeps its position), so the newest entries are at the end.
+ * Returns the input object unchanged when nothing needs trimming, so the
+ * caller can skip a re-render.
+ */
+export function trimLiveResults(
+  results: Record<string, LiveResult>,
+  max: number = MAX_LIVE_RESULTS,
+): { results: Record<string, LiveResult>; trimmed: number } {
+  const keys = Object.keys(results);
+  if (keys.length <= max) return { results, trimmed: 0 };
+  const drop = keys.length - max;
+  const kept: Record<string, LiveResult> = {};
+  for (const key of keys.slice(drop)) kept[key] = results[key];
+  return { results: kept, trimmed: drop };
+}
+
 export function markFileStatus(
   prev: Record<string, FileStatus>,
   name: string,

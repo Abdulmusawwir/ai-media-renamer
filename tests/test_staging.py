@@ -268,6 +268,46 @@ class TestStagingDraftAndPayload:
             _deps.set_active_staging(previous)
 
 
+class TestStagingPreviewCap:
+    """Long batches keep only the newest base64 previews in memory."""
+
+    def test_only_the_newest_previews_stay(self):
+        import copy as _copy
+
+        from server import deps as _deps
+
+        previous = _copy.deepcopy(_deps.ACTIVE_STAGING)
+        try:
+            rows = [
+                {
+                    "original_path": f"D:\\a\\{i}.mp4",
+                    "original_name": f"{i}.mp4",
+                    "base64_data": "AAAA",
+                }
+                for i in range(_deps.STAGING_PREVIEW_CAP + 2)
+            ]
+            _deps.set_active_staging(rows)
+            staged = _deps.get_active_staging()
+            assert len(staged) == _deps.STAGING_PREVIEW_CAP + 2
+            # Oldest two were blanked; the newest cap kept their previews.
+            assert staged[0]["base64_data"] == ""
+            assert staged[1]["base64_data"] == ""
+            assert all(r["base64_data"] == "AAAA" for r in staged[2:])
+        finally:
+            _deps.set_active_staging(previous)
+
+    def test_rows_without_previews_do_not_consume_the_budget(self):
+        from server import deps as _deps
+
+        rows = [
+            {"original_path": "D:\\a\\text.txt", "base64_data": ""},
+            {"original_path": "D:\\a\\one.mp4", "base64_data": "AAAA"},
+            {"original_path": "D:\\a\\two.mp4", "base64_data": "BBBB"},
+        ]
+        assert _deps.cap_staging_previews(rows, cap=1) == 1
+        assert [r["base64_data"] for r in rows] == ["", "", "BBBB"]
+
+
 class TestDiagnosticsAndThumbnail:
     def test_diagnostics_bundle_has_no_raw_data_dir(self):
         import engine as _engine
@@ -327,6 +367,37 @@ class TestDiagnosticsAndThumbnail:
         img.write_bytes(b"x")
         previous = self._with_staged(str(img))
         try:
+            resp = TestClient(app).post("/api/assets/thumbnail", json={"path": str(img)})
+            assert resp.status_code == 200
+            assert resp.json()["base64_data"].startswith("data:image")
+        finally:
+            deps.set_active_staging(previous)
+
+    def test_thumbnail_serves_a_row_whose_preview_was_capped(self, tmp_path, monkeypatch):
+        """A blanked in-memory preview is regenerated from the file on disk."""
+        import copy as _copy
+
+        import engine as _engine
+
+        monkeypatch.setattr(
+            _engine, "process_image_to_base64", lambda p: "data:image/jpeg;base64,zz"
+        )
+        img = tmp_path / "pic.jpg"
+        img.write_bytes(b"x")
+        previous = _copy.deepcopy(deps.ACTIVE_STAGING)
+        deps.set_active_staging(
+            [
+                {
+                    "original_name": "pic.jpg",
+                    "original_path": str(img),
+                    "staged_name": "x",
+                    "base64_data": "AAAA",
+                }
+            ]
+        )
+        try:
+            deps.cap_staging_previews(deps.ACTIVE_STAGING, cap=0)
+            assert deps.get_active_staging()[0]["base64_data"] == ""
             resp = TestClient(app).post("/api/assets/thumbnail", json={"path": str(img)})
             assert resp.status_code == 200
             assert resp.json()["base64_data"].startswith("data:image")

@@ -9,6 +9,8 @@ import {
   markFileStatus,
   mergeLiveResult,
   sessionKey,
+  trimLiveResults,
+  type LiveResult,
 } from "./analysisResults";
 
 describe("basename", () => {
@@ -80,6 +82,30 @@ describe("mergeLiveResult", () => {
       tags: [],
       summary: "",
     });
+  });
+});
+
+describe("trimLiveResults", () => {
+  const build = (count: number) => {
+    let all: Record<string, LiveResult> = {};
+    for (let i = 0; i < count; i += 1) {
+      all = mergeLiveResult(all, { original_path: `p${i}.mp4`, staged_name: `n${i}` });
+    }
+    return all;
+  };
+
+  it("keeps the newest entries in their original order", () => {
+    const { results, trimmed } = trimLiveResults(build(5), 3);
+    expect(trimmed).toBe(2);
+    expect(Object.keys(results)).toEqual(["p2.mp4", "p3.mp4", "p4.mp4"]);
+    expect(results["p4.mp4"].stagedName).toBe("n4");
+  });
+
+  it("returns the input untouched when under the cap", () => {
+    const small = build(3);
+    const outcome = trimLiveResults(small, 3);
+    expect(outcome.trimmed).toBe(0);
+    expect(outcome.results).toBe(small);
   });
 });
 

@@ -250,15 +250,44 @@ def reset_cancel_event() -> threading.Event:
         return _analysis_cancel
 
 
+# In-memory preview budget: a staged row can carry a base64 preview of a few
+# hundred KB, and a long batch would keep every one of them in RAM for the
+# life of the session (100k rows is gigabytes). Only the newest previews stay
+# in memory; older rows keep the key as "" (same row shape) and the Staging
+# page regenerates their hover preview from the file on disk through
+# POST /api/assets/thumbnail. The file on disk is the source of truth.
+STAGING_PREVIEW_CAP = 200
+
+
+def cap_staging_previews(rows: list[dict], cap: int = STAGING_PREVIEW_CAP) -> int:
+    """Blank the base64 preview on all but the newest ``cap`` rows (in place).
+
+    Rows are published in analysis order, so the end of the list is the
+    newest. Returns how many previews were dropped (0 when under the cap).
+    """
+    kept = 0
+    blanked = 0
+    for row in reversed(rows):
+        if not row.get("base64_data"):
+            continue
+        if kept < cap:
+            kept += 1
+        else:
+            row["base64_data"] = ""
+            blanked += 1
+    return blanked
+
+
 def get_active_staging() -> list[dict]:
     """Return the current in-memory staging list (a copy for safety)."""
     return list(ACTIVE_STAGING)
 
 
 def set_active_staging(assets: list[dict]) -> None:
-    """Replace the in-memory staging list."""
+    """Replace the in-memory staging list (previews capped)."""
     ACTIVE_STAGING.clear()
     ACTIVE_STAGING.extend(assets)
+    cap_staging_previews(ACTIVE_STAGING)
 
 
 # Staging draft persistence: autosave PUTs were memory-only, so a backend

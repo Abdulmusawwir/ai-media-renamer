@@ -44,6 +44,7 @@ import {
   markFileStatus,
   mergeLiveResult,
   sessionKey,
+  trimLiveResults,
   type AnalyzedAsset,
   type FileStatus,
   type LiveResult,
@@ -251,6 +252,22 @@ export default function Analysis() {
   }, [showOptions]);
   const [progress, setProgress] = useState<ProgressState>(INITIAL_PROGRESS);
   const [results, setResults] = useState<Record<string, LiveResult>>({});
+  // Mirror of `results` plus the bounded-publish bookkeeping (see
+  // publishResults): a 100k-file run must not grow this map forever.
+  const resultsRef = useRef<Record<string, LiveResult>>({});
+  const resultsTrimNotifiedRef = useRef(false);
+  const publishResults = useCallback((next: Record<string, LiveResult>) => {
+    const { results: bounded, trimmed } = trimLiveResults(next);
+    resultsRef.current = bounded;
+    setResults(bounded);
+    if (trimmed > 0 && !resultsTrimNotifiedRef.current) {
+      resultsTrimNotifiedRef.current = true;
+      setProgress((p) => ({
+        ...p,
+        log: [...p.log, "older result cards trimmed - every row is in Staging"],
+      }));
+    }
+  }, []);
   const [completedCount, setCompletedCount] = useState(0);
   const [fileStatus, setFileStatus] = useState<Record<string, FileStatus>>({});
   // When the asset currently being analysed started. Analysis is sequential
@@ -357,7 +374,7 @@ export default function Analysis() {
           cleanEndRef.current = true;
           setLostCheck({ phase: null, runId });
           setStaged(res.assets);
-          setResults((prev) => res.assets.reduce(mergeLiveResult, prev));
+          publishResults(res.assets.reduce(mergeLiveResult, resultsRef.current));
           if (run.status === "complete") {
             setCompletedCount(res.assets.length);
             setProgress((p) => ({
@@ -414,7 +431,7 @@ export default function Analysis() {
         ],
       }));
     },
-    [setStaged, toast],
+    [setStaged, toast, publishResults],
   );
 
   function openConnection(params: AnalysisParams) {
@@ -479,7 +496,7 @@ export default function Analysis() {
           const name = asset?.original_name;
           const path = asset?.original_path;
           if (asset && path) {
-            setResults((prev) => mergeLiveResult(prev, asset));
+            publishResults(mergeLiveResult(resultsRef.current, asset));
             setFileStatus((prev) => markFileStatus(prev, path, "done"));
           }
           setProgress((p) => ({
@@ -587,7 +604,7 @@ export default function Analysis() {
             .then((res) => {
               if (!res.run || !runIdRef.current || res.run.id === runIdRef.current) {
                 setStaged(res.assets);
-                setResults((prev) => res.assets.reduce(mergeLiveResult, prev));
+                publishResults(res.assets.reduce(mergeLiveResult, resultsRef.current));
               }
             })
             .catch(() => {
@@ -725,6 +742,8 @@ export default function Analysis() {
     setCancelRequested(false);
     setLostCheck({ phase: null, runId: null });
     setResults({});
+    resultsRef.current = {};
+    resultsTrimNotifiedRef.current = false;
     setCompletedCount(0);
     setFileStatus(initialFileStatus(runFiles));
     setProgress({
