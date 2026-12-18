@@ -326,9 +326,38 @@ def get_active_categories() -> tuple[str, ...]:
     return get_profile_categories(get_active_profile())
 
 
+# Shared naming rules for profiles that name visual media. Defined once here
+# instead of being repeated (and drifting) across every profile prompt.
+FILENAME_STYLE_BLOCK = """
+
+FILENAME STYLE (applies to new_filename):
+- Never repeat the chosen category's words (no "abstract_art_", "particles_", "fire_smoke_" prefixes).
+- No generic suffixes or filler ("fx", "vfx", "effect", "animation", "background")
+  unless that is the actual subject.
+- Do not name the background or the medium ("black_background", "white_background")
+  unless the background is the subject; overlays sit on black by nature.
+- Use only nouns and shapes the image actually shows: no "sphere" for a flat splatter,
+  no "crystal" for a bubble, no "fireball" for smoke.
+- Use the real hue words (pink, cyan, magenta, orange) instead of defaulting to red or blue.
+- Keep 3-6 keywords in snake_case with no spaces; these rules refine the style above,
+  never override a profile's own instructions."""
+
+# Text-only naming profiles (documents, spreadsheets, audio) have no image
+# content, so the visual filename rules would only add noise to their prompts.
+TEXT_ONLY_PROFILES = frozenset({"document_naming", "spreadsheet_naming", "audio_naming"})
+
+
 def get_active_prompt() -> str:
-    """Return the active prompt text with categories expanded into the template."""
-    return get_profile_prompt(get_active_profile())
+    """Return the active prompt text with categories expanded into the template.
+
+    Media profiles also get the shared :data:`FILENAME_STYLE_BLOCK` appended;
+    text-only profiles (documents, spreadsheets, audio) do not.
+    """
+    profile = get_active_profile()
+    prompt = get_profile_prompt(profile)
+    if profile not in TEXT_ONLY_PROFILES:
+        prompt += FILENAME_STYLE_BLOCK
+    return prompt
 
 
 def set_active_profile(name: str) -> None:
