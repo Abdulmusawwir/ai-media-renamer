@@ -16,6 +16,7 @@ import asyncio
 import logging
 import os
 import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -29,6 +30,17 @@ from server.ws import make_event, manager
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["analysis"])
+
+# AI failures that a second identical attempt cannot fix: the model has no
+# vision support or no key is configured. Retrying those would only waste the
+# user's time (minutes on a big local model), so they fail on the first try.
+_NON_RETRYABLE_AI_ERRORS = frozenset({"vision_not_supported", "api_key_missing"})
+
+# One retry, after a short pause. The usual cause is a local-server hiccup
+# (a dropped loopback request, a model still settling), and an identical
+# rerun normally succeeds; half a second is enough to let the server recover
+# without making a genuinely dead server feel slower than it already does.
+_AI_RETRY_PAUSE_SECONDS = 0.5
 
 
 def _resolve_input_path(raw: str) -> Path:
@@ -262,10 +274,25 @@ def run_analysis(
             asset_profile = engine.resolve_profile_for_path(path, profile)
             try:
                 with engine.profile_scope(asset_profile):
-                    if is_text:
-                        ai = engine.analyze_document_with_ai(preview)
-                    else:
-                        ai = engine.analyze_asset_with_ai(preview)
+                    analyze = (
+                        engine.analyze_document_with_ai
+                        if is_text
+                        else engine.analyze_asset_with_ai
+                    )
+                    ai = analyze(preview)
+                    if not ai.get("ok") and ai.get("error") not in _NON_RETRYABLE_AI_ERRORS:
+                        # Retry only the AI step - extraction is deterministic
+                        # and expensive, so it is never repeated. The retry is
+                        # traced in the run log (no new WS event type, so the
+                        # event schema stays unchanged); the user sees the
+                        # existing asset_error only if both attempts fail.
+                        logger.info(
+                            "analysis: retrying %r after AI error %r",
+                            path.name,
+                            ai.get("error") or ai.get("detail") or "unknown",
+                        )
+                        time.sleep(_AI_RETRY_PAUSE_SECONDS)
+                        ai = analyze(preview)
                     if not ai.get("ok"):
                         detail = ai.get("detail") or ai.get("error") or "analysis failed"
                         emit(make_event(
