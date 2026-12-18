@@ -1080,3 +1080,197 @@ def test_environment_treats_configured_mmproj_as_vision(monkeypatch, tmp_path):
 
     assert env["model_available"] is True
     assert "my-qwen" in env["vision_models"]
+    assert env["active_vision"] is True
+
+
+def test_environment_reports_a_text_only_active_model(monkeypatch, tmp_path):
+    class _Provider:
+        def available_models(self):
+            return ["qwen2.5vl:7b", "my-text"]
+
+    monkeypatch.setattr(engine, "_llamacpp_server_running", lambda: True)
+    monkeypatch.setattr(engine, "get_provider", lambda name: _Provider())
+    monkeypatch.setattr(engine, "_resolve_binary_path", lambda name: r"C:\bin\x.exe")
+    monkeypatch.setattr(engine, "config", {
+        "model": {"llamacpp": {"gguf_path": str(tmp_path / "text.gguf"),
+                               "gguf_name": "my-text"}},
+    })
+
+    env = engine.check_environment()
+
+    # Other models on the server may be vision-capable, but the ACTIVE one is not.
+    assert env["model_available"] is True
+    assert env["active_vision"] is False
+
+
+def test_environment_active_vision_is_unknown_without_a_configured_model(monkeypatch):
+    class _Provider:
+        def available_models(self):
+            return ["whatever"]
+
+    monkeypatch.setattr(engine, "_llamacpp_server_running", lambda: True)
+    monkeypatch.setattr(engine, "get_provider", lambda name: _Provider())
+    monkeypatch.setattr(engine, "_resolve_binary_path", lambda name: r"C:\bin\x.exe")
+    monkeypatch.setattr(engine, "config", {"model": {"llamacpp": {}}})
+
+    assert engine.check_environment()["active_vision"] is None
+
+
+# ---------------------------------------------------------------------------
+# GGUF metadata in the picker (and its cache)
+# ---------------------------------------------------------------------------
+
+
+def test_gguf_model_info_is_cached_until_the_file_changes(monkeypatch, tmp_path):
+    import engine_gguf
+
+    model = _write_gguf(tmp_path / "m.gguf", {
+        "general.architecture": "testarch",
+        "testarch.context_length": 32768,
+    })
+    reads: list[Path] = []
+    real = engine_gguf._read_metadata
+
+    def _counting(path, keep=None):
+        reads.append(Path(path))
+        return real(path, keep)
+
+    monkeypatch.setattr(engine_gguf, "_read_metadata", _counting)
+
+    first = engine.gguf_model_info(model)
+    second = engine.gguf_model_info(model)
+
+    assert first == second == {"architecture": "testarch", "context_length": 32768}
+    assert len(reads) == 1  # the second call came from the cache
+
+    # A different size/mtime is a different cache key: read again.
+    _write_gguf(model, {
+        "general.architecture": "testarch",
+        "testarch.context_length": 16384,
+        "testarch.block_count": 2,
+    })
+    assert engine.gguf_model_info(model)["context_length"] == 16384
+    assert len(reads) == 2
+
+
+def test_discover_models_carries_the_gguf_header_facts(monkeypatch, tmp_path):
+    models_dir = tmp_path / "models"
+    models_dir.mkdir(parents=True)
+    _write_gguf(models_dir / "moe.gguf", {
+        "general.architecture": "qwen35moe",
+        "qwen35moe.expert_count": 256,
+        "qwen35moe.expert_used_count": 8,
+        "qwen35moe.context_length": 32768,
+    })
+    monkeypatch.setattr(engine, "config", {
+        "model": {"llamacpp": {"model_dir": str(models_dir)}},
+    })
+
+    entry = engine.discover_llamacpp_models()[0]
+
+    assert entry["metadata"] == {
+        "architecture": "qwen35moe",
+        "expert_count": 256,
+        "expert_used_count": 8,
+        "context_length": 32768,
+    }
+
+
+def test_launcher_asking_for_more_context_than_trained_warns(monkeypatch, tmp_path):
+    model = _write_gguf(tmp_path / "m.gguf", {
+        "general.architecture": "testarch",
+        "testarch.context_length": 32768,
+    })
+    script = tmp_path / "run.bat"
+    script.write_text(
+        f'llama-server.exe -m "{model}" --alias big -c 65536\n', encoding="utf-8",
+    )
+    monkeypatch.setattr(engine, "_llamacpp_install_dirs", lambda: [tmp_path])
+    monkeypatch.setattr(engine, "hardware_info", lambda refresh=False: {
+        "gpus": [{"name": "Test GPU", "vram_mb": 16384}],
+        "vram_total_mb": 16384, "ram_mb": 32768,
+    })
+
+    profile = engine.discover_llamacpp_launchers()[0]
+
+    assert profile["metadata"]["context_length"] == 32768
+    assert any("64K" in w and "32K" in w for w in profile["warnings"])
+    assert "64K" in profile["fit"]["message"]
+    assert "32K" in profile["fit"]["message"]
+
+
+def test_launcher_within_trained_context_has_no_warning(monkeypatch, tmp_path):
+    model = _write_gguf(tmp_path / "m.gguf", {
+        "general.architecture": "testarch",
+        "testarch.context_length": 32768,
+    })
+    script = tmp_path / "run.bat"
+    script.write_text(f'llama-server.exe -m "{model}" -c 16384\n', encoding="utf-8")
+    monkeypatch.setattr(engine, "_llamacpp_install_dirs", lambda: [tmp_path])
+    monkeypatch.setattr(engine, "hardware_info", lambda refresh=False: {
+        "gpus": [], "vram_total_mb": 0, "ram_mb": 16384,
+    })
+
+    profile = engine.discover_llamacpp_launchers()[0]
+
+    assert not any("trained for" in w for w in profile["warnings"])
+    assert "trained for" not in profile["fit"]["message"]
+
+
+# ---------------------------------------------------------------------------
+# External / remote server reporting
+# ---------------------------------------------------------------------------
+
+
+def test_loopback_url_detection():
+    assert engine._is_loopback_url("http://127.0.0.1:8080/v1") is True
+    assert engine._is_loopback_url("http://localhost:8080/v1") is True
+    assert engine._is_loopback_url("http://[::1]:8080/v1") is True
+    assert engine._is_loopback_url("http://192.168.1.20:8080/v1") is False
+    assert engine._is_loopback_url("") is False
+
+
+def test_llamacpp_status_marks_a_remote_server(monkeypatch):
+    monkeypatch.setattr(engine, "_llamacpp_server_running", lambda: True)
+    monkeypatch.setattr(engine, "_llamacpp_proc", None)
+    monkeypatch.setattr(engine, "_llamacpp_base_url", lambda: "http://10.0.0.5:8080/v1")
+
+    status = engine.llamacpp_status()
+
+    assert status["running"] is True
+    assert status["owned"] is False
+    assert status["local"] is False
+
+
+def test_installed_models_drops_local_hints_for_a_remote_server(monkeypatch):
+    monkeypatch.setattr(engine, "llamacpp_status", lambda: {
+        "running": True, "owned": False,
+        "base_url": "http://10.0.0.5:8080/v1", "local": False,
+    })
+    monkeypatch.setattr(engine, "_llamacpp_model_dir", lambda: Path(r"C:\models"))
+    monkeypatch.setattr(engine, "_llamacpp_install_dirs", lambda: [])
+    monkeypatch.setattr(engine, "discover_llamacpp_models", lambda dirs=None: [{
+        "name": "m", "path": r"C:\models\m.gguf", "size_bytes": 1,
+        "vision": False, "mmproj": None, "active": False,
+        "fit": {"level": "gpu", "message": "local numbers", "speed": ""},
+        "metadata": None,
+    }])
+    monkeypatch.setattr(engine, "discover_llamacpp_launchers", lambda dirs=None: [{
+        "id": "p", "name": "p", "source": "s", "model_path": r"C:\models\m.gguf",
+        "fit": {"level": "gpu", "message": "local numbers", "speed": ""},
+    }])
+    monkeypatch.setattr(engine, "hardware_info", lambda refresh=False: {
+        "gpus": [{"name": "Local GPU", "vram_mb": 12288}],
+        "vram_total_mb": 12288, "ram_mb": 32768,
+    })
+    monkeypatch.setattr(engine, "find_llamacpp_server", lambda: {
+        "found": False, "path": "", "source": "",
+    })
+
+    result = models_route.installed_models()
+
+    assert result.server.local is False
+    assert result.hardware.vram_total_mb == 0
+    assert result.hardware.gpus == []
+    assert result.models[0].fit is None
+    assert result.profiles[0].fit is None

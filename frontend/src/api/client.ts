@@ -378,6 +378,14 @@ export interface ModelFit {
   ram_mb: number;
 }
 
+/** GGUF header facts shown on a model row. */
+export interface ModelMetadata {
+  architecture: string;
+  expert_count: number;
+  expert_used_count: number;
+  context_length: number;
+}
+
 /** One GGUF discovered in the local model directory. */
 export interface InstalledModel {
   name: string;
@@ -387,6 +395,7 @@ export interface InstalledModel {
   mmproj: string | null;
   active: boolean;
   fit: ModelFit | null;
+  metadata?: ModelMetadata | null;
 }
 
 /** A llama-server command line recovered from a launcher script on disk. */
@@ -405,6 +414,7 @@ export interface LauncherProfile {
   available: boolean;
   warnings: string[];
   fit: ModelFit | null;
+  metadata?: ModelMetadata | null;
 }
 
 /** The model llama-server is currently configured with. */
@@ -421,6 +431,8 @@ export interface LocalModelServer {
   /** True when this backend started the server (as opposed to an external one). */
   owned: boolean;
   base_url: string;
+  /** False when base_url points at another machine (hardware hints unknown). */
+  local?: boolean;
 }
 
 export interface GpuInfo {

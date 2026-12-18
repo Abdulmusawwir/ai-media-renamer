@@ -1074,6 +1074,8 @@ export interface components {
          *     and defaults would make every property optional in the generated TS types.
          */
         EnvironmentResponse: {
+            /** Active Vision */
+            active_vision: boolean | null;
             /** Errors */
             errors: string[];
             /** Exiftool */
@@ -1135,6 +1137,7 @@ export interface components {
              */
             active: boolean;
             fit?: components["schemas"]["ModelFit"] | null;
+            metadata?: components["schemas"]["ModelMetadata"] | null;
             /** Mmproj */
             mmproj?: string | null;
             /** Name */
@@ -1187,6 +1190,7 @@ export interface components {
             fit?: components["schemas"]["ModelFit"] | null;
             /** Id */
             id: string;
+            metadata?: components["schemas"]["ModelMetadata"] | null;
             /** Mmproj Path */
             mmproj_path?: string | null;
             /** Model Path */
@@ -1238,6 +1242,11 @@ export interface components {
         LocalModelServer: {
             /** Base Url */
             base_url: string;
+            /**
+             * Local
+             * @default true
+             */
+            local: boolean;
             /** Owned */
             owned: boolean;
             /** Running */
@@ -1381,6 +1390,32 @@ export interface components {
              * @default 0
              */
             vram_mb: number;
+        };
+        /**
+         * ModelMetadata
+         * @description GGUF header facts shown on a model row (architecture, experts, context).
+         */
+        ModelMetadata: {
+            /**
+             * Architecture
+             * @default
+             */
+            architecture: string;
+            /**
+             * Context Length
+             * @default 0
+             */
+            context_length: number;
+            /**
+             * Expert Count
+             * @default 0
+             */
+            expert_count: number;
+            /**
+             * Expert Used Count
+             * @default 0
+             */
+            expert_used_count: number;
         };
         /**
          * ModelTestResponse

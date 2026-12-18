@@ -52,11 +52,13 @@ import { Tooltip } from "../components/Tooltip";
 import { Spinner } from "../components/Skeleton";
 import {
   ANALYSIS_STEPS,
+  VISION_MODEL_REQUIRED,
   autoRouteEnabled,
   classifyFile,
   formatElapsed,
   profileOptions,
   stepIndexFor,
+  visionBlockReason,
 } from "../features/analysis/helpers";
 import { useElapsed } from "../features/analysis/useElapsed";
 import { LostConnectionBanner } from "../features/analysis/LostConnectionBanner";
@@ -657,6 +659,10 @@ export default function Analysis() {
     // Profile-aware model gate: visual files need a vision model; a
     // text-only run (documents/spreadsheets/audio) can use a text model.
     const needsVision = runFiles.some((f) => classifyFile(f, configRecord) === "visual");
+    // The specific, actionable message wins: a text-only active model is the
+    // real problem even when some OTHER vision model is on the server.
+    const visionBlocked = visionBlockReason(needsVision, env.active_vision);
+    if (visionBlocked) return visionBlocked;
     if (needsVision && !env.model_available) return "No AI model downloaded yet.";
     if (!needsVision && runFiles.length > 0 && !env.model_available && !env.text_model_available)
       return "No AI model downloaded yet.";
@@ -1160,15 +1166,21 @@ export default function Analysis() {
       {runBlockReason && !progress.running && (
         <div className="flex flex-wrap items-center gap-2 text-sm text-warn" role="status">
           <span>{runBlockReason}</span>
-          {aiBlocked && (
-            <SmallButton
-              type="button"
-              onClick={() => {
-                void onOpenSetup();
-              }}
-            >
-              Set up AI
+          {runBlockReason === VISION_MODEL_REQUIRED ? (
+            <SmallButton type="button" onClick={() => navigate("/models")}>
+              Open Models
             </SmallButton>
+          ) : (
+            aiBlocked && (
+              <SmallButton
+                type="button"
+                onClick={() => {
+                  void onOpenSetup();
+                }}
+              >
+                Set up AI
+              </SmallButton>
+            )
           )}
         </div>
       )}

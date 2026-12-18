@@ -570,6 +570,17 @@
       "EnvironmentResponse": {
         "description": "Tool/service availability snapshot (one key per ``check_environment``).\n\nFields are required (no defaults) on purpose: the route always sends them,\nand defaults would make every property optional in the generated TS types.",
         "properties": {
+          "active_vision": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Vision"
+          },
           "errors": {
             "items": {
               "type": "string"
@@ -617,6 +628,7 @@
           "exiftool",
           "llamacpp_running",
           "model_available",
+          "active_vision",
           "text_model_available",
           "vision_models",
           "text_models",
@@ -693,6 +705,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ModelFit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelMetadata"
               },
               {
                 "type": "null"
@@ -830,6 +852,16 @@
             "title": "Id",
             "type": "string"
           },
+          "metadata": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelMetadata"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "mmproj_path": {
             "anyOf": [
               {
@@ -915,6 +947,11 @@
           "base_url": {
             "title": "Base Url",
             "type": "string"
+          },
+          "local": {
+            "default": true,
+            "title": "Local",
+            "type": "boolean"
           },
           "owned": {
             "title": "Owned",
@@ -1196,6 +1233,33 @@
           "message"
         ],
         "title": "ModelFit",
+        "type": "object"
+      },
+      "ModelMetadata": {
+        "description": "GGUF header facts shown on a model row (architecture, experts, context).",
+        "properties": {
+          "architecture": {
+            "default": "",
+            "title": "Architecture",
+            "type": "string"
+          },
+          "context_length": {
+            "default": 0,
+            "title": "Context Length",
+            "type": "integer"
+          },
+          "expert_count": {
+            "default": 0,
+            "title": "Expert Count",
+            "type": "integer"
+          },
+          "expert_used_count": {
+            "default": 0,
+            "title": "Expert Used Count",
+            "type": "integer"
+          }
+        },
+        "title": "ModelMetadata",
         "type": "object"
       },
       "ModelTestResponse": {

@@ -247,17 +247,26 @@ def installed_models() -> InstalledModelsResponse:
             alias=str(llamacpp.get("gguf_name") or ""),
         )
     discovered = engine.discover_llamacpp_models(engine._llamacpp_install_dirs())
+    profiles = [
+        LauncherProfile.model_validate(p)
+        for p in engine.discover_llamacpp_launchers()
+    ]
+    server = LocalModelServer.model_validate(engine.llamacpp_status())
+    hardware = HardwareInfo.model_validate(engine.hardware_info())
+    if not server.local:
+        # A llama-server on another machine tells us nothing about this
+        # machine's VRAM, so the fit hints would be actively misleading.
+        discovered = [{**m, "fit": None} for m in discovered]
+        profiles = [p.model_copy(update={"fit": None}) for p in profiles]
+        hardware = HardwareInfo()
     return InstalledModelsResponse(
         model_dir=str(engine._llamacpp_model_dir()),
         models=[InstalledModelEntry.model_validate(m) for m in discovered],
-        profiles=[
-            LauncherProfile.model_validate(p)
-            for p in engine.discover_llamacpp_launchers()
-        ],
+        profiles=profiles,
         active=active,
-        server=LocalModelServer.model_validate(engine.llamacpp_status()),
+        server=server,
         llamacpp=LlamaCppBinary.model_validate(engine.find_llamacpp_server()),
-        hardware=HardwareInfo.model_validate(engine.hardware_info()),
+        hardware=hardware,
     )
 
 

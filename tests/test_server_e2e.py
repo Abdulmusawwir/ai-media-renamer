@@ -58,6 +58,7 @@ def test_rest_smoke():
         "exiftool",
         "llamacpp_running",
         "model_available",
+        "active_vision",
         "text_model_available",
         "vision_models",
         "text_models",

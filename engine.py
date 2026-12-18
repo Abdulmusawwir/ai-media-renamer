@@ -2207,11 +2207,27 @@ def check_environment(profile: list[str] | None = None) -> dict[str, Any]:
         if not model_available and profile and local_models and "vision_model" not in needs:
             model_available = True
 
+    # Whether the ACTIVE model reads images, which is stronger than "some
+    # vision model exists". Unknown when nothing is configured (an external
+    # server may still be serving a vision model).
+    active_vision: bool | None = None
+    if llamacpp_running:
+        llamacpp_cfg = config.get("model", {}).get("llamacpp", {}) or {}
+        mmproj = str(llamacpp_cfg.get("mmproj_path") or "")
+        configured = str(
+            llamacpp_cfg.get("gguf_name") or llamacpp_cfg.get("gguf_path") or ""
+        )
+        if (mmproj and Path(mmproj).exists()) or llamacpp_cfg.get("vision") is True:
+            active_vision = True
+        elif configured:
+            active_vision = False
+
     return {
         "ffmpeg": bool(ffmpeg_path),
         "exiftool": bool(exiftool_path),
         "llamacpp_running": llamacpp_running,
         "model_available": model_available,
+        "active_vision": active_vision,
         "vision_models": vision_models,
         "text_models": text_models,
         "text_model_available": bool(text_models),
@@ -2690,6 +2706,19 @@ def configure_llamacpp_install(model_name: str, gguf_path: Path,
     save_config()
 
 
+def _is_loopback_url(url: str) -> bool:
+    """Return True when ``url`` points at this machine (127.0.0.0/8, ::1, localhost)."""
+    import urllib.parse
+
+    try:
+        host = (urllib.parse.urlsplit(str(url)).hostname or "").strip().lower()
+    except ValueError:
+        return False
+    if host in {"localhost", "::1", "0:0:0:0:0:0:0:1"}:
+        return True
+    return host.startswith("127.")
+
+
 def _llamacpp_host_port() -> tuple[str, int]:
     """Return (host, port) parsed from the llama.cpp base URL.
 
@@ -3018,6 +3047,7 @@ def discover_llamacpp_models(extra_dirs: list[str | Path] | None = None) -> list
                 "mmproj": str(mmproj) if mmproj else None,
                 "active": bool(active_key) and _path_key(gguf) == active_key,
                 "fit": estimate_model_fit(gguf, mmproj),
+                "metadata": _model_metadata(gguf),
             })
     found.sort(key=lambda entry: (not entry["active"], entry["name"].lower()))
     return found
@@ -3592,6 +3622,10 @@ def discover_llamacpp_launchers(extra_dirs: list[str | Path] | None = None) -> l
         mode = "vision, " if profile.get("vision") else ""
         profile["name"] = f"{profile['name']} ({mode}{ctx_label})"
     for profile in profiles:
+        warning = _context_warning(profile["model_path"], profile.get("ctx"))
+        if warning:
+            profile.setdefault("warnings", []).append(warning)
+        profile["metadata"] = _model_metadata(profile["model_path"])
         profile["fit"] = estimate_model_fit(
             profile["model_path"],
             profile.get("mmproj_path"),
@@ -3919,6 +3953,41 @@ def _fit_architecture_note(info: dict[str, Any]) -> str:
     return note
 
 
+def _context_label(tokens: int) -> str:
+    """Short context length for UI text: ``32768`` -> ``32K``."""
+    if tokens >= 1024:
+        value = tokens / 1024
+        return f"{value:g}K" if value == int(value) else f"{value:.1f}K"
+    return str(tokens)
+
+
+def _model_metadata(path: str | Path) -> dict[str, Any] | None:
+    """The GGUF header facts shown on a model row (``None`` when unreadable)."""
+    info = gguf_model_info(path)
+    if not info:
+        return None
+    return {
+        "architecture": str(info.get("architecture") or ""),
+        "expert_count": int(info.get("expert_count") or 0),
+        "expert_used_count": int(info.get("expert_used_count") or 0),
+        "context_length": int(info.get("context_length") or 0),
+    }
+
+
+def _context_warning(model_path: str | Path, ctx: int | None) -> str:
+    """Warn when a launcher asks for more context than the model was trained for."""
+    if not ctx:
+        return ""
+    trained = int(gguf_model_info(model_path).get("context_length") or 0)
+    if trained and int(ctx) > trained:
+        return (
+            f"The launcher asks for {_context_label(int(ctx))} context but this "
+            f"model was trained for {_context_label(trained)}."
+        )
+    return ""
+
+
+
 def estimate_model_fit(gguf_path: str | Path, mmproj_path: str | Path | None = None,
                        ctx: int | None = None,
                        extra_args: str | None = None) -> dict[str, Any]:
@@ -3966,6 +4035,16 @@ def estimate_model_fit(gguf_path: str | Path, mmproj_path: str | Path | None = N
         kv_mb = _heuristic_kv_mb(ctx_tokens)
     required_mb = weights_mb + kv_mb
     arch_note = _fit_architecture_note(model_info)
+    trained_ctx = int(model_info.get("context_length") or 0)
+    try:
+        requested_ctx = int(ctx or 0)
+    except (TypeError, ValueError):
+        requested_ctx = 0
+    if requested_ctx and trained_ctx and requested_ctx > trained_ctx:
+        arch_note += (
+            f" The launcher asks for {_context_label(requested_ctx)} context but this "
+            f"model was trained for {_context_label(trained_ctx)}."
+        )
 
     hw = hardware_info()
     vram_mb = int(hw.get("vram_total_mb") or 0)
@@ -4101,13 +4180,16 @@ def llamacpp_status() -> dict[str, Any]:
     """Report whether the local server answers and who started it.
 
     ``owned`` is True only for a process this backend spawned, which is the
-    only kind the app may stop or restart.
+    only kind the app may stop or restart. ``local`` is False when the base URL
+    points at another machine, where hardware and fit hints do not apply.
     """
     proc = _llamacpp_proc
+    base_url = _llamacpp_base_url()
     return {
         "running": _llamacpp_server_running(),
         "owned": proc is not None and proc.poll() is None,
-        "base_url": _llamacpp_base_url(),
+        "base_url": base_url,
+        "local": _is_loopback_url(base_url),
     }
 
 

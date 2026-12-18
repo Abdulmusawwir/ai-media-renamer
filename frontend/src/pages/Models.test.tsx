@@ -4,6 +4,18 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const activateMutate = vi.hoisted(() => vi.fn());
+const serverState = vi.hoisted(() => ({
+  current: {
+    running: true,
+    owned: false,
+    base_url: "http://127.0.0.1:8080/v1",
+  } as {
+    running: boolean;
+    owned: boolean;
+    base_url: string;
+    local?: boolean;
+  },
+}));
 const statusData = vi.hoisted(() => ({
   current: null as null | {
     state: string;
@@ -57,6 +69,12 @@ vi.mock("../hooks/api", () => ({
             vram_mb: 12288,
             ram_mb: 32768,
           },
+          metadata: {
+            architecture: "qwen2",
+            expert_count: 0,
+            expert_used_count: 0,
+            context_length: 32768,
+          },
         },
       ],
       profiles: [
@@ -95,11 +113,19 @@ vi.mock("../hooks/api", () => ({
           server_exe: "C:\\llama\\llama-server.exe",
           vision: true,
           available: true,
-          warnings: [],
+          warnings: [
+            "The launcher asks for 32K context but this model was trained for 16K.",
+          ],
           fit: {
             level: "mixed",
             message: "Bigger context needs shared memory",
             speed: "~90 s per asset",
+          },
+          metadata: {
+            architecture: "qwen2",
+            expert_count: 8,
+            expert_used_count: 2,
+            context_length: 16384,
           },
         },
         {
@@ -125,11 +151,7 @@ vi.mock("../hooks/api", () => ({
         vision: false,
         alias: "qwen-local",
       },
-      server: {
-        running: true,
-        owned: false,
-        base_url: "http://127.0.0.1:8080/v1",
-      },
+      server: serverState.current,
       llamacpp: {
         found: true,
         path: "C:\\llama\\llama-server.exe",
@@ -170,11 +192,19 @@ describe("Models local AI", () => {
     cleanup();
     activateMutate.mockReset();
     statusData.current = null;
+    serverState.current = {
+      running: true,
+      owned: false,
+      base_url: "http://127.0.0.1:8080/v1",
+    };
   });
 
   it("shows the active local model, hardware and external server status", () => {
     renderPage();
-    expect(screen.getByText("Running (external)")).toBeTruthy();
+    expect(screen.getByText("External server")).toBeTruthy();
+    expect(
+      screen.getByText(/Started outside the app - this app cannot restart or unload it/)
+    ).toBeTruthy();
     expect(screen.getByText("qwen-local")).toBeTruthy();
     expect(screen.getByText("http://127.0.0.1:8080/v1")).toBeTruthy();
     expect(screen.getByText("2.00 GB")).toBeTruthy();
@@ -183,6 +213,35 @@ describe("Models local AI", () => {
     // The rough per-asset time sits next to the fit explanation, before a
     // big model is picked for a big folder.
     expect(screen.getByText("~15 s per asset")).toBeTruthy();
+  });
+
+  it("says hardware is unknown for a server on another machine", () => {
+    serverState.current = {
+      running: true,
+      owned: false,
+      base_url: "http://10.0.0.5:8080/v1",
+      local: false,
+    };
+    renderPage();
+    expect(screen.getByText(/Remote server - hardware unknown/)).toBeTruthy();
+    expect(screen.queryByText(/NVIDIA RTX 4070/)).toBeNull();
+  });
+
+  it("shows GGUF header facts and the trained-context warning", () => {
+    renderPage();
+    // Discovered model row: architecture + trained context, and a text model
+    // says so instead of a bare dash.
+    expect(screen.getByText("qwen2 · 32K max context")).toBeTruthy();
+    expect(screen.getAllByText("Text only").length).toBeGreaterThan(0);
+    // The 32K launcher variant is a MoE asking for more context than trained.
+    fireEvent.change(
+      screen.getByRole("combobox", { name: "Variant for qwen" }),
+      { target: { value: "p3" } }
+    );
+    expect(screen.getByText("qwen2 · 2/8 experts · 16K max context")).toBeTruthy();
+    expect(
+      screen.getByText(/The launcher asks for 32K context but this model was trained for 16K/)
+    ).toBeTruthy();
   });
 
   it("groups profiles of one model into one row with a variant selector", () => {
@@ -200,16 +259,19 @@ describe("Models local AI", () => {
   });
 
   it("activates the selected variant with only its id", async () => {
+    serverState.current = {
+      running: true,
+      owned: true,
+      base_url: "http://127.0.0.1:8080/v1",
+    };
     renderPage();
-    expect(screen.getByText("8K context")).toBeTruthy();
+    const selector = screen.getByRole("combobox", { name: "Variant for qwen" }) as HTMLSelectElement;
+    expect(selector.value).toBe("p1");
     expect(screen.getByText("Small profile fits in VRAM")).toBeTruthy();
 
-    fireEvent.change(
-      screen.getByRole("combobox", { name: "Variant for qwen" }),
-      { target: { value: "p3" } }
-    );
+    fireEvent.change(selector, { target: { value: "p3" } });
 
-    expect(screen.getByText("32K context")).toBeTruthy();
+    expect(selector.value).toBe("p3");
     expect(screen.getByText("Bigger context needs shared memory")).toBeTruthy();
     expect(screen.queryByText("Small profile fits in VRAM")).toBeNull();
 
@@ -219,7 +281,22 @@ describe("Models local AI", () => {
     });
   });
 
+  it("explains instead of activating while an external server runs", async () => {
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "Use qwen" }));
+
+    expect(
+      screen.getByText(/An external llama-server is running/)
+    ).toBeTruthy();
+    expect(activateMutate).not.toHaveBeenCalled();
+  });
+
   it("sends a vision override only after the checkbox changes", async () => {
+    serverState.current = {
+      running: true,
+      owned: true,
+      base_url: "http://127.0.0.1:8080/v1",
+    };
     renderPage();
     const checkbox = screen.getByRole("checkbox", {
       name: "Reads images (vision)",
@@ -284,6 +361,11 @@ describe("Models local AI", () => {
   });
 
   it("shows the activation message and log tail on failure", async () => {
+    serverState.current = {
+      running: true,
+      owned: true,
+      base_url: "http://127.0.0.1:8080/v1",
+    };
     activateMutate.mockRejectedValueOnce(
       new ApiError("API POST /api/models/activate failed: boom", 409, {
         detail: "Analysis is running",

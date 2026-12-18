@@ -101,6 +101,9 @@ class EnvironmentResponse(BaseModel):
     exiftool: bool
     llamacpp_running: bool
     model_available: bool
+    # Whether the configured model can read images; None when unknown
+    # (server down, or no model configured on an external server).
+    active_vision: bool | None
     text_model_available: bool
     vision_models: list[str]
     text_models: list[str]
@@ -388,6 +391,15 @@ class ModelFit(BaseModel):
     ram_mb: int = 0
 
 
+class ModelMetadata(BaseModel):
+    """GGUF header facts shown on a model row (architecture, experts, context)."""
+
+    architecture: str = ""
+    expert_count: int = 0
+    expert_used_count: int = 0
+    context_length: int = 0
+
+
 class InstalledModelEntry(BaseModel):
     """One GGUF discovered on disk."""
 
@@ -398,6 +410,7 @@ class InstalledModelEntry(BaseModel):
     mmproj: str | None = None
     active: bool = False
     fit: ModelFit | None = None
+    metadata: ModelMetadata | None = None
 
 
 class LauncherProfile(BaseModel):
@@ -417,6 +430,7 @@ class LauncherProfile(BaseModel):
     available: bool = True
     warnings: list[str] = Field(default_factory=list)
     fit: ModelFit | None = None
+    metadata: ModelMetadata | None = None
 
 
 class GpuInfo(BaseModel):
@@ -458,6 +472,9 @@ class LocalModelServer(BaseModel):
     running: bool
     owned: bool
     base_url: str
+    # False when base_url points at another machine: local hardware hints
+    # (VRAM/RAM/fit) do not describe that server.
+    local: bool = True
 
 
 class InstalledModelsResponse(BaseModel):

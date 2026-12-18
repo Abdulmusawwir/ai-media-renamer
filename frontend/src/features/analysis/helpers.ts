@@ -68,3 +68,20 @@ export function classifyFile(
   if (ext === ".xlsx" || ext === ".csv") return "spreadsheet";
   return "document";
 }
+
+/** Shown when the queue has images/videos but the active model is text-only. */
+export const VISION_MODEL_REQUIRED =
+  "The active model cannot read images - pick a Vision model in Models.";
+
+/**
+ * Whether a run with these files would send images to a model that cannot
+ * read them. `activeVision` is the environment's `active_vision`: true/false
+ * when known, null when it cannot be told (no model configured).
+ */
+export function visionBlockReason(
+  needsVision: boolean,
+  activeVision: boolean | null | undefined,
+): string | null {
+  if (!needsVision || activeVision !== false) return null;
+  return VISION_MODEL_REQUIRED;
+}

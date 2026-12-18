@@ -22,6 +22,7 @@ import {
   type LocalModelServer,
   type ModelDownloadStatus,
   type ModelFit,
+  type ModelMetadata,
   type TestModelResponse,
 } from "../api/client";
 import { InlineError } from "../ui/InlineError";
@@ -70,20 +71,34 @@ function ActiveBadge() {
 }
 
 function ServerStatus({ server }: { server: LocalModelServer }) {
-  const label = server.running
-    ? server.owned
-      ? "Running (started by this app)"
-      : "Running (external)"
-    : "Not running";
-  const tone = server.running
-    ? server.owned
-      ? "border-ok/30 bg-ok/10 text-ok"
-      : "border-warn/30 bg-warn/10 text-warn"
-    : "border-border bg-bg text-text-dim";
+  if (!server.running) {
+    return (
+      <span className={`${BADGE_CLASS} border-border bg-bg text-text-dim`}>
+        Not running
+      </span>
+    );
+  }
+  if (server.owned) {
+    return (
+      <span className="flex flex-wrap items-center gap-1.5">
+        <span className={`${BADGE_CLASS} border-ok/30 bg-ok/10 text-ok`}>
+          Running (started by this app)
+        </span>
+        {server.base_url && (
+          <span className="text-[10px] text-text-dim">{server.base_url}</span>
+        )}
+      </span>
+    );
+  }
   return (
     <span className="flex flex-wrap items-center gap-1.5">
-      <span className={`${BADGE_CLASS} ${tone}`}>{label}</span>
-      {server.running && server.base_url && (
+      <span className={`${BADGE_CLASS} border-warn/30 bg-warn/10 text-warn`}>
+        External server
+      </span>
+      <span className="text-[11px] text-warn">
+        Started outside the app - this app cannot restart or unload it.
+      </span>
+      {server.base_url && (
         <span className="text-[10px] text-text-dim">{server.base_url}</span>
       )}
     </span>
@@ -199,6 +214,28 @@ function variantLabel(profile: LauncherProfile): string {
   return parts.join(" · ");
 }
 
+/**
+ * One compact line from the GGUF header: architecture, MoE experts and the
+ * context length the model was trained for. Empty when the header is unreadable.
+ */
+function modelMetadataLine(metadata: ModelMetadata | null | undefined): string {
+  if (!metadata) return "";
+  const parts: string[] = [];
+  if (metadata.architecture) parts.push(metadata.architecture);
+  if (metadata.expert_count > 0) {
+    parts.push(
+      metadata.expert_used_count > 0 &&
+        metadata.expert_used_count < metadata.expert_count
+        ? `${metadata.expert_used_count}/${metadata.expert_count} experts`
+        : `${metadata.expert_count} experts`
+    );
+  }
+  if (metadata.context_length > 0) {
+    parts.push(`${Math.round(metadata.context_length / 1024)}K max context`);
+  }
+  return parts.join(" · ");
+}
+
 function LocalAISection() {
   const toast = useToast();
   const installed = useInstalledModels();
@@ -214,6 +251,10 @@ function LocalAISection() {
   const profileGroups = groupLauncherProfiles(availableProfiles);
   const hasChoices =
     availableProfiles.length > 0 || (data?.models.length ?? 0) > 0;
+  // A server this app did not start cannot be restarted or unloaded by it;
+  // and one on another machine says nothing about this machine's hardware.
+  const externalServer = !!data && data.server.running && !data.server.owned;
+  const remoteServer = !!data && data.server.local === false;
 
   const [form, setForm] = useState<LocalModelForm>(EMPTY_FORM);
   const [formVision, setFormVision] = useState(false);
@@ -262,6 +303,16 @@ function LocalAISection() {
 
   const runActivate = async (payload: ActivateModelPayload) => {
     setActivateError(null);
+    if (externalServer) {
+      // Explain instead of letting the backend configure a model it cannot
+      // load (it would roll the change back after failing to restart).
+      setActivateError({
+        message:
+          "An external llama-server is running (started outside the app). Restart it yourself to load a different model.",
+        logTail: "",
+      });
+      return;
+    }
     try {
       await activate.mutateAsync(payload);
     } catch (err) {
@@ -325,14 +376,21 @@ function LocalAISection() {
       {data && (
         <>
           <div className="space-y-1 text-[11px] text-text-dim">
-            <div>
-              {data.hardware.gpus.length
-                ? data.hardware.gpus
-                    .map((g) => `${g.name} (${gb(g.vram_mb)})`)
-                    .join(" + ")
-                : "No NVIDIA GPU detected"}{" "}
-              - {gb(data.hardware.ram_mb)} RAM
-            </div>
+            {remoteServer ? (
+              <div>
+                Remote server - hardware unknown. VRAM and speed hints only
+                apply to a server on this machine.
+              </div>
+            ) : (
+              <div>
+                {data.hardware.gpus.length
+                  ? data.hardware.gpus
+                      .map((g) => `${g.name} (${gb(g.vram_mb)})`)
+                      .join(" + ")
+                  : "No NVIDIA GPU detected"}{" "}
+                - {gb(data.hardware.ram_mb)} RAM
+              </div>
+            )}
             {!data.llamacpp.found && (
               <div>
                 No llama-server found yet - the app will download its bundled
@@ -497,6 +555,11 @@ function LocalAISection() {
                       </span>
                       {selected.vision && <VisionBadge />}
                     </div>
+                    {modelMetadataLine(selected.metadata) && (
+                      <div className="text-[10px] text-text-dim">
+                        {modelMetadataLine(selected.metadata)}
+                      </div>
+                    )}
                     {group.profiles.length > 1 ? (
                       <select
                         aria-label={`Variant for ${group.label}`}
@@ -522,14 +585,12 @@ function LocalAISection() {
                         className="text-[11px] text-text-dim"
                         title={selected.source}
                       >
-                        {selected.source_name}
+                        {selected.source_name} ·{" "}
+                        {selected.ctx
+                          ? `${Math.round(selected.ctx / 1024)}K context`
+                          : "default context"}
                       </div>
                     )}
-                    <div className="text-[11px] text-text-dim">
-                      {selected.ctx
-                        ? `${Math.round(selected.ctx / 1024)}K context`
-                        : "default context"}
-                    </div>
                     <label className="flex items-center gap-1.5 text-xs">
                       <input
                         type="checkbox"
@@ -548,9 +609,11 @@ function LocalAISection() {
                         {warning}
                       </div>
                     ))}
-                    <div className="mt-1">
-                      <FitBadge fit={selected.fit} />
-                    </div>
+                    {!remoteServer && (
+                      <div className="mt-1">
+                        <FitBadge fit={selected.fit} />
+                      </div>
+                    )}
                   </div>
                   <SmallButton
                     type="button"
@@ -611,6 +674,11 @@ function LocalAISection() {
                             >
                               {middleTruncate(m.path, 80)}
                             </div>
+                            {modelMetadataLine(m.metadata) && (
+                              <div className="text-[10px] text-text-dim">
+                                {modelMetadataLine(m.metadata)}
+                              </div>
+                            )}
                           </td>
                           <td className="whitespace-nowrap px-3 py-1.5 text-xs">
                             {fmtSize(m.size_bytes)}
@@ -619,7 +687,9 @@ function LocalAISection() {
                             {m.vision ? (
                               <VisionBadge />
                             ) : (
-                              <span className="text-xs text-text-dim">-</span>
+                              <span className="text-xs text-text-dim">
+                                Text only
+                              </span>
                             )}
                           </td>
                           <td className="px-3 py-1.5">
@@ -908,21 +978,16 @@ export default function Models() {
         </p>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <div className="ui-surface">
-          <div className="mb-1 flex items-center gap-2 text-xs font-medium text-text-dim">
-            <Cpu size={14} /> Current provider
-          </div>
-          <div className="text-sm">{data?.current_provider || "—"}</div>
+      <div className="ui-surface">
+        <div className="mb-1 flex items-center gap-2 text-xs font-medium text-text-dim">
+          <Cpu size={14} /> Provider
         </div>
-        <div className="ui-surface">
-          <div className="mb-1 flex items-center gap-2 text-xs font-medium text-text-dim">
-            <Boxes size={14} /> Providers
+        <div className="text-sm">{data?.current_provider || "—"}</div>
+        {(data?.providers.length ?? 0) > 1 && (
+          <div className="mt-0.5 text-[11px] text-text-dim">
+            Available: {(data?.providers ?? []).join(", ")}
           </div>
-          <div className="text-sm">
-            {(data?.providers ?? []).join(", ") || "—"}
-          </div>
-        </div>
+        )}
       </div>
 
       <LocalAISection />
@@ -981,25 +1046,18 @@ export default function Models() {
                         </div>
                       </div>
                     )}
-                    <Tooltip
-                      side="left"
-                      label={
-                        isOnServer(m.name)
-                          ? "Already available on the running server"
-                          : `Download ${m.name}`
-                      }
-                    >
-                      <button
-                        className="ui-btn ui-btn-secondary"
-                        onClick={() => onDownload(m.name)}
-                        disabled={
-                          download.isPending || isOnServer(m.name) || !!downloads[m.name]
-                        }
-                      >
-                        {downloads[m.name] ? <Spinner size={13} /> : <Download size={13} />}
-                        {downloads[m.name] ? "Downloading…" : "Download"}
-                      </button>
-                    </Tooltip>
+                    {!isOnServer(m.name) && (
+                      <Tooltip side="left" label={`Download ${m.name}`}>
+                        <button
+                          className="ui-btn ui-btn-secondary"
+                          onClick={() => onDownload(m.name)}
+                          disabled={download.isPending || !!downloads[m.name]}
+                        >
+                          {downloads[m.name] ? <Spinner size={13} /> : <Download size={13} />}
+                          {downloads[m.name] ? "Downloading…" : "Download"}
+                        </button>
+                      </Tooltip>
+                    )}
                   </div>
                 </td>
               </tr>
@@ -1021,17 +1079,6 @@ export default function Models() {
           </tbody>
         </table>
       </div>
-
-      {data && (data.models ?? []).length > 0 && (
-        <div className="ui-surface">
-          <label className="mb-1 block text-xs font-medium text-text-dim">
-            Available models (current provider)
-          </label>
-          <div className="text-sm text-text-dim">
-            {(data.models ?? []).join(", ")}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

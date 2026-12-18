@@ -12,6 +12,7 @@ advisory UI guidance and must never break model discovery.
 from __future__ import annotations
 
 import struct
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -302,11 +303,23 @@ def summarize_gguf_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
     return info
 
 
+# Parsed header summaries keyed by (path, size, mtime_ns). Bounded so a folder
+# of hundreds of GGUFs cannot grow it forever.
+_INFO_CACHE: dict[tuple[str, int, int], dict[str, Any]] = {}
+_INFO_CACHE_LOCK = threading.Lock()
+_INFO_CACHE_MAX = 256
+
+
 def gguf_model_info(path: str | Path) -> dict[str, Any]:
     """Read a GGUF file and return its architecture summary.
 
     Only the handful of metadata keys the summary needs are materialised;
     tokenizer tables are walked but never decoded.
+
+    The header read costs ~0.2 s on a real model, and the Models page asks for
+    the same files on every poll, so results are cached in memory keyed by
+    ``(path, size, mtime)``: a changed file is re-read, an unchanged one is
+    free. Tensor data is never read either way.
 
     Args:
         path: GGUF file to inspect.
@@ -314,4 +327,18 @@ def gguf_model_info(path: str | Path) -> dict[str, Any]:
     Returns:
         The mapping from :func:`summarize_gguf_metadata`.
     """
-    return summarize_gguf_metadata(_read_metadata(path, _is_model_metadata))
+    try:
+        stat = Path(path).stat()
+    except OSError:
+        return summarize_gguf_metadata(_read_metadata(path, _is_model_metadata))
+    key = (str(path), stat.st_size, stat.st_mtime_ns)
+    with _INFO_CACHE_LOCK:
+        cached = _INFO_CACHE.get(key)
+    if cached is not None:
+        return dict(cached)
+    info = summarize_gguf_metadata(_read_metadata(path, _is_model_metadata))
+    with _INFO_CACHE_LOCK:
+        if len(_INFO_CACHE) >= _INFO_CACHE_MAX:
+            _INFO_CACHE.pop(next(iter(_INFO_CACHE)))
+        _INFO_CACHE[key] = dict(info)
+    return info
