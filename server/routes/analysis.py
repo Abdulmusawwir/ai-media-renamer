@@ -119,8 +119,8 @@ def _review_reasons(ai_data: dict, is_text: bool, kind: str, preview: str) -> li
         reasons.append(conflict)
     if kind == "image" and engine.preview_is_flat(preview):
         reasons.append("frame: little or no visible detail")
-    # Duplicate-content reasons (plan item 2) belong here too: append to the
-    # same list once the duplicate detector has run over the staged set.
+    # Exact-duplicate reasons are appended by the duplicate branch of
+    # run_analysis, which reuses the first file's result for identical copies.
     return reasons
 
 
@@ -149,6 +149,59 @@ def _build_asset(path: Path, ai_data: dict, is_text: bool, kind: str, preview: s
         "commit_status": "pending",
         "review_reasons": _review_reasons(ai_data, is_text, kind, preview),
     }
+
+
+def _duplicate_leaders(files: list[str]) -> dict[str, Path]:
+    """Map each existing input file to the first byte-identical file.
+
+    Only files of the same asset kind are compared: a JPEG and a text file
+    that happen to share bytes are different assets, not duplicates. The
+    leader (first in input order) is the one analyzed; every other member is
+    staged from its result. Paths absent from the map are unique.
+    """
+    by_kind: dict[str, list[Path]] = {}
+    seen: set[str] = set()
+    for raw in files:
+        path = _resolve_input_path(raw)
+        key = str(path)
+        if key in seen or not path.exists():
+            continue
+        seen.add(key)
+        by_kind.setdefault(engine.asset_kind(path), []).append(path)
+
+    leaders: dict[str, Path] = {}
+    for paths in by_kind.values():
+        if len(paths) < 2:
+            continue
+        for group in engine.exact_duplicate_groups(paths):
+            leader = group[0]
+            for member in group[1:]:
+                leaders[str(member)] = leader
+    return leaders
+
+
+def _duplicate_asset(leader: dict, path: Path, ordinal: int) -> dict:
+    """Stage ``path`` from the result of a byte-identical file.
+
+    The content is the same, so the AI result is reused as-is; only the
+    identity fields are this file's own. ``staged_name`` gets a deterministic
+    ``_dupN`` suffix so committing the copies can never overwrite the file
+    whose result they share.
+    """
+    asset = dict(leader)
+    asset["tags"] = list(leader.get("tags") or [])
+    reasons = list(leader.get("review_reasons") or [])
+    reasons.append(f"duplicate: identical to {leader.get('original_name', '')}")
+    asset["review_reasons"] = reasons
+    asset["original_path"] = str(path)
+    asset["original_name"] = path.name
+    try:
+        asset["source_mtime"] = path.stat().st_mtime
+    except OSError:
+        asset["source_mtime"] = None
+    asset["staged_name"] = f"{leader['staged_name']}_dup{ordinal}"
+    asset["commit_status"] = "pending"
+    return asset
 
 
 def _strip_base64_data(value):
@@ -257,6 +310,15 @@ def run_analysis(
 
         emit(make_event("extraction_progress", processed=0, total=total))
 
+        # Exact duplicates are analyzed once: group the existing inputs by
+        # asset kind and byte content before extraction, so identical copies
+        # cost one AI call instead of one each (a real editing pack had dozens
+        # of byte-identical overlays under different names). Unreadable files
+        # never enter a group.
+        duplicate_leaders = _duplicate_leaders(files)
+        leader_results: dict[str, dict | None] = {}
+        duplicate_ordinals: dict[str, int] = {}
+
         for idx, raw in enumerate(files, 1):
             if cancel_event is not None and cancel_event.is_set():
                 cancelled = True
@@ -286,6 +348,27 @@ def run_analysis(
 
             kind, is_text = _classify(path)
             emit(make_event("asset_started", name=path.name, path=str(path), index=idx, total=total, kind=kind))
+
+            # A byte-identical copy of an already-analyzed file: skip
+            # extraction and the AI entirely and stage it from that result.
+            # If the leader failed (no result), fall through and analyze this
+            # file normally instead of copying the failure.
+            leader = duplicate_leaders.get(str(path))
+            if leader is not None:
+                leader_asset = leader_results.get(str(leader))
+                if leader_asset is not None:
+                    ordinal = duplicate_ordinals.get(str(leader), 1) + 1
+                    duplicate_ordinals[str(leader)] = ordinal
+                    asset = _duplicate_asset(leader_asset, path, ordinal)
+                    staging.append(asset)
+                    deps.set_active_staging(staging)
+                    deps.update_run_state(processed=idx)
+                    emit(make_event("asset_analyzed", asset=asset, index=idx, total=total))
+                    continue
+            # Recorded pessimistically: every early exit below leaves it
+            # None, so duplicates are analyzed instead of copying a failure.
+            leader_results[str(path)] = None
+
             try:
                 extracted = _extract(path, kind)
             except Exception as exc:  # extraction can fail (missing ffmpeg etc.)
@@ -388,6 +471,7 @@ def run_analysis(
                 asset["staged_name"] = rendered
 
             staging.append(asset)
+            leader_results[str(path)] = asset
             # Publish per asset so a dropped socket can recover this run's
             # partial staging by run_id probe (disconnect no longer cancels).
             deps.set_active_staging(staging)

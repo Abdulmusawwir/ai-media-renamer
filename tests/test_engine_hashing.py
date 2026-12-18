@@ -76,6 +76,77 @@ class TestFindDuplicates:
         assert engine_hashing.find_duplicates([], hash_fn=lambda path: None) == []
 
 
+class TestExactDuplicateGroups:
+    def test_identical_files_grouped_in_input_order(self, tmp_dir):
+        a = tmp_dir / "a.bin"
+        b = tmp_dir / "b.bin"
+        c = tmp_dir / "c.bin"
+        a.write_bytes(b"same content")
+        b.write_bytes(b"same content")
+        c.write_bytes(b"other")
+
+        assert engine_hashing.exact_duplicate_groups([b, c, a]) == [[b, a]]
+
+    def test_same_size_different_bytes_not_grouped(self, tmp_dir):
+        a = tmp_dir / "a.bin"
+        b = tmp_dir / "b.bin"
+        a.write_bytes(b"aaaa")
+        b.write_bytes(b"bbbb")
+
+        assert engine_hashing.exact_duplicate_groups([a, b]) == []
+
+    def test_identical_head_and_tail_still_needs_the_full_hash(self, tmp_dir):
+        # Same size, same head, same tail, different middle: only the full
+        # SHA-256 can tell these apart.
+        a = tmp_dir / "a.bin"
+        b = tmp_dir / "b.bin"
+        a.write_bytes(b"HEAD" + b"x" + b"TAIL")
+        b.write_bytes(b"HEAD" + b"y" + b"TAIL")
+
+        assert engine_hashing.exact_duplicate_groups([a, b], sample_bytes=4) == []
+
+    def test_missing_files_and_directories_are_skipped(self, tmp_dir):
+        a = tmp_dir / "a.bin"
+        b = tmp_dir / "b.bin"
+        a.write_bytes(b"x")
+        b.write_bytes(b"x")
+        missing = tmp_dir / "gone.bin"
+        folder = tmp_dir / "folder.jpg"
+        folder.mkdir()
+
+        assert engine_hashing.exact_duplicate_groups(
+            [a, missing, folder, b]
+        ) == [[a, b]]
+
+    def test_unique_size_is_never_opened(self, tmp_dir, monkeypatch):
+        a = tmp_dir / "only.bin"
+        a.write_bytes(b"unique size")
+        sampled = []
+        monkeypatch.setattr(
+            engine_hashing,
+            "_exact_sample_digest",
+            lambda *args, **kwargs: sampled.append(args) or "x",
+        )
+
+        assert engine_hashing.exact_duplicate_groups([a]) == []
+        assert sampled == []
+
+    def test_full_hash_runs_only_after_the_sample_matches(self, tmp_dir, monkeypatch):
+        a = tmp_dir / "a.bin"
+        b = tmp_dir / "b.bin"
+        a.write_bytes(b"aaaa")
+        b.write_bytes(b"bbbb")
+        full = []
+        monkeypatch.setattr(
+            engine_hashing,
+            "_exact_full_digest",
+            lambda path: full.append(path) or "x",
+        )
+
+        assert engine_hashing.exact_duplicate_groups([a, b]) == []
+        assert full == []
+
+
 class TestChromaprintSimilarity:
     def test_identical(self):
         fp = "chromaprint:1,2,3:30.0"

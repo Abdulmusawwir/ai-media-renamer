@@ -2103,6 +2103,11 @@ def compute_asset_hash(file_path: str | Path) -> str | None:
     )
 
 
+# Exact-content grouping is pure file I/O and needs no engine configuration,
+# so it is re-exported directly instead of being wrapped.
+exact_duplicate_groups = _engine_hashing.exact_duplicate_groups
+
+
 _chromaprint_similarity = _engine_hashing._chromaprint_similarity
 
 
