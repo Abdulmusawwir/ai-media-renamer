@@ -25,9 +25,11 @@ export const CELL_INPUT_CLASS =
  * server-assigned `asset_id` instead; the filename is only a last-resort
  * fallback for rows that have neither.
  */
-export function assetKey(asset: StagedAsset): string {
-  return asset.original_path || asset.asset_id || asset.original_name;
-}
+/**
+ * Row identity used by selection and bulk edits. Re-exported from the shared
+ * module so the page and its helpers can never drift from the Commit page.
+ */
+export { assetKey } from "../../utils/stagingSelection";
 
 /** Case-insensitive match across the most relevant text columns. */
 export const globalFilterFn: FilterFn<StagedAsset> = (row, _columnId, value) => {
