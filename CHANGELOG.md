@@ -17,6 +17,7 @@
 - **Grouped launcher rows and a vision override:** one row per model file with a variant selector (context size, vision, source script) instead of one row per script, and a "Reads images" checkbox for models with built-in multimodal support but no separate projector.
 - **Fit from the model's own metadata:** the estimate now reads the GGUF header (bounded, never the tensor data) for layer/KV-head counts, architecture and expert counts, computes the real KV cache for the chosen context (honouring quantized KV flags from your launcher), and names MoE models. Unreadable files keep the old size-based guess.
 - **Elapsed time on the running asset:** the Analysing badge counts seconds, so a slow vision call on a big model no longer looks hung.
+- **The model is unloaded when idle:** an app-owned llama-server is stopped after 10 minutes without analysis or activation (`model.llamacpp.idle_unload_seconds`, 0 disables), giving its VRAM/RAM back; the next run loads it again. A server you started yourself is never touched.
 - **Wizard parity and cleanup:** the legacy Tk wizard gets the same "I already have llama.cpp" option, and the permanently-zero `confidence` field was removed from analysis results.
 
 ### Modernization
