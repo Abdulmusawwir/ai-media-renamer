@@ -3,6 +3,7 @@ from unittest.mock import MagicMock, patch
 import openai
 import pytest
 
+import engine
 from engine import (
     TEXT_MODEL_NAME,
     AIProvider,
@@ -412,3 +413,140 @@ class TestFormatAiError:
             verbose=True,
         )
         assert "RAW DATA" in msg
+
+
+# ---------------------------------------------------------------------------
+# One-shot repair of malformed JSON answers
+# ---------------------------------------------------------------------------
+
+def _completion(content: str, finish_reason: str = "stop", reasoning: str = ""):
+    message = MagicMock()
+    message.content = content
+    message.reasoning_content = reasoning
+    choice = MagicMock()
+    choice.message = message
+    choice.finish_reason = finish_reason
+    response = MagicMock()
+    response.choices = [choice]
+    return response
+
+
+def _provider_with_client(monkeypatch, client):
+    prov = LlamaCppProvider(base_url="http://127.0.0.1:8080/v1", gguf_path="model.gguf")
+    monkeypatch.setattr(prov, "_make_client", lambda: client)
+    return prov
+
+
+class TestMalformedJsonRepair:
+    def test_invalid_then_valid_repairs_once(self, monkeypatch):
+        client = MagicMock()
+        client.chat.completions.create.side_effect = [
+            _completion("this is not json"),
+            _completion('{"new_filename": "fixed_name"}'),
+        ]
+        prov = _provider_with_client(monkeypatch, client)
+
+        result = prov.analyze("fake_base64")
+
+        assert result["ok"] is True
+        assert result["data"]["new_filename"] == "fixed_name"
+        assert client.chat.completions.create.call_count == 2
+        repair_messages = client.chat.completions.create.call_args_list[1].kwargs["messages"]
+        assert repair_messages[-2] == {"role": "assistant", "content": "this is not json"}
+        assert repair_messages[-1]["role"] == "user"
+        assert "JSON decode failed" in repair_messages[-1]["content"]
+        assert "ONLY the JSON object" in repair_messages[-1]["content"]
+        # The original user message (with the image) is reused, not rebuilt.
+        image_parts = [
+            part for message in repair_messages if isinstance(message["content"], list)
+            for part in message["content"]
+            if isinstance(part, dict) and part.get("type") == "image_url"
+        ]
+        assert len(image_parts) == 1
+
+    def test_invalid_twice_returns_second_error(self, monkeypatch):
+        client = MagicMock()
+        client.chat.completions.create.side_effect = [
+            _completion("not json"),
+            _completion('{"topic": "no filename"}'),
+        ]
+        prov = _provider_with_client(monkeypatch, client)
+
+        result = prov.analyze("fake_base64")
+
+        assert result["ok"] is False
+        assert result["error"] == "missing_keys"
+        assert result["raw_response"] == '{"topic": "no filename"}'
+        assert client.chat.completions.create.call_count == 2
+
+    def test_api_error_is_not_repaired(self, monkeypatch):
+        client = MagicMock()
+        client.chat.completions.create.side_effect = Exception("connection reset")
+        prov = _provider_with_client(monkeypatch, client)
+
+        result = prov.analyze("fake_base64")
+
+        assert result["ok"] is False
+        assert result["error"] == "openai_api_error"
+        assert client.chat.completions.create.call_count == 1
+
+    def test_empty_reply_is_not_repaired(self, monkeypatch):
+        client = MagicMock()
+        client.chat.completions.create.side_effect = [_completion("")]
+        prov = _provider_with_client(monkeypatch, client)
+
+        result = prov.analyze("fake_base64")
+
+        assert result["ok"] is False
+        assert result["error"] == "openai_api_error"
+        assert client.chat.completions.create.call_count == 1
+
+
+# ---------------------------------------------------------------------------
+# Explicit, configurable request timeout
+# ---------------------------------------------------------------------------
+
+class TestRequestTimeout:
+    def test_configured_timeout_is_used(self, monkeypatch):
+        monkeypatch.setattr(engine, "config", {
+            "model": {"llamacpp": {"request_timeout_s": 42}},
+        })
+        with patch("engine.openai.OpenAI") as mock_openai:
+            OpenAIProvider()._make_client()
+        assert mock_openai.call_args.kwargs["timeout"] == 42
+
+    def test_default_timeout_when_key_is_absent(self, monkeypatch):
+        monkeypatch.setattr(engine, "config", {"model": {"llamacpp": {}}})
+        with patch("engine.openai.OpenAI") as mock_openai:
+            OpenAIProvider()._make_client()
+        assert mock_openai.call_args.kwargs["timeout"] == 900
+
+    def test_timeout_error_is_readable(self, monkeypatch):
+        monkeypatch.setattr(engine, "config", {
+            "model": {"llamacpp": {"request_timeout_s": 42}},
+        })
+        client = MagicMock()
+        client.chat.completions.create.side_effect = TimeoutError("Request timed out")
+        prov = _provider_with_client(monkeypatch, client)
+
+        result = prov.analyze("fake_base64")
+
+        assert result["ok"] is False
+        assert result["error"] == "openai_api_error"
+        assert "timed out" in result["detail"].lower()
+        assert "42" in result["detail"]
+        assert client.chat.completions.create.call_count == 1
+
+    def test_sdk_timeout_error_is_readable(self, monkeypatch):
+        monkeypatch.setattr(engine, "config", {
+            "model": {"llamacpp": {"request_timeout_s": 30}},
+        })
+        client = MagicMock()
+        client.chat.completions.create.side_effect = openai.APITimeoutError(
+            request=MagicMock())
+        prov = _provider_with_client(monkeypatch, client)
+
+        result = prov.analyze("fake_base64")
+
+        assert result["error"] == "openai_api_error"
+        assert "30" in result["detail"]

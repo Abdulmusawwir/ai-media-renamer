@@ -1,11 +1,13 @@
 """AI provider layer: response schema, provider classes, registry and entry points.
 
-Leaf module of the engine package split. Nothing here reads engine module
-globals: settings-derived values (provider settings, model ids, the active
-prompt) arrive as explicit parameters, and the provider registry lives here
-because register/get/list all operate on it. The facade pushes the configured
-default text model through :func:`set_default_text_model` so directly
-constructed providers match the active configuration.
+Leaf module of the engine package split. Settings-derived values (provider
+settings, model ids, the active prompt) arrive as explicit parameters, and the
+provider registry lives here because register/get/list all operate on it. The
+facade pushes the configured default text model through
+:func:`set_default_text_model` so directly constructed providers match the
+active configuration. The one value read back from the live config is the
+optional request timeout (``model.llamacpp.request_timeout_s``), resolved at
+call time by :func:`_request_timeout_s` so a config reload takes effect.
 
 Re-exported from the engine facade so existing callers and tests keep working.
 """
@@ -112,12 +114,59 @@ VISION_MODEL_PREFIXES = {
 # in sync with the configured ``model.text_model`` via set_default_text_model.
 DEFAULT_TEXT_MODEL = ""
 
+# Optional config key ``model.llamacpp.request_timeout_s`` bounds every HTTP
+# request the OpenAI client makes. The default is deliberately generous: a 70B
+# model on CPU can legitimately take many minutes per asset, while a hung
+# server is still cut off instead of blocking a worker forever.
+DEFAULT_REQUEST_TIMEOUT_S = 900.0
+
+
+def _request_timeout_s() -> float:
+    """Resolve the per-request timeout from the live config (default 900 s).
+
+    Reads ``model.llamacpp.request_timeout_s`` through the ``engine`` facade at
+    call time so ``reload_config()`` rebinding (and tests monkeypatching
+    ``engine.config``) stay effective. When the leaf is used on its own and no
+    facade is loaded, the default applies.
+    """
+    try:
+        from engine import config as active_config
+    except Exception:
+        return DEFAULT_REQUEST_TIMEOUT_S
+    if not isinstance(active_config, dict):
+        return DEFAULT_REQUEST_TIMEOUT_S
+    llamacpp = (active_config.get("model") or {}).get("llamacpp") or {}
+    raw = llamacpp.get("request_timeout_s") if isinstance(llamacpp, dict) else None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_REQUEST_TIMEOUT_S
+    return value if value > 0 else DEFAULT_REQUEST_TIMEOUT_S
+
+
+def _is_timeout_error(exc: Exception) -> bool:
+    """Return True for SDK/builtin timeout errors (and timeout-worded messages)."""
+    if isinstance(exc, (openai.APITimeoutError, TimeoutError)):
+        return True
+    text = str(exc).lower()
+    return "timeout" in text or "timed out" in text
+
+
+def _timeout_detail() -> str:
+    """Readable timeout detail naming the configured limit."""
+    seconds = _request_timeout_s()
+    return (
+        f"The AI request timed out after {seconds:g} seconds. The local model may "
+        "still be loading, or the server may be stuck; raise "
+        "model.llamacpp.request_timeout_s if a large model legitimately needs longer."
+    )
+
 
 def set_default_text_model(name: str) -> str:
     """Set the text model new provider instances default to.
 
     Called by the ``engine`` facade on import and after every
-    ``reload_config()``; this module never reads the facade's globals itself.
+    ``reload_config()``.
 
     Args:
         name: Configured text model id.
@@ -290,9 +339,10 @@ class OpenAIProvider(AIProvider):
         # Bounds worst-case latency: local llama.cpp is the only backend, so a
         # dead/unreachable server must fail fast (the SDK's default retries with
         # exponential backoff would otherwise hang callers like /api/models for
-        # minutes). Completions get a generous ceiling for slow local inference;
+        # minutes). Completions get a generous ceiling for slow local inference
+        # (``model.llamacpp.request_timeout_s``, default 900 s);
         # ``available_models`` relies on the no-retry setting to return [] quickly.
-        kwargs["timeout"] = 300
+        kwargs["timeout"] = _request_timeout_s()
         kwargs["max_retries"] = 0
         return openai.OpenAI(**kwargs)
 
@@ -440,6 +490,61 @@ class OpenAIProvider(AIProvider):
             "token budget thinking, or the model failed to load correctly."
         )
 
+    # Validation failures a second, corrective request can plausibly fix. API
+    # errors, empty replies and vision refusals are NOT repaired here: the
+    # server-side retry and the error mapping already handle those.
+    REPAIRABLE_ERRORS = frozenset({"json_parse_error", "missing_keys"})
+
+    @staticmethod
+    def _repair_instruction(error: str, detail: str | None) -> str:
+        """Short corrective message quoting why the previous reply was unusable."""
+        reason = detail or error
+        return (
+            f"Your previous reply could not be used: {reason}. "
+            "Reply again with ONLY the JSON object - no prose, no explanation "
+            "and no code fence."
+        )
+
+    def _analyze_messages(self, client: Any, model_name: str,
+                          messages: list[dict[str, Any]],
+                          max_tokens: int = 2048) -> dict[str, Any]:
+        """Complete, validate, and repair a malformed JSON answer once.
+
+        When validation fails with a repairable error (bad JSON or missing
+        keys) the conversation so far is resent with the unusable assistant
+        reply and a short repair instruction appended. The messages list is
+        reused as-is, so an image is never sent twice. At most ONE repair
+        request is made; if it also fails, its error result is returned.
+
+        Args:
+            client: OpenAI client instance.
+            model_name: Model id the server has loaded.
+            messages: Chat messages list.
+            max_tokens: Completion budget.
+
+        Returns:
+            Result dict with keys 'ok', 'data', 'error', 'detail', 'raw_response'.
+        """
+        response = self._request_completion(client, model_name, messages, max_tokens)
+        content, reasoning = self._message_text(response)
+        text = content or reasoning
+        result = self._parse_and_validate(text)
+        if result["ok"] or result["error"] not in self.REPAIRABLE_ERRORS:
+            return result
+        repair_messages = [
+            *messages,
+            {"role": "assistant", "content": text},
+            {"role": "user", "content": self._repair_instruction(
+                result["error"], result["detail"])},
+        ]
+        try:
+            repaired = client.chat.completions.create(
+                model=model_name, messages=repair_messages, max_tokens=max_tokens)
+        except Exception:
+            return result
+        repaired_content, repaired_reasoning = self._message_text(repaired)
+        return self._parse_and_validate(repaired_content or repaired_reasoning)
+
     def analyze(self, base64_img: str, verbose: bool = False,
                 prompt_override: str | None = None) -> dict[str, Any]:
         """Analyze an image using the OpenAI vision API.
@@ -461,7 +566,7 @@ class OpenAIProvider(AIProvider):
             prompt = prompt_override or ""
             client = self._make_client()
             model_name = self._model or "gpt-4o"
-            response = self._request_completion(
+            return self._analyze_messages(
                 client,
                 model_name,
                 messages=[{
@@ -472,12 +577,13 @@ class OpenAIProvider(AIProvider):
                     ]
                 }],
             )
-            content, reasoning = self._message_text(response)
-            return self._parse_and_validate(content or reasoning)
         except Exception as exc:
             message = str(exc)
             lowered = message.lower()
-            if "image input is not supported" in lowered or "mmproj" in lowered:
+            if _is_timeout_error(exc):
+                result['error'] = 'openai_api_error'
+                result['detail'] = _timeout_detail()
+            elif "image input is not supported" in lowered or "mmproj" in lowered:
                 result['error'] = 'vision_not_supported'
                 result['detail'] = VISION_UNSUPPORTED_DETAIL
             else:
@@ -515,7 +621,7 @@ class OpenAIProvider(AIProvider):
             if text_model and available and text_model not in available:
                 text_model = ""
             model_name = text_model or self._model or "gpt-4o"
-            response = self._request_completion(
+            return self._analyze_messages(
                 client,
                 model_name,
                 messages=[{
@@ -523,11 +629,10 @@ class OpenAIProvider(AIProvider):
                     "content": [{"type": "text", "text": prompt}],
                 }],
             )
-            content, reasoning = self._message_text(response)
-            return self._parse_and_validate(content or reasoning)
         except Exception as exc:
             result['error'] = 'openai_api_error'
-            result['detail'] = f'OpenAI API request failed: {exc}'
+            result['detail'] = _timeout_detail() if _is_timeout_error(exc) \
+                else f'OpenAI API request failed: {exc}'
             return result
 
     def health_check(self) -> dict[str, Any]:
