@@ -458,7 +458,8 @@ export default function Analysis() {
             ...p,
             processed: Number(assetAnalyzed.index ?? p.processed),
             total: Number(assetAnalyzed.total ?? p.total),
-            status: "analyzing",
+            // A late result must not flip a terminal state back to "analyzing".
+            status: p.running ? "analyzing" : p.status,
             log: [...p.log, `✓ analyzed ${name ?? "asset"}`],
           }));
         } else if (assetError) {
@@ -1223,8 +1224,11 @@ export default function Analysis() {
               {progress.running && progress.processed === 0 && (
                 <Spinner size={12} />
               )}
-              {progress.status}
+              {cancelRequested && progress.running
+                ? "stopping after this file"
+                : progress.status}
               {progress.running &&
+                !cancelRequested &&
                 formatEta(
                   estimateRemainingMs(
                     progress.processed,
