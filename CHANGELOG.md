@@ -19,6 +19,10 @@
 - **Elapsed time on the running asset:** the Analysing badge counts seconds, so a slow vision call on a big model no longer looks hung.
 - **The model is unloaded when idle:** an app-owned llama-server is stopped after 10 minutes without analysis or activation (`model.llamacpp.idle_unload_seconds`, 0 disables), giving its VRAM/RAM back; the next run loads it again. A server you started yourself is never touched.
 - **Wizard parity and cleanup:** the legacy Tk wizard gets the same "I already have llama.cpp" option, and the permanently-zero `confidence` field was removed from analysis results.
+- **A failed asset is retried once:** a transient AI failure (local server hiccup, raised connection error, unparsable answer) is retried after half a second before the asset is reported failed. Permanent errors (no vision support, no API key) and a pending Stop are not retried, and extraction is never repeated.
+- **One shared prompt style:** every media profile gets the same filename rules (never repeat the category in the name, no "fx" or background filler, only shapes the frame shows, real hue words like pink/cyan/teal) and category hints, appended in one place instead of edited into nine prompts.
+- **Honest speed hint:** the per-asset estimate is a calibrated range from real runs ("~1.5-2 min per asset" for the 35B) instead of an optimistic single number.
+- **Maintenance:** the bundled `config.default.json` prompts were mirrored from `config.json`, so a fresh install or config recovery gets the same prompt text.
 
 ### Modernization
 - **React 19:** `react`/`react-dom` upgraded to 19.3 (with the React 19 type packages). One `Tooltip` `cloneElement` typing fix and two fake-timer tests wrapped in `act`; all 59 frontend tests, the type check, the production build and the browser journey pass.
