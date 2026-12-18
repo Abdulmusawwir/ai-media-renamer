@@ -1,6 +1,39 @@
 /** Pure helpers and constants for the Analysis page. */
 
+import { estimateRemainingMs } from "../../utils/analysisResults";
+
 export const FALLBACK_PROFILES = ["general_broll", "cinematography", "motion_overlays"];
+
+/** Middle value of a list (mean of the two middle values when even); 0 when empty. */
+export function median(values: number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1
+    ? sorted[mid]
+    : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/**
+ * Remaining time from the median of the last few asset durations.
+ *
+ * The median ignores one slow asset (a huge video, a model hiccup) that would
+ * otherwise inflate a plain average for the rest of the run. With fewer than
+ * two samples there is no "recent" trend yet, so this falls back to the
+ * existing average pace (elapsed / processed). Null when there is nothing
+ * left to estimate or nothing to measure yet.
+ */
+export function estimateRemainingMsFromDurations(
+  recentDurationsMs: number[],
+  processed: number,
+  total: number,
+  elapsedMs: number,
+): number | null {
+  if (total <= processed) return null;
+  const usable = recentDurationsMs.filter((ms) => Number.isFinite(ms) && ms > 0);
+  if (usable.length >= 2) return median(usable) * (total - processed);
+  return estimateRemainingMs(processed, total, elapsedMs);
+}
 
 export const ANALYSIS_STEPS = [
   { label: "Add media", statuses: [""] },

@@ -37,7 +37,6 @@ import { relativeTime, relativeFromIso } from "../utils/relativeTime";
 import { middleTruncate } from "../utils/middleTruncate";
 import {
   basename,
-  estimateRemainingMs,
   forgetFileStatus,
   formatEta,
   initialFileStatus,
@@ -55,6 +54,7 @@ import {
   VISION_MODEL_REQUIRED,
   autoRouteEnabled,
   classifyFile,
+  estimateRemainingMsFromDurations,
   formatElapsed,
   profileOptions,
   stepIndexFor,
@@ -255,6 +255,10 @@ export default function Analysis() {
   // When the asset currently being analysed started. Analysis is sequential
   // (Phase 2 streams one result per asset), so one timestamp covers the row.
   const [currentStartedAt, setCurrentStartedAt] = useState<number | null>(null);
+  // Durations of the last few finished assets (max 5) feed the rolling ETA;
+  // the median ignores one slow outlier that would skew a plain average.
+  const assetStartedAtRef = useRef<number | null>(null);
+  const recentDurationsRef = useRef<number[]>([]);
   // Disconnect recovery state: the socket is never silently re-opened with
   // the file list (that would start a second run). Instead we probe
   // GET /staging for THIS run's id (see probeRun below).
@@ -274,6 +278,20 @@ export default function Analysis() {
   // Used to suppress reconnection once the job is truly finished.
   const cleanEndRef = useRef(false);
   const lastParamsRef = useRef<AnalysisParams | null>(null);
+
+  // One finished asset: remember how long it took (last 5 only) and stop the
+  // per-row elapsed timer.
+  const finishAsset = () => {
+    const started = assetStartedAtRef.current;
+    if (started !== null) {
+      const duration = Date.now() - started;
+      if (duration > 0) {
+        recentDurationsRef.current = [...recentDurationsRef.current, duration].slice(-5);
+      }
+      assetStartedAtRef.current = null;
+    }
+    setCurrentStartedAt(null);
+  };
 
   const options = profileOptions(config as Record<string, unknown> | null);
   const activeProfile = profile || options[0]?.value || "";
@@ -442,11 +460,13 @@ export default function Analysis() {
         } else if (assetStarted) {
           const startedPath = String(assetStarted.path ?? assetStarted.name ?? "");
           if (startedPath) {
+            const startedAt = Date.now();
+            assetStartedAtRef.current = startedAt;
             setFileStatus((prev) => markFileStatus(prev, startedPath, "analysing"));
-            setCurrentStartedAt(Date.now());
+            setCurrentStartedAt(startedAt);
           }
         } else if (assetAnalyzed) {
-          setCurrentStartedAt(null);
+          finishAsset();
           // The union models `asset` loosely (Record<string, unknown>); the UI
           // needs the richer shape, so this cast stays on the permissive field.
           const asset = data.asset as AnalyzedAsset | undefined;
@@ -465,7 +485,7 @@ export default function Analysis() {
             log: [...p.log, `✓ analyzed ${name ?? "asset"}`],
           }));
         } else if (assetError) {
-          setCurrentStartedAt(null);
+          finishAsset();
           const failedName = String(
             assetError.path ?? assetError.name ?? "asset"
           );
@@ -487,6 +507,7 @@ export default function Analysis() {
           // emits only cancelled), so a success toast is truthful.
           cleanEndRef.current = true;
           setLostCheck({ phase: null, runId: null });
+          assetStartedAtRef.current = null;
           setCurrentStartedAt(null);
           const count = Number(complete.count ?? 0);
           const failed = Number(complete.failed ?? failedCountRef.current);
@@ -530,6 +551,7 @@ export default function Analysis() {
         } else if (cancelled) {
           cleanEndRef.current = true;
           setLostCheck({ phase: null, runId: null });
+          assetStartedAtRef.current = null;
           setCurrentStartedAt(null);
           const kept = Number(cancelled.kept ?? completedCount);
           const total = Number(cancelled.total ?? 0);
@@ -571,6 +593,7 @@ export default function Analysis() {
         } else if (errorEvent) {
           cleanEndRef.current = true;
           setLostCheck({ phase: null, runId: null });
+          assetStartedAtRef.current = null;
           setCurrentStartedAt(null);
           setProgress((p) => ({
             ...p,
@@ -688,6 +711,8 @@ export default function Analysis() {
     resumeAttemptsRef.current = 0;
     runStartedAtRef.current = Date.now();
     failedCountRef.current = 0;
+    assetStartedAtRef.current = null;
+    recentDurationsRef.current = [];
     setCurrentStartedAt(null);
     setCancelRequested(false);
     setLostCheck({ phase: null, runId: null });
@@ -792,6 +817,14 @@ export default function Analysis() {
   // One timer for the page (never one per row): it ticks only while an asset
   // is analysing and clears itself when the run stops or the asset finishes.
   const elapsedMs = useElapsed(progress.running ? currentStartedAt : null);
+
+  // Rolling ETA: median of the last few asset durations, average as fallback.
+  const etaMs = estimateRemainingMsFromDurations(
+    recentDurationsRef.current,
+    progress.processed,
+    progress.total,
+    Date.now() - runStartedAtRef.current,
+  );
 
   // Keep the newest log lines visible during a run.
   useEffect(() => {
@@ -1239,26 +1272,9 @@ export default function Analysis() {
               {cancelRequested && progress.running
                 ? "stopping after this file"
                 : progress.status}
-              {progress.running &&
-                !cancelRequested &&
-                formatEta(
-                  estimateRemainingMs(
-                    progress.processed,
-                    progress.total,
-                    Date.now() - runStartedAtRef.current,
-                  ),
-                ) && (
-                  <span>
-                    ·{" "}
-                    {formatEta(
-                      estimateRemainingMs(
-                        progress.processed,
-                        progress.total,
-                        Date.now() - runStartedAtRef.current,
-                      ),
-                    )}
-                  </span>
-                )}
+              {progress.running && !cancelRequested && formatEta(etaMs) && (
+                <span>· {formatEta(etaMs)}</span>
+              )}
             </span>
           </div>
           <ProgressBar value={pct} ariaLabel="Analysis progress" />
