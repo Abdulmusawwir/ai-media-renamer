@@ -99,11 +99,37 @@ def _extract(path: Path, kind: str):
     return engine.process_image_to_base64(path)
 
 
+def _review_reasons(ai_data: dict, is_text: bool, kind: str, preview: str) -> list[str]:
+    """Cheap deterministic checks on the preview that deserve human review.
+
+    Colour is where the vision model slips most (pink named red, cyan named
+    blue), so the frame pixels get the final say. Only images can be called
+    flat: for video the preview is a single sampled frame, and re-reading the
+    video here would be expensive.
+    """
+    reasons: list[str] = []
+    if is_text or not preview:
+        return reasons
+    name_text = " ".join(
+        [str(ai_data.get("new_filename") or ""), *(str(t) for t in (ai_data.get("tags") or []))]
+    )
+    detected = engine.detect_dominant_colour(preview)
+    conflict = engine.colour_conflict(name_text, detected)
+    if conflict:
+        reasons.append(conflict)
+    if kind == "image" and engine.preview_is_flat(preview):
+        reasons.append("frame: little or no visible detail")
+    # Duplicate-content reasons (plan item 2) belong here too: append to the
+    # same list once the duplicate detector has run over the staged set.
+    return reasons
+
+
 def _build_asset(path: Path, ai_data: dict, is_text: bool, kind: str, preview: str) -> dict:
     """Coerce an AI result into the engine staging-asset schema."""
     safe_name = engine.sanitize_name(ai_data.get("new_filename") or path.stem)
     category, _fallback = engine.validate_category(ai_data.get("suggested_category"))
     staged_name = safe_name
+    tags = ai_data.get("tags", []) or []
     try:
         source_mtime = path.stat().st_mtime
     except OSError:
@@ -114,13 +140,14 @@ def _build_asset(path: Path, ai_data: dict, is_text: bool, kind: str, preview: s
         "original_name": path.name,
         "staged_name": staged_name,
         "category": category,
-        "tags": ai_data.get("tags", []),
+        "tags": tags,
         "summary": ai_data.get("overall_visual_summary", ""),
         "topic": ai_data.get("topic", ""),
         "description": ai_data.get("description", ""),
         "base64_data": "" if is_text else (preview or ""),
         "audio_transcription": preview if (is_text and kind == "audio") else "",
         "commit_status": "pending",
+        "review_reasons": _review_reasons(ai_data, is_text, kind, preview),
     }
 
 

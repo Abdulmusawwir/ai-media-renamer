@@ -48,6 +48,7 @@ import {
 } from "../features/staging/helpers";
 import { HiddenActionBanner } from "../features/staging/HiddenActionBanner";
 import { HoverThumbnail } from "../features/staging/HoverThumbnail";
+import { ReviewBadge } from "../features/staging/ReviewBadge";
 import { useGridKeyboard } from "../features/staging/hooks/useGridKeyboard";
 import { SaveStatusBadge } from "../features/staging/SaveStatusBadge";
 import { StagingLoading } from "../features/staging/StagingLoading";
@@ -280,16 +281,19 @@ export default function Staging() {
       columnHelper.accessor("staged_name", {
         header: "Proposed filename",
         cell: (info) => (
-          <input
-            dir="auto"
-            aria-label={`Proposed filename for ${info.row.original.original_name}`}
-            tabIndex={controlTabIndex(info.row.id)}
-            className="w-full rounded border border-transparent bg-transparent px-1 py-0.5 text-sm hover:border-border focus:border-accent focus:bg-bg"
-            value={info.getValue() ?? ""}
-            onChange={(e) =>
-              updateRow(info.row.index, { staged_name: e.target.value })
-            }
-          />
+          <div className="flex items-center gap-1">
+            <input
+              dir="auto"
+              aria-label={`Proposed filename for ${info.row.original.original_name}`}
+              tabIndex={controlTabIndex(info.row.id)}
+              className="w-full min-w-0 rounded border border-transparent bg-transparent px-1 py-0.5 text-sm hover:border-border focus:border-accent focus:bg-bg"
+              value={info.getValue() ?? ""}
+              onChange={(e) =>
+                updateRow(info.row.index, { staged_name: e.target.value })
+              }
+            />
+            <ReviewBadge reasons={info.row.original.review_reasons} />
+          </div>
         ),
       }),
       columnHelper.accessor("category", {

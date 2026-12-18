@@ -151,6 +151,8 @@ export interface StagedAsset {
   commit_status?: string;
   committed_path?: string;
   commit_error?: string;
+  /** Deterministic analysis warnings (colour mismatch, flat frame, ...). */
+  review_reasons?: string[];
   // Client-only UI flag for bulk selection in the staging table.
   selected?: boolean;
 }
