@@ -279,8 +279,24 @@ def run_analysis(
                         if is_text
                         else engine.analyze_asset_with_ai
                     )
-                    ai = analyze(preview)
-                    if not ai.get("ok") and ai.get("error") not in _NON_RETRYABLE_AI_ERRORS:
+
+                    def _attempt() -> dict:
+                        # A provider that raises (reset connection, timeout) is
+                        # a failed attempt like any other, so the retry covers it.
+                        try:
+                            return analyze(preview)
+                        except Exception as exc:  # noqa: BLE001 - reported below
+                            logger.warning(
+                                "analysis: %r raised %s: %s", path.name, type(exc).__name__, exc
+                            )
+                            return {"ok": False, "error": "exception", "detail": str(exc)}
+
+                    ai = _attempt()
+                    if (
+                        not ai.get("ok")
+                        and ai.get("error") not in _NON_RETRYABLE_AI_ERRORS
+                        and not (cancel_event is not None and cancel_event.is_set())
+                    ):
                         # Retry only the AI step - extraction is deterministic
                         # and expensive, so it is never repeated. The retry is
                         # traced in the run log (no new WS event type, so the
@@ -292,7 +308,7 @@ def run_analysis(
                             ai.get("error") or ai.get("detail") or "unknown",
                         )
                         time.sleep(_AI_RETRY_PAUSE_SECONDS)
-                        ai = analyze(preview)
+                        ai = _attempt()
                     if not ai.get("ok"):
                         detail = ai.get("detail") or ai.get("error") or "analysis failed"
                         emit(make_event(

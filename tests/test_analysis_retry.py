@@ -98,3 +98,55 @@ def test_repeated_failure_reports_the_second_attempt_once(tmp_path, monkeypatch)
     errors = [e for e in events if e["type"] == "asset_error"]
     assert len(errors) == 1
     assert errors[0]["error"] == "second attempt"
+
+
+def test_a_raised_exception_is_retried_too(tmp_path, monkeypatch):
+    calls: list[int] = []
+
+    def flaky(preview, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise ConnectionResetError("loopback reset")
+        return _OK
+
+    src = tmp_path / "clip.jpg"
+    src.write_bytes(b"x")
+    monkeypatch.setattr(engine, "save_config", lambda: None)
+    monkeypatch.setattr(engine, "_llamacpp_server_running", lambda: True)
+    monkeypatch.setattr(analysis_route, "_extract", lambda path, kind: "payload")
+    monkeypatch.setattr(engine, "analyze_asset_with_ai", flaky)
+    monkeypatch.setattr(deps, "DRAFT_FILE", tmp_path / "staging-draft.json")
+    monkeypatch.setattr(analysis_route.time, "sleep", lambda seconds: None)
+
+    deps.set_active_staging([])
+    out = analysis_route.run_analysis([str(src)], None, {}, send_cb=lambda e: None)
+
+    assert len(calls) == 2
+    assert len(out) == 1
+
+
+def test_cancelled_run_does_not_retry(tmp_path, monkeypatch):
+    import threading
+
+    cancel = threading.Event()
+    src = tmp_path / "clip.jpg"
+    src.write_bytes(b"x")
+    calls: list[int] = []
+
+    def failing(preview, **kwargs):
+        calls.append(1)
+        # The user hits stop while this asset is being analysed.
+        cancel.set()
+        return _fail()
+
+    monkeypatch.setattr(engine, "save_config", lambda: None)
+    monkeypatch.setattr(engine, "_llamacpp_server_running", lambda: True)
+    monkeypatch.setattr(analysis_route, "_extract", lambda path, kind: "payload")
+    monkeypatch.setattr(engine, "analyze_asset_with_ai", failing)
+    monkeypatch.setattr(deps, "DRAFT_FILE", tmp_path / "staging-draft.json")
+    monkeypatch.setattr(analysis_route.time, "sleep", lambda seconds: None)
+
+    deps.set_active_staging([])
+    analysis_route.run_analysis([str(src)], None, {}, cancel_event=cancel)
+
+    assert len(calls) == 1  # no second attempt after the stop request
