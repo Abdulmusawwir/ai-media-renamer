@@ -78,7 +78,7 @@
       "endpoints": [
         "https://github.com/Abdulmusawwir/ai-media-renamer/releases/latest/download/latest.json"
       ],
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDcwQUFEQUU3RTBCREZEMkYKUldRdi9iM2c1OXFxY0Izc21iMGR6OUxXYmU4TCs2eVlNdGJuaCtoclE5SHlWN3VCeHh2Y09LbEwK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVBNTA4NjVCNzQ2QjlEQzQKUldURW5XdDBXNFpRNm53RVNvQWQ3SFJ2eHRmZVhDbHJHVTdCOVRCOFVHSGdka1FVeFJ2TEhFNlcK",
       "windows": {
         "installMode": "passive"
       }
