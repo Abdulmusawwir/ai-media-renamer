@@ -61,10 +61,18 @@ def check_latest_json(path: Path, tag: str) -> list[str]:
     expected = tag.lstrip("v")
     if data.get("version") != expected:
         errors.append(f"{path}: version {data.get('version')!r} != {expected!r}")
-    for field in ("url", "signature"):
-        if not data.get(field):
-            errors.append(f"{path}: missing or empty '{field}'")
     platforms = data.get("platforms")
+    platform_info = platforms if isinstance(platforms, dict) else {}
+    has_platform_artifact = any(
+        isinstance(info, dict) and info.get("url") and info.get("signature")
+        for info in platform_info.values()
+    )
+    # Tauri v1 wrote url/signature at the top level; v2 (what tauri-action
+    # publishes now) writes them only per platform, so require one or the other.
+    if not has_platform_artifact:
+        for field in ("url", "signature"):
+            if not data.get(field):
+                errors.append(f"{path}: missing or empty '{field}'")
     if isinstance(platforms, dict):
         for plat, info in platforms.items():
             if not isinstance(info, dict) or not info.get("url") or not info.get("signature"):

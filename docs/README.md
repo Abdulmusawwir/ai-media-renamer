@@ -5,7 +5,7 @@ differently — that distinction matters more than any single fact below.
 
 ## Live documents (keep current)
 
-These describe the shipped app (v2.2.6) and are updated as the code
+These describe the shipped app (v2.2.7) and are updated as the code
 changes:
 
 - **[HANDOVER.md](HANDOVER.md)** — plain-English record of what is

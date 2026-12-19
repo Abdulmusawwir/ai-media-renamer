@@ -44,7 +44,7 @@ This is the tool that fixes it.
 - **Drop in your mess → get back order.** One click starts the AI. It samples a representative frame from every video, reads every document, transcribes every voice note, and figures out what each file is.
 - **Names you'd actually search for.** `IMG_5821.jpg` becomes `quran_carving_ornate_detail.jpg`. `Recording_004.m4a` becomes `voice_note_team_standup_notes.m4a`.
 - **Metadata written *into* the file — not a spreadsheet you'll ignore.** DaVinci Resolve and Premiere Pro read it natively; Explorer surfaces the EXIF keywords on images. Search "drone" and everything drone-related shows up.
-- **Private by design.** Analysis runs locally with llama.cpp, downloaded once by setup. Your family videos and client work are never uploaded.
+- **Private by design.** Analysis runs locally with llama.cpp, downloaded once by setup (or reused if you already have one). Your family videos and client work are never uploaded.
 - **Safe.** Nothing is touched until you hit Commit, and one click on **Rollback last batch** reverses it.
 
 ---
@@ -65,9 +65,13 @@ This is the tool that fixes it.
 
 *AI reviews every file and proposes a filename, category, and searchable tags — all in one editable table.*
 
-<img src="assets/screenshot-setup.png" alt="In-app AI setup asks what you organize and downloads what you need" width="640">
+<img src="assets/screenshot-setup.png" alt="In-app AI setup asks what you organize and reuses your own llama.cpp models when it finds them" width="640">
 
-*One-click in-app setup asks what you organize (videos, photos, docs, audio…) and downloads exactly what you need — in a minimal window styled like the app.*
+*One-click in-app setup asks what you organize (videos, photos, docs, audio…) and downloads exactly what you need — or reuses a llama.cpp model you already have, in a minimal window styled like the app.*
+
+<img src="assets/screenshot-models.png" alt="Models page: your llama.cpp launcher scripts grouped per model with a hardware-fit estimate and a rough time per file" width="760">
+
+*Your own models, one click: launcher scripts are grouped per model, with what the GGUF metadata says, a fit estimate for your hardware, and a rough time per file.*
 
 </div>
 
@@ -77,7 +81,7 @@ This is the tool that fixes it.
 
 | | What the AI does for it |
 |---|---|
-| 🎬 **Videos** | Watches a frame, reads the audio track, names the shot (`beach_sunset_drone_pan`) |
+| 🎬 **Videos** | Watches frames from across the clip, reads the audio track, names the shot (`beach_sunset_drone_pan`) |
 | 📷 **Photos** | Understands the subject, adds tags Explorer can search |
 | 📄 **Documents** | Reads PDF, DOCX, XLSX, CSV, PPTX, TXT, MD, RTF and names them by content |
 | 🎧 **Audio** | Transcribes voice notes locally, names them from what was said |
@@ -100,7 +104,7 @@ This is the tool that fixes it.
 - **First setup needs internet** to download the runtime and model — a few hundred MB for the light choices, several GB for the highest-quality vision model (nothing is downloaded when setup finds an existing llama.cpp model). Analysis itself never uploads anything.
 - **Your files stay put until you Commit.** Closing the app window hides it to the tray instead of quitting — click the tray icon (or choose **Show**) to bring it back, **Quit** to exit.
 - **Your data lives in `%APPDATA%\ai-media-renamer`** (config, models, sessions, logs), overridable with `AMR_DATA_DIR`. Uninstalling the app leaves that folder in place, so a reinstall finds your models and sessions.
-- **Updates are signed and in-app** — "Check for Updates" in Settings or the tray. Some builds are published by replacing an existing release's files without changing the version number; if an update you expect isn't offered, download the latest installer and reinstall manually.
+- **Updates are signed and in-app** - "Check for Updates" in Settings or the tray. If an update you expect isn't offered, download the latest installer from the Releases page and reinstall.
 
 ---
 
@@ -132,6 +136,8 @@ For a desktop release build, use the single supported command — `npm run build
 - **Guided Analysis flow** — Files / Folder / Recent source switcher, live result cards, and per-file status while the AI works.
 - **One-click in-app setup** in a minimal window, with the main window visible on launch, instant sidebar navigation that keeps pages alive (and collapses on narrower windows), and resumable downloads if the connection drops.
 - **Friendly failure handling** — setup and startup problems show in-app pages with logs and retry options instead of native dialogs.
+- **Bring your own model** — already run llama.cpp with your own GGUF files? The Models page finds them (and your launcher scripts) and loads one with a click; setup reuses it instead of downloading anything.
+- **Made for big folders** — a crashed batch resumes where it stopped, identical files are analyzed once, and the model is unloaded after 10 idle minutes so your PC gets its memory back.
 
 Full release history, going back to the v2.0 rewrite, is in [CHANGELOG.md](CHANGELOG.md).
 
@@ -143,6 +149,20 @@ Full release history, going back to the v2.0 rewrite, is in [CHANGELOG.md](CHANG
 <summary><strong>Does it work without internet after setup?</strong></summary>
 
 Yes. Once setup has downloaded the runtime and model (or picked up a llama.cpp model you already had), analysis is 100% local and works fully offline. Internet is only used when you run setup again or check for updates.
+
+</details>
+
+<details>
+<summary><strong>Do I need a powerful PC?</strong></summary>
+
+No. It runs on the CPU alone — just slower. A GPU with enough VRAM makes it much faster, and the Models page shows a fit estimate plus a rough time per file for each model before you load it, so you can see what your machine can take. The app also unloads the model after 10 idle minutes to give the memory back.
+
+</details>
+
+<details>
+<summary><strong>Can I use my own model?</strong></summary>
+
+Yes. If you already have llama.cpp (or just a `.gguf` file), the Models page lists what it finds on your machine and loads it with one click, keeping the flags from your launcher scripts. Setup can also reuse it instead of downloading a model. Any GGUF that llama.cpp can run works; the app shows a fit estimate for your hardware.
 
 </details>
 

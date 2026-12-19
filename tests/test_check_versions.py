@@ -44,6 +44,38 @@ def test_latest_json_validates():
         tmp.unlink(missing_ok=True)
 
 
+def test_latest_json_accepts_the_v2_platform_shape():
+    """tauri-action publishes url/signature only under platforms."""
+    tmp = ROOT / "tests" / "_lj_v2.json"
+    data = {
+        "version": CURRENT.lstrip("v"),
+        "pub_date": "2026-12-19T10:59:32Z",
+        "platforms": {
+            "windows-x86_64": {
+                "signature": "sig",
+                "url": "https://example.com/x.exe",
+            }
+        },
+    }
+    tmp.write_text(json.dumps(data), encoding="utf-8")
+    try:
+        result = run(CURRENT, latest_json=tmp)
+        assert result.returncode == 0, result.stdout + result.stderr
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def test_latest_json_without_any_artifact_is_reported():
+    tmp = ROOT / "tests" / "_lj_empty.json"
+    tmp.write_text(json.dumps({"version": CURRENT.lstrip("v")}), encoding="utf-8")
+    try:
+        result = run(CURRENT, latest_json=tmp)
+        assert result.returncode != 0
+        assert "signature" in result.stdout or "signature" in result.stderr
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def test_latest_json_mismatch_reported():
     tmp = ROOT / "tests" / "_lj2.json"
     data = {"version": "1.0.0", "url": "u", "signature": "s"}
