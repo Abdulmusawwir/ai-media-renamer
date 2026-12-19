@@ -167,6 +167,27 @@ class TestFilenameStyleBlock:
         assert "60 characters" in block
         assert "never cut a word in half" in block
 
+    EXAMPLE_PAIRS = (
+        "abstract_art_neon_concentric_rings -> neon_pink_ring",
+        "smoke_explosion_fireball -> white_smoke_ring",
+        "abstract_red_particles_sphere -> red_bokeh_splatter",
+        "white_wings_black_background -> white_feather_wings",
+        "particles_dust_falling_rain -> falling_white_streaks",
+    )
+
+    def test_example_pairs_appear_exactly_once(self):
+        with engine.profile_scope("motion_overlays"):
+            prompt = engine.get_active_prompt()
+        for pair in self.EXAMPLE_PAIRS:
+            assert prompt.count(pair) == 1, pair
+
+    def test_text_profiles_get_no_examples(self):
+        for name in ("document_naming", "spreadsheet_naming", "audio_naming"):
+            with engine.profile_scope(name):
+                prompt = engine.get_active_prompt()
+            for pair in self.EXAMPLE_PAIRS:
+                assert pair not in prompt, (name, pair)
+
 
 class TestPromptContent:
     """The media prompts tell the truth about people and keep the defaults in sync."""
@@ -210,6 +231,26 @@ class TestCategoryHintBlock:
         block = engine.FILENAME_STYLE_BLOCK
         for word in ("pink", "cyan", "magenta", "teal", "violet"):
             assert word in block, word
+
+    CONFUSABLE_PAIRS = (
+        "geometric_elements vs animated_icons vs abstract_art",
+        "particles_dust vs light_leaks_bokeh",
+        "fire_smoke_explosions vs particles_dust",
+        "background_plates vs abstract_art",
+        "logo_stings vs text_overlays",
+    )
+
+    def test_confusable_neighbour_lines_present(self):
+        block = engine.CATEGORY_HINT_BLOCK
+        for pair in self.CONFUSABLE_PAIRS:
+            assert pair in block, pair
+
+    def test_self_check_present(self):
+        block = engine.CATEGORY_HINT_BLOCK
+        assert "SELF-CHECK" in block
+        assert "exactly one item" in block
+        assert "repeat none of its words" in block
+        assert "every noun" in block
 
 
 class TestPromptConsistency:

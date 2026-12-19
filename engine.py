@@ -367,7 +367,14 @@ TAGS (applies to tags):
 - At most 8 tags, lowercase, no duplicates, never the chosen category's words.
 - No generic filler ("abstract", "background", "video", "clip", "image").
 - Prefer concrete words (subject, colour, motion, mood, material), and let tags
-  complement the filename instead of repeating it."""
+  complement the filename instead of repeating it.
+
+EXAMPLES (bad -> good; keep the real subject and hue):
+- abstract_art_neon_concentric_rings -> neon_pink_ring
+- smoke_explosion_fireball -> white_smoke_ring
+- abstract_red_particles_sphere -> red_bokeh_splatter
+- white_wings_black_background -> white_feather_wings
+- particles_dust_falling_rain -> falling_white_streaks"""
 
 # Common overlay subjects mapped to the existing taxonomy, so a model picks the
 # closest category instead of stretching one (wings are not "geometric").
@@ -383,7 +390,22 @@ CATEGORY HINTS (pick the closest allowed category; never invent one):
 - Floating dust, sand, glitter, snow, bokeh specks, particle fields → particles_dust.
 - Light leaks, lens flares, bloom, soft bokeh → light_leaks_bokeh.
 - Water, splashes, drips, liquid blobs → water_liquid_splashes.
-- Digital distortion, scanlines, RGB tearing, glitch bursts → glitch_vfx."""
+- Digital distortion, scanlines, RGB tearing, glitch bursts → glitch_vfx.
+
+CONFUSABLE NEIGHBOURS:
+- geometric_elements vs animated_icons vs abstract_art: plotted shapes and grids ->
+  geometric_elements; a glyph or sticker-style symbol -> animated_icons; an emblem, crest or glow -> abstract_art.
+- particles_dust vs light_leaks_bokeh: discrete specks and grains ->
+  particles_dust; a soft glow, flare or out-of-focus light -> light_leaks_bokeh.
+- fire_smoke_explosions vs particles_dust: a flame, plume or blast with a source ->
+  fire_smoke_explosions; scattered specks without one -> particles_dust.
+- background_plates vs abstract_art: a usable backdrop, texture or gradient ->
+  background_plates; a standalone emblem or artwork -> abstract_art.
+- logo_stings vs text_overlays: a brand mark or its reveal -> logo_stings;
+  readable words or captions -> text_overlays.
+
+SELF-CHECK before replying - fix any "no" first: is suggested_category exactly one item
+from the allowed list? does new_filename repeat none of its words? is every noun in it visible?"""
 
 # Text-only naming profiles (documents, spreadsheets, audio) have no image
 # content, so the visual filename rules would only add noise to their prompts.

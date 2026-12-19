@@ -531,10 +531,11 @@ class OpenAIProvider(AIProvider):
     def _repair_instruction(error: str, detail: str | None) -> str:
         """Short corrective message quoting why the previous reply was unusable."""
         reason = detail or error
+        keys = ", ".join(AssetAnalysisResponse.model_fields)
         return (
             f"Your previous reply could not be used: {reason}. "
             "Reply again with ONLY the JSON object - no prose, no explanation "
-            "and no code fence."
+            f"and no code fence. Include every key: {keys}."
         )
 
     def _analyze_messages(self, client: Any, model_name: str,

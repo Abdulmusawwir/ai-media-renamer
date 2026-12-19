@@ -458,6 +458,10 @@ class TestMalformedJsonRepair:
         assert repair_messages[-1]["role"] == "user"
         assert "JSON decode failed" in repair_messages[-1]["content"]
         assert "ONLY the JSON object" in repair_messages[-1]["content"]
+        # The repair names the schema keys the model must return.
+        from engine_providers import AssetAnalysisResponse
+        for key in AssetAnalysisResponse.model_fields:
+            assert key in repair_messages[-1]["content"], key
         # The original user message (with the image) is reused, not rebuilt.
         image_parts = [
             part for message in repair_messages if isinstance(message["content"], list)
