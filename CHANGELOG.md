@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [2.2.7] - 2026-12-18
+## [2.2.7] - 2026-12-19
 
 > Note: the entries under Modernization, Security triage and UX reliability pipeline accumulated while the version number stayed at 2.2.6 across asset replacements; 2.2.7 is the first release that carries all of them.
 

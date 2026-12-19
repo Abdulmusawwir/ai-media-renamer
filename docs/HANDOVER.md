@@ -6,8 +6,8 @@ Facts on disk, not conversation history. Read this before making changes.
 
 - **Modernization** is merged on `main` (PRs #53-#64): React 19.3, the committed opt-in browser E2E test (`tests/test_e2e_browser.py`), feature-module splits for `Analysis.tsx`/`Staging.tsx`, hover-preview de-duplication, the OpenAPI-generated TS client with drift guards, typed WebSocket events, and the incremental `engine.py` split (leaf modules with `engine` as the facade). The last leaf (`engine_providers`) is merged too, so the engine split is complete (547 passed / 3 skipped at the final merge). Framework decision: stay on React (Svelte/Solid evaluated in DECISIONS).
 - **UX reliability pipeline** merged via PR #49: a combined UX/a11y/data-safety pass from a 20-agent audit plus assistant gap checks. It covers commit safety and receipts, staging autosave + draft persistence, analysis run resume after a dropped socket, the front-door/recovery states, keyboard/screen-reader work (grid semantics verified via the CDP accessibility tree; NVDA ear pass still pending), window geometry persistence, diagnostics bundle, browse paging/recursive search, native folder add, commit destination picker, bulk tags, and session settings restore.
-- `main` is the v2.2.6 release line. The 2026-12-06 ship run (CI documentation checker, `.doc` removal, UI accessibility essentials, collapsible sidebar) is merged to `main` via PR #45; the pipeline branch was deleted after merge. The same-day **Emil skills pilot** (PR #47: vendored pinned agent skills + root `DESIGN.md`, motion subtraction/reduced-motion coverage, duplicate-basename staging identity, capped/searchable folder browsing) merges to `main` with this documentation pass. Start navigation at `docs/README.md`.
-- Version stays **2.2.6**. The release assets were replaced with the ship-run build after installed verification; the pilot is **not** yet in the published assets (next release/replacement decision pending — see Warnings).
+- `main` is the v2.2.7 release line: v2.2.7 was tagged and published on 2026-12-19 (GitHub release with the signed installer, `.sig`, `CHANGELOG` and `latest.json`; the in-app updater offers it). It contains the 2026-12-06 ship run (PR #45), the Emil skills pilot (PR #47), the UX reliability pipeline (PR #49) and bring-your-own-model plus the prompt-quality pass (PR #70).
+- **Bring-your-own local model and prompt quality** (PR #70): launcher profiles grouped per model with a vision override, a GGUF-metadata fit estimate with a calibrated per-asset time, model folders in Settings, external/remote server labelling, idle model unloading, exact-duplicate reuse, resumable runs, bounded preview memory, two-frame video analysis, a JSON repair retry and request timeout, and a shared prompt style whose deterministic rules (tags, name collisions) are enforced in code.
 - Task complete: minimal setup window, visible launch, instant sidebar navigation, keep-alive pages, resumable downloads, custom setup title bar, an in-app startup-error page, the CI documentation checker, `.doc` removal, UI accessibility essentials, the collapsible sidebar, and the Emil skills pilot. Tray Show/Quit confirmed working by the user.
 
 ## Completed
@@ -86,14 +86,16 @@ Facts on disk, not conversation history. Read this before making changes.
 | Real-workload profile | `D:\TestFootages` (95 media files, 3.4 GB) through the real backend + Chromium, temp data dir | browse 37 ms · staging save 29 ms · slim load 24 ms / 22.5 KB · autosave 20 ms · first Staging row 264 ms (26 virtualized rows) · image thumb 93 ms · video thumb 623 ms (cached + de-duplicated) |
 | Modernization frontend | `npx tsc --noEmit`; `npm test`; `npm run build`; `AMR_E2E=1 pytest tests/test_e2e_browser.py` | clean; 59 passed; build passed; browser journey passed on React 19 |
 | API contract snapshot | `pytest tests/test_openapi_contract.py`; `npm run gen:api` + `git diff --exit-code -- src/api/schema.d.ts` | passes; CI step added to `tests.yml`. Regenerate after changing a server model: `python scripts/export_openapi.py` then `npm run gen:api` in `frontend/` |
-| WS event contract | `pytest tests/test_ws_event_schema.py`; full suite | 5 contract tests pass; 504 passed, 3 skipped overall. Regenerate after changing an event: `python scripts/export_ws_events.py` |
 
+| v2.2.7 release gate (2026-12-19) | `pytest -q`; `ruff check .`; `tsc --noEmit`; Vitest; `npm run build`; `check_doc_links.py`; `check_versions.py --tag v2.2.7` | 792 passed, 3 skipped; 124 frontend tests; all gates clean |
+| v2.2.7 updater artifact | tag-triggered Build & Release workflow (tauri-action) with the rotated signing key | signed `.exe.sig` produced; `latest.json` signature matches the asset; 3 updater tests verify it against the pubkey |
+| Real-model vision runs | 35B vision profile on real media (2026-12-18/19) | 26 overlays + 3 matrix + 3 evaluation assets analysed end to end; multi-frame input, metadata fit and launcher parsing exercised with the live server |
 No automated E2E suite exists; browser checks are manual/scripted Playwright runs (the ship-run script was a throwaway, not committed). Two blank-window defects were found by installed testing and fixed before the final build: external windows need an explicit navigate after the webview is ready, and the window must be built off the main thread on Windows.
 
 ## Pending / uncommitted
 
-- The UX reliability pipeline branch (`pipeline/2026-12-06`) is finished locally and waits for the Gate B handover decision; pushing and merging require explicit user approval. Documentation-only updates land by pull request like everything else.
-- Cross-drive commit test exists but skips on this machine (one drive); run it from a machine with two drives, or plug in an external drive, to close it.
+- The UX reliability pipeline is merged (PR #49); its Gate B handover item is closed.
+- Cross-drive commit leg: verified on 2026-12-18 on this machine (pytest base temp on D:, system temp on C:) - `test_cross_drive_commit_moves_file` passes.
 - Dependency advisories are cleared: frontend now runs vite 6.4.6, vitest 5.1.2, react-router-dom 7.18.7 and @vitejs/plugin-react 4.7.0 (`npm audit`: 0). The Rust `glib` advisory is dismissed as not used (Linux-only GTK path in a Windows build).
 - Gated pilot follow-ups (evidence-based, not started): a Staging interaction prototype only if a future audit questions the interaction model itself; a Sonner toast swap only if the patched custom toaster proves insufficient (try on a throwaway branch first); cursor-based `/api/browse` enumeration only if a pathological folder still matters (it now supports `limit`/`q`/`offset`/`recursive` with a scanned-entries cap).
 - The NVDA/JAWS ear pass for the staging grid (human gate) remains open; grid semantics ship on the CDP accessibility-tree evidence with a recorded fallback.
@@ -103,20 +105,20 @@ No automated E2E suite exists; browser checks are manual/scripted Playwright run
 - Modernization continuation after the current branch: the remaining splits and contract work listed in `task.md` need only a go-ahead, not a design decision.
 - NVDA (or JAWS) ear pass in WebView2 against the staging grid acceptance list: the only thing that can override the CDP-verified grid semantics (recorded fallback: native table semantics with labelled controls).
 - Clean-machine first-run observations: the user already installed after clearing `%APPDATA%`, so real network/antivirus/WebView2 behaviour is theirs to observe; the fresh-data-dir run here used a temp `AMR_DATA_DIR` and never touched the real profile.
-- Cross-drive commit run on a machine with two drives (the test skips when there is only one).
-- The next release (or asset replacement) decision: PR #47's pilot is on `main` only and not in the published v2.2.6 assets; the UX pipeline is not even merged yet. Version stays 2.2.6 until that decision.
+- Cross-drive commit run: done (see above).
+- The next release decision was made: 2.2.7 shipped on 2026-12-19.
 
 ## Warnings and hard stops
 
 - No database, SQL migrations, cron schedules or live database exist.
-- CI needs `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; local updater key is `C:\Users\AMQB\.tauri\ai-media-renamer.key`.
+- CI needs `TAURI_SIGNING_PRIVATE_KEY` (the key CONTENTS, not a path) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the local updater key is `C:\Users\AMQB\.tauri\ai-media-renamer.key`, rotated 2026-12-18 (the old key's password is no longer known, so only the new key can sign).
 - `main` is protected by the **Protect main** ruleset: pull request required, `tests` check required.
 - Session restore returns staged assets, an asset count, and the saved analysis settings (the profile plus the whitelisted settings are applied by the Sessions page; older session files without settings still load).
-- Because the version stays 2.2.6, existing installs do not auto-update; users must reinstall manually.
+- Existing installs auto-update to 2.2.7 through the signed updater (the published `latest.json` signature matches the installer asset).
 - Setup failures are in `cache\debug.log` and `logs\llamacpp_server.log`; the in-app page shows streamed progress events.
 - `.doc` files now skip as unsupported by design (removed 2026-12-06; there is no `.doc` extractor). Do not re-add the extension without adding extraction.
 - Sidebar collapse is session-only: the manual toggle does not persist across restarts, and auto-collapse re-applies below 1100px on each launch.
-- The published v2.2.6 release assets still contain the ship-run build; the ship run and the Emil skills pilot (PR #47) merged to `main` only (no asset replacement for the pilot), so existing installs receive the pilot changes only at the next release/replacement decision.
+- v2.2.6 is superseded by v2.2.7, which contains the UX pipeline and the bring-your-own-model work.
 - Deferred optional work (not done): the rest of the `Analysis.tsx`/`Staging.tsx` split (started), the `engine.py` package split, OpenAPI-generated TS types, typed WS events and the design-system pass (tracked in `task.md`), plus field-level autosave patches (whole-row patches are deliberate: payload is dieted and the transport is loopback). The in-app confirmation dialog, shortcuts help, and persisted window geometry from the ship audit are done. A lawyer review of the Community License is likewise optional before enforcement reliance.
 - There is no telemetry, so "how often does a real user hit X" is an estimate from audits and tests, not measured usage; treat frequency-based priorities as accepted risk until real-user reports arrive. Diagnostics are opt-in: the user copies the redacted bundle from Settings into a bug report.
 

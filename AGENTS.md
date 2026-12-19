@@ -60,7 +60,7 @@ npm run dev:backend               # windowed backend on 127.0.0.1:8000 (no launc
 pwsh scripts/build-desktop.ps1    # supported release build: SPA, PyInstaller backend, NSIS installer + updater artifacts
 npm run tauri build               # packaging only — can ship a stale UI if the SPA/backend were not just rebuilt
 pwsh scripts/dev-all.ps1          # start llama-server + backend + Vite with one command
-python scripts/check_versions.py --tag v2.2.6   # version consistency gate (use the current release tag)
+python scripts/check_versions.py --tag v2.2.7   # version consistency gate (use the current release tag)
 pwsh scripts/cargo-test-gnu.ps1                # Rust tests on the local MinGW toolchain
 ```
 
