@@ -10,7 +10,7 @@ Automatically organize, rename, and tag video, image, document, and audio assets
 
 ### Download the desktop app
 
-Pre-built installers are available on the [Releases page](https://github.com/Abdulmusawwir/ai-media-renamer/releases/latest). Current v2.2.6 builds ship as a signed, per-user NSIS installer (`AI Media Renamer_*_x64-setup.exe`) on a Tauri v2 shell; it bundles the Python backend and serves the built SPA locally. On first run the in-app setup (banner -> minimal window) checks FFmpeg, ExifTool and the llama.cpp runtime and downloads missing components (including `llama-server.exe` and a GGUF vision model) with resumable, checksum-verified downloads. The browser and CLI modes remain available from source.
+Pre-built installers are available on the [Releases page](https://github.com/Abdulmusawwir/ai-media-renamer/releases/latest). Current v2.2.6 builds ship as a signed, per-user NSIS installer (`AI Media Renamer_*_x64-setup.exe`) on a Tauri v2 shell; it bundles the Python backend and serves the built SPA locally. On first run the in-app setup (banner -> minimal window) checks FFmpeg, ExifTool and the llama.cpp runtime and downloads missing components (including `llama-server.exe` and a GGUF vision model) with resumable, checksum-verified downloads. If it finds a llama.cpp install with your own models (a launcher script or a model already saved in settings), it configures that instead and downloads no model at all; a checkbox on the first screen makes the choice explicit either way. The browser and CLI modes remain available from source.
 
 ### Building from Source
 
@@ -80,7 +80,8 @@ The check runs Python lint/tests, the frontend typecheck/build and Vitest tests,
 ### AI Analysis
 - **9 prompt profiles** — General Balanced, General B-Roll, Cinematography, Motion & Overlays, Religious Landmarks, Document Naming, Spreadsheet Naming, Audio Files, and Custom
 - **Automatic profile routing** — documents, spreadsheets, and audio are analyzed with their own naming profile even when a visual profile is selected (disable via `prompt_profiles.auto_route`)
-- **One local AI runtime** — llama.cpp (`llama-server`, OpenAI-compatible API). Fully offline: no cloud models, no API keys, no keychain required.
+- **One local AI runtime** - llama.cpp (`llama-server`, OpenAI-compatible API). Fully offline: no cloud models, no API keys, no keychain required.
+- **Bring your own model** - the Models page finds models you already have and loads them with one click: GGUF files in your model folder (and any extra folders you add in Settings) and your existing `.bat`/`.cmd`/`.ps1`/`.sh` llama.cpp launcher scripts (its model, `mmproj`, context size, `-ngl`/`--cpu-moe`/quantized-cache flags and server path are read from the script). Scripts are read the way they are actually written, whatever their encoding: `set VAR=`/`export VAR=`/`$env:VAR =` assignments, `%VAR%`/`$VAR`/`${VAR:-default}` substitution, `$PSScriptRoot`/`Join-Path`, `^`/backtick/`\` line continuations, `&`/`call`/`start` prefixes, quoted paths with spaces and `--model=path` inline values. Profiles for the same model are grouped into one row with a variant selector, and a vision override is offered for models with built-in multimodal support but no projector. Setup offers the same: a first run that finds your models configures one instead of downloading a catalog model. A hardware-fit estimate reads the model's own GGUF metadata (layers, KV heads, architecture, experts) when it can and warns before a model that needs more VRAM/RAM than the machine has, with a calibrated per-asset time ("~1.5-2 min per asset" for a 35B on this laptop) so a big model is not picked for a big folder by accident. Activation runs in the background so a slow load never blocks the UI; the app restarts only the server it started, rolls the previous model back if the new one fails to load (showing the server log), and can send one test prompt. A manual file form remains under "Advanced".
 - **Single-frame extraction** — one representative frame per video for accurate analysis
 - **Image analysis** — downscaled in memory, no disk writes
 - **Audio transcription** — local Whisper transcription for audio files and video audio tracks
@@ -123,7 +124,12 @@ There is **no telemetry**. The app never collects or transmits usage data — no
 - **Atomic config writes** — `save_config()` writes to a temp file and `os.replace`s it, so a crash mid-save can never leave a truncated `config.json`.
 - **Import-safe startup** — config load/validation is deferred and non-fatal; a broken config degrades gracefully (`CONFIG_LOAD_ERROR` + a minimal fallback) instead of crashing the process at import time.
 - **Single-job analysis** — the server streams one `analyze_asset_with_ai()` result per asset over the WebSocket, with one shared cancellation `threading.Event` (`server/deps.py`). Re-analysis restarts the same loop for selected files only.
-- **AI server warm-up and watchdog** — the backend starts a local llama.cpp server in the background when a GGUF is configured and the base URL is loopback; it only stops a process it spawned. If that server dies mid-session, a 15 s watchdog restarts it. If it still is not answering, `run_analysis()` emits an `error` event and completes with `count=0` instead of staging an empty batch.
+- **Batch scale and recovery** - a run journal lets an interrupted batch resume where it stopped (`GET /api/analysis/resume`, with the remaining and changed files, and a Resume banner on the Analysis page); byte-identical files are analyzed once and the copies staged from that result (`_dup2` suffix, a review reason); an app-owned model server is unloaded after 10 idle minutes; retained previews are capped so a 100k-file batch stays bounded (measured: 5000 rows x 200 KB = 1.0 GB before, 40 MB after).
+- **Honest replies** - a malformed answer is repaired once by resending the parse error, a failed asset is retried once (never after Stop), truncated answers get a larger budget, reasoning models retry with thinking disabled, and each request has a configurable timeout (`model.llamacpp.request_timeout_s`, default 900 s).
+- **Two frames per video** - video analysis sends two timeline-spread frames (configurable `preview.video_frames`, clamped 1-3), falling back to one when the server only accepts a single image; images, documents and audio are unchanged.
+- **Review reasons** - a staged row can carry a small amber Review badge (wrong-looking colour versus the frame, an almost empty frame, a duplicate) with the reasons in its tooltip.
+- **Works on other people's machines** - model discovery includes macOS/Linux locations, launcher scripts are read whatever their encoding (UTF-8/UTF-16 BOM, cp1252), unreadable-but-listed formats (HEIC/RAW) say so with a conversion hint, external and remote llama-servers are labelled instead of being mistaken for app-owned ones, and the Models picker warns when a launcher asks for more context than the model was trained for.
+- **AI server warm-up and watchdog** - the backend starts a local llama.cpp server in the background when a GGUF is configured and the base URL is loopback; it only stops a process it spawned. If that server dies mid-session, a 15 s watchdog restarts it. The same watchdog stops an owned server after 10 idle minutes (`model.llamacpp.idle_unload_seconds`) so a model left loaded in the tray does not slow the whole PC down, and the next analysis or model test loads it again. If it still is not answering, `run_analysis()` emits an `error` event and completes with `count=0` instead of staging an empty batch.
 - **Server startup** — `launch.py` picks the first free port in 8000–8010, binds `127.0.0.1` and `::1`, and opens the browser.
 - **ExifTool lifecycle** — each commit opens one `ExifToolSession` and closes it in a `finally`; the batch path sends one `-execute` per file with a bounded read timeout.
 - **CLI validation** — mutually-exclusive argument groups (`--export-csv`/`--import-csv`, `--rollback`/`--reset-config`, `--sort-folders`/`--no-sort-folders`) and a config-synced default case style.
@@ -161,7 +167,7 @@ python cli.py "path/to/your/assets" [options]
 
 ### CLI Workflow
 1. **Extraction** — Parallel FFmpeg frame extraction with HW acceleration detection; text extraction for documents; audio transcription for audio files
-2. **Analysis** — Sequential per-asset AI analysis with progress indicators
+2. **Analysis** — Sequential per-asset AI analysis with progress indicators and elapsed time; a transient AI failure is retried once automatically
 3. **Staging Review** — Summary table, category override for uncategorized assets
 4. **Execution** — Choose: `[A]pply All`, `[I]nteractive mode`, `[D]ry-run preview`, or `[C]ancel`
 
@@ -210,15 +216,15 @@ flowchart LR
 - **Document Analysis** — Text extraction from PDF, DOCX, XLSX, CSV, PPTX, TXT, MD, RTF for AI analysis
 - **Editable Staging Matrix** — columns: select checkbox, original filename, type (media/doc/audio), editable proposed filename, category dropdown (with custom entry), comma-separated tags, read-only summary. Search/filter above the table. Native click-to-sort column headers.
 - **Bulk Category Assignment** — Select assets, pick a category (or type a custom one), apply to all checked rows at once
-- **AI Prompt Profiles** — 9 built-in profiles selectable right before analysis. Changeable per run. Text assets auto-route to document/spreadsheet/audio profiles unless disabled.
+- **AI Prompt Profiles** — 9 built-in profiles selectable right before analysis. Changeable per run. Text assets auto-route to document/spreadsheet/audio profiles unless disabled. Shared filename-style and category-hint rules are appended centrally by the engine, so every media profile benefits from the same guidance.
 - **Naming Settings** — Configurable `{category}_{topic}_{description}` pattern, case style (snake_case, camelCase, etc.), max filename length — all with live preview updates in the staging table
 - **Re-analyze Selected** — Check specific rows and re-analyze only those assets without re-processing the entire batch
 - **CSV Import/Export** — Export the staging table as CSV (`GET /api/staging/export`; columns end with an optional `original_path`), re-import later to restore or modify (legacy 5-column CSVs still import; the import route stamps each row with a unique `asset_id`)
 - **Commit & Export** — Write metadata (XMP, QuickTime, EXIF, IPTC, ID3, Vorbis), optionally sort into category subfolders, then export CSV
 - **Undo/Rollback** — "Rollback last batch" on the Commit & Export page (`POST /api/rollback`)
 - **Sessions** — Save, load, and delete analysis sessions
-- **Settings** — Read/write `config.json` (models, categories, extensions, prompt profiles)
-- **Models** — llama.cpp runtime status and GGUF model download with progress polling
+- **Settings** — Read/write `config.json` (models, categories, extensions, prompt profiles) plus a Local model folders section (download folder shown, extra search folders added/removed, native picker in the desktop app)
+- **Models** - llama.cpp runtime status, GGUF model download with progress polling, and one-click bring-your-own model activation (auto-discovered GGUF models and launcher-script profiles grouped by model with a variant selector, vision override, metadata-based hardware-fit estimate with a rough per-asset time, background activation with progress polling, rollback on a failed load, one-prompt test, manual path form under Advanced)
 - **Accessibility & keyboard** — toast/progress announcements for screen readers, keyboard-operable folder-picker rows, Delete removes selected staging rows with Ctrl+Z restoring the last deleted batch (Ctrl+Z while typing still undoes text), a sidebar that collapses to an icon rail below 1100px, and reduced-motion support covering JS animation too (`MotionConfig reducedMotion="user"` + the CSS kill-switch; local rules in `DESIGN.md`)
 
 ### Pages
@@ -277,8 +283,8 @@ Compatible with **DaVinci Resolve** and **Adobe Premiere Pro**.
 - **`prompt_profiles`** — 9 AI prompt profiles with per-profile allowed categories, plus `active` and `auto_route` (default `true`: text assets route by type — document, spreadsheet, audio — while video/image keep the selected profile)
 - **`allowed_categories`** — 54 taxonomy entries (including audio categories)
 - **`cinematography`** — Reference tables for shot types, camera moves, lighting, color palettes, composition, moods
-- **`model`** — Vision + text model names, temperature, `num_ctx`, `last_provider`, and the `llamacpp` block (`base_url`, `gguf_name`, `gguf_path`, `mmproj_path` — the projector is required for vision)
-- **`preview`** — `image_max_edge` (1024), `video_grid_scale` (300), `extraction_workers` (0 = CPU count)
+- **`model`** - Vision + text model names, temperature, `num_ctx`, `last_provider`, and the `llamacpp` block (`base_url`, `gguf_name`, `gguf_path`, `mmproj_path` - the projector is required for vision; optional `model_dir`, `scan_dirs`, `vision`, `ctx`, `extra_args`, `server_exe` for a model you supply yourself, and `idle_unload_seconds` - how long an app-owned server may sit unused before it is stopped to free memory, default 600, `0` keeps it loaded). **Trust note:** `extra_args` (and every flag parsed from a launcher script) is passed straight to the `llama-server` process as argv tokens (never through a shell), so it can only start that binary with those flags; all `/api/models/*` routes are auth-gated by `deps.require_auth`.
+- **`preview`** — `image_max_edge` (1024), `video_grid_scale` (300), `video_frames` (2, clamped 1-3: frames sent per video), `extraction_workers` (0 = CPU count)
 - **`naming`** — `case_style` (`title_case`), `max_filename_chars` (0 = unlimited), `sort_folders` (`true`)
 - **`naming_templates`** — `default`/`short` = `{topic}_{description}`, `editorial` = `{date}_{topic}`; supports `{category}`, `{topic}`, `{description}`, `{date}`
 - **`video_extensions`** / `image_extensions` / `document_extensions` / `audio_extensions` — Configurable file type lists (10 / 10 / 8 / 12)

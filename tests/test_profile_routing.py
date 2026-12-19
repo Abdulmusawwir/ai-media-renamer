@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import engine
 from server.routes import analysis as analysis_route
 
@@ -109,6 +112,188 @@ class TestProfileScope:
     def test_prompt_includes_profile_categories(self):
         with engine.profile_scope("document_naming"):
             assert '"invoices"' in engine.get_active_prompt()
+
+
+class TestFilenameStyleBlock:
+    MEDIA_PROFILES = (
+        "general_balanced",
+        "general_broll",
+        "cinematography",
+        "motion_overlays",
+        "religious_landmarks",
+    )
+
+    def test_media_profiles_get_block_exactly_once(self):
+        for name in self.MEDIA_PROFILES:
+            with engine.profile_scope(name):
+                prompt = engine.get_active_prompt()
+            assert prompt.count(engine.FILENAME_STYLE_BLOCK) == 1, name
+
+    def test_text_profiles_keep_their_prompt_unchanged(self):
+        for name in ("document_naming", "spreadsheet_naming", "audio_naming"):
+            with engine.profile_scope(name):
+                assert engine.get_active_prompt() == engine.get_profile_prompt(name), name
+                assert engine.FILENAME_STYLE_BLOCK not in engine.get_active_prompt(), name
+
+    def test_block_comes_after_category_constraint(self):
+        with engine.profile_scope("motion_overlays"):
+            prompt = engine.get_active_prompt()
+        assert prompt.index("ALLOWED CATEGORIES") < prompt.index(engine.FILENAME_STYLE_BLOCK)
+
+    def test_block_does_not_duplicate_existing_prompt_text(self):
+        # Additive only: the profile's own text is still present, just once.
+        with engine.profile_scope("motion_overlays"):
+            prompt = engine.get_active_prompt()
+            own = engine.get_profile_prompt("motion_overlays")
+        assert prompt.startswith(own)
+
+    MULTI_FRAME_HINT = "frames from the SAME short clip"
+
+    def test_media_profiles_get_multi_frame_hint_exactly_once(self):
+        for name in self.MEDIA_PROFILES:
+            with engine.profile_scope(name):
+                prompt = engine.get_active_prompt()
+            assert prompt.count(self.MULTI_FRAME_HINT) == 1, name
+
+    def test_text_profiles_get_no_multi_frame_hint(self):
+        for name in ("document_naming", "spreadsheet_naming", "audio_naming"):
+            with engine.profile_scope(name):
+                prompt = engine.get_active_prompt()
+            assert self.MULTI_FRAME_HINT not in prompt, name
+
+    def test_alphabet_and_length_rule_present(self):
+        block = engine.FILENAME_STYLE_BLOCK
+        assert "lowercase ASCII letters, digits and underscores only" in block
+        assert "60 characters" in block
+        assert "never cut a word in half" in block
+
+    EXAMPLE_PAIRS = (
+        "abstract_art_neon_concentric_rings -> neon_pink_ring",
+        "smoke_explosion_fireball -> white_smoke_ring",
+        "abstract_red_particles_sphere -> red_bokeh_splatter",
+        "white_wings_black_background -> white_feather_wings",
+        "particles_dust_falling_rain -> falling_white_streaks",
+    )
+
+    def test_example_pairs_appear_exactly_once(self):
+        with engine.profile_scope("motion_overlays"):
+            prompt = engine.get_active_prompt()
+        for pair in self.EXAMPLE_PAIRS:
+            assert prompt.count(pair) == 1, pair
+
+    def test_text_profiles_get_no_examples(self):
+        for name in ("document_naming", "spreadsheet_naming", "audio_naming"):
+            with engine.profile_scope(name):
+                prompt = engine.get_active_prompt()
+            for pair in self.EXAMPLE_PAIRS:
+                assert pair not in prompt, (name, pair)
+
+
+class TestPromptContent:
+    """The media prompts tell the truth about people and keep the defaults in sync."""
+
+    CHANGED_PROFILES = TestFilenameStyleBlock.MEDIA_PROFILES
+
+    def test_no_profile_claims_no_humans(self):
+        for name in engine.config["prompt_profiles"]["profiles"]:
+            assert "NO humans" not in engine.get_profile_prompt(name), name
+
+    def test_privacy_guidance_replaces_the_false_premise(self):
+        for name in self.CHANGED_PROFILES:
+            prompt = engine.get_profile_prompt(name)
+            assert "never name or identify anyone" in prompt, name
+
+    def test_config_and_default_carry_the_same_prompts(self):
+        root = Path(__file__).resolve().parent.parent
+        live = json.loads((root / "config.json").read_text(encoding="utf-8"))
+        default = json.loads((root / "config.default.json").read_text(encoding="utf-8"))
+        live_profiles = live["prompt_profiles"]["profiles"]
+        default_profiles = default["prompt_profiles"]["profiles"]
+        for name in self.CHANGED_PROFILES:
+            assert live_profiles[name]["prompt"] == default_profiles[name]["prompt"], name
+
+
+class TestCategoryHintBlock:
+    MEDIA_PROFILES = TestFilenameStyleBlock.MEDIA_PROFILES
+
+    def test_media_profiles_get_hints_exactly_once(self):
+        for name in self.MEDIA_PROFILES:
+            with engine.profile_scope(name):
+                prompt = engine.get_active_prompt()
+            assert prompt.count(engine.CATEGORY_HINT_BLOCK) == 1, name
+
+    def test_text_profiles_get_no_hints(self):
+        for name in ("document_naming", "spreadsheet_naming", "audio_naming"):
+            with engine.profile_scope(name):
+                assert engine.CATEGORY_HINT_BLOCK not in engine.get_active_prompt(), name
+
+    def test_hints_use_real_hue_words(self):
+        block = engine.FILENAME_STYLE_BLOCK
+        for word in ("pink", "cyan", "magenta", "teal", "violet"):
+            assert word in block, word
+
+    CONFUSABLE_PAIRS = (
+        "geometric_elements vs animated_icons vs abstract_art",
+        "particles_dust vs light_leaks_bokeh",
+        "fire_smoke_explosions vs particles_dust",
+        "background_plates vs abstract_art",
+        "logo_stings vs text_overlays",
+    )
+
+    def test_confusable_neighbour_lines_present(self):
+        block = engine.CATEGORY_HINT_BLOCK
+        for pair in self.CONFUSABLE_PAIRS:
+            assert pair in block, pair
+
+    def test_self_check_present(self):
+        block = engine.CATEGORY_HINT_BLOCK
+        assert "SELF-CHECK" in block
+        assert "exactly one item" in block
+        assert "repeat none of its words" in block
+        assert "every noun" in block
+
+
+class TestPromptConsistency:
+    """One category list, shared tag/role rules, and live/default parity."""
+
+    def _profiles(self):
+        return tuple(engine.config["prompt_profiles"]["profiles"])
+
+    def test_allowed_categories_header_appears_exactly_once(self):
+        for name in self._profiles():
+            with engine.profile_scope(name):
+                prompt = engine.get_active_prompt()
+            assert prompt.count("ALLOWED CATEGORIES") == 1, name
+
+    def test_every_allowed_category_is_present(self):
+        for name in self._profiles():
+            with engine.profile_scope(name):
+                prompt = engine.get_active_prompt()
+                allowed = engine.get_active_categories()
+            for category in allowed:
+                assert f'"{category}"' in prompt, (name, category)
+
+    def test_tag_rules_present(self):
+        block = engine.FILENAME_STYLE_BLOCK
+        assert "At most 8 tags, lowercase, no duplicates" in block
+        assert '"abstract", "background", "video", "clip", "image"' in block
+        assert "Prefer concrete words" in block
+        assert "complement the filename instead of repeating it" in block
+
+    def test_topic_and_description_roles_present(self):
+        block = engine.FILENAME_STYLE_BLOCK
+        assert "topic is the single most salient subject" in block
+        assert "never repeat the same words in topic, description and new_filename" in block
+
+    def test_config_and_default_agree_on_every_profile_prompt(self):
+        root = Path(__file__).resolve().parent.parent
+        live = json.loads((root / "config.json").read_text(encoding="utf-8"))
+        default = json.loads((root / "config.default.json").read_text(encoding="utf-8"))
+        live_profiles = live["prompt_profiles"]["profiles"]
+        default_profiles = default["prompt_profiles"]["profiles"]
+        assert set(live_profiles) == set(default_profiles)
+        for name, profile in live_profiles.items():
+            assert profile["prompt"] == default_profiles[name]["prompt"], name
 
 
 class TestRunAnalysisRouting:

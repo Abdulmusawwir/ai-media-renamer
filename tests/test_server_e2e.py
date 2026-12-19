@@ -58,6 +58,7 @@ def test_rest_smoke():
         "exiftool",
         "llamacpp_running",
         "model_available",
+        "active_vision",
         "text_model_available",
         "vision_models",
         "text_models",
@@ -98,6 +99,39 @@ def test_ws_analysis_flow(monkeypatch, tmp_path):
     draft = json.loads(draft_file.read_text(encoding="utf-8"))
     assert len(draft) == 1
     assert "base64_data" not in draft[0]
+
+
+def test_ws_analysis_stages_a_video_from_multiple_frames(monkeypatch, tmp_path):
+    draft_file = tmp_path / "staging-draft.json"
+    monkeypatch.setattr(deps, "DRAFT_FILE", draft_file)
+    monkeypatch.setattr(
+        engine, "process_video_to_base64_frames",
+        lambda path, hw_accel, *args, **kwargs: ["frame-a", "frame-b"],
+    )
+    seen = {}
+
+    def fake_analyze(frames, *args, **kwargs):
+        seen["frames"] = frames
+        return _fake_asset(frames)
+
+    monkeypatch.setattr(engine, "analyze_asset_with_ai", fake_analyze)
+    monkeypatch.setattr(engine, "_llamacpp_server_running", lambda: True)
+
+    src = tmp_path / "clip.mp4"
+    src.write_bytes(b"not-a-real-video")
+    client = TestClient(app)
+    with client.websocket_connect("/api/analyze/stream") as ws:
+        ws.send_json({"files": [str(src)], "profile": None, "settings": {}})
+        events = _collect(ws)
+
+    assert [e["type"] for e in events][-1] == "complete"
+    # Both frames reach the AI in one call...
+    assert seen["frames"] == ["frame-a", "frame-b"]
+    # ...while staging keeps only the first frame as the UI preview.
+    staged = deps.get_active_staging()
+    assert len(staged) == 1
+    assert staged[0]["original_name"] == "clip.mp4"
+    assert staged[0]["base64_data"] == "frame-a"
 
 
 def test_ws_analysis_can_cancel(monkeypatch, tmp_path):

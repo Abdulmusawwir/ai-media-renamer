@@ -61,22 +61,106 @@ def test_start_skips_when_gate_is_closed(monkeypatch):
 
 
 def test_watchdog_ignores_foreign_servers(monkeypatch):
-    monkeypatch.setattr(server_main, "_llamacpp_watchdog_managed", False)
+    monkeypatch.setattr(server_main, "should_autostart_llamacpp", lambda: True)
+    monkeypatch.setattr(engine, "llamacpp_status", lambda: {
+        "running": True, "owned": False, "base_url": "",
+    })
 
     def _boom(*_a, **_k):  # pragma: no cover - must never run
         raise AssertionError("watchdog must not touch a foreign server")
 
     monkeypatch.setattr(engine, "ensure_llamacpp_server", _boom)
+    monkeypatch.setattr(engine, "stop_llamacpp_server", _boom)
     server_main.llamacpp_watchdog_tick()
 
 
 def test_watchdog_does_nothing_when_server_is_healthy(monkeypatch):
     monkeypatch.setattr(server_main, "_llamacpp_watchdog_managed", True)
     monkeypatch.setattr(server_main, "should_autostart_llamacpp", lambda: True)
-    monkeypatch.setattr(engine, "_llamacpp_server_running", lambda: True)
+    monkeypatch.setattr(engine, "llamacpp_status", lambda: {
+        "running": True, "owned": True, "base_url": "",
+    })
+    monkeypatch.setattr(server_main.deps, "llm_idle_seconds", lambda: 0.0)
 
     def _boom(*_a, **_k):  # pragma: no cover - must never run
-        raise AssertionError("healthy server must not be restarted")
+        raise AssertionError("healthy server must not be restarted or stopped")
+
+    monkeypatch.setattr(engine, "ensure_llamacpp_server", _boom)
+    monkeypatch.setattr(engine, "stop_llamacpp_server", _boom)
+    server_main.llamacpp_watchdog_tick()
+
+
+def test_watchdog_unloads_an_idle_owned_server(monkeypatch):
+    """An owned server that nobody used for the limit is stopped, and stays stopped."""
+    monkeypatch.setattr(server_main, "should_autostart_llamacpp", lambda: True)
+    monkeypatch.setattr(engine, "llamacpp_status", lambda: {
+        "running": True, "owned": True, "base_url": "",
+    })
+    monkeypatch.setattr(server_main.deps, "analysis_running", lambda: False)
+    monkeypatch.setattr(server_main, "_activation_running", lambda: False)
+    monkeypatch.setattr(server_main.deps, "llm_idle_seconds", lambda: 601.0)
+    stops: list[bool] = []
+    monkeypatch.setattr(engine, "stop_llamacpp_server", lambda: stops.append(True) or True)
+    hibernated: list[bool] = []
+    monkeypatch.setattr(server_main.deps, "set_llm_hibernated", hibernated.append)
+
+    server_main.llamacpp_watchdog_tick()
+
+    assert stops == [True]
+    assert hibernated == [True]
+
+
+def test_watchdog_never_unloads_a_busy_server(monkeypatch):
+    monkeypatch.setattr(server_main, "should_autostart_llamacpp", lambda: True)
+    monkeypatch.setattr(engine, "llamacpp_status", lambda: {
+        "running": True, "owned": True, "base_url": "",
+    })
+    monkeypatch.setattr(server_main.deps, "analysis_running", lambda: True)
+    monkeypatch.setattr(server_main, "_activation_running", lambda: False)
+    monkeypatch.setattr(server_main.deps, "llm_idle_seconds", lambda: 9999.0)
+    touched: list[bool] = []
+    monkeypatch.setattr(server_main.deps, "note_llm_activity", lambda: touched.append(True))
+
+    def _boom(*_a, **_k):  # pragma: no cover - must never run
+        raise AssertionError("a running analysis must keep its model loaded")
+
+    monkeypatch.setattr(engine, "stop_llamacpp_server", _boom)
+
+    server_main.llamacpp_watchdog_tick()
+
+    assert touched == [True]
+
+
+def test_watchdog_idle_unload_can_be_disabled(monkeypatch):
+    monkeypatch.setattr(server_main, "should_autostart_llamacpp", lambda: True)
+    monkeypatch.setattr(engine, "config", {
+        "model": {"llamacpp": {"idle_unload_seconds": 0}},
+    })
+    monkeypatch.setattr(engine, "llamacpp_status", lambda: {
+        "running": True, "owned": True, "base_url": "",
+    })
+    monkeypatch.setattr(server_main.deps, "analysis_running", lambda: False)
+    monkeypatch.setattr(server_main, "_activation_running", lambda: False)
+    monkeypatch.setattr(server_main.deps, "llm_idle_seconds", lambda: 99999.0)
+
+    def _boom(*_a, **_k):  # pragma: no cover - must never run
+        raise AssertionError("idle_unload_seconds=0 disables unloading")
+
+    monkeypatch.setattr(engine, "stop_llamacpp_server", _boom)
+
+    server_main.llamacpp_watchdog_tick()
+
+
+def test_watchdog_does_not_reload_a_hibernated_server(monkeypatch):
+    monkeypatch.setattr(server_main, "_llamacpp_watchdog_managed", True)
+    monkeypatch.setattr(server_main, "should_autostart_llamacpp", lambda: True)
+    monkeypatch.setattr(engine, "llamacpp_status", lambda: {
+        "running": False, "owned": False, "base_url": "",
+    })
+    monkeypatch.setattr(server_main.deps, "llm_hibernated", lambda: True)
+
+    def _boom(*_a, **_k):  # pragma: no cover - must never run
+        raise AssertionError("a deliberately unloaded server must stay unloaded")
 
     monkeypatch.setattr(engine, "ensure_llamacpp_server", _boom)
     server_main.llamacpp_watchdog_tick()
@@ -85,7 +169,10 @@ def test_watchdog_does_nothing_when_server_is_healthy(monkeypatch):
 def test_watchdog_restarts_a_dead_owned_server(monkeypatch):
     monkeypatch.setattr(server_main, "_llamacpp_watchdog_managed", True)
     monkeypatch.setattr(server_main, "should_autostart_llamacpp", lambda: True)
-    monkeypatch.setattr(engine, "_llamacpp_server_running", lambda: False)
+    monkeypatch.setattr(engine, "llamacpp_status", lambda: {
+        "running": False, "owned": False, "base_url": "",
+    })
+    monkeypatch.setattr(server_main.deps, "llm_hibernated", lambda: False)
     calls = []
     monkeypatch.setattr(
         engine, "ensure_llamacpp_server",

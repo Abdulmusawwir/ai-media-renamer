@@ -62,10 +62,15 @@ class SPAStaticFiles(StaticFiles):
 _LLAMACPP_WARMUP_TIMEOUT = 120
 # How often the watchdog checks a server this backend started itself.
 _LLAMACPP_WATCHDOG_INTERVAL = 15
+# Idle seconds after which an app-owned server is stopped so the model stops
+# holding VRAM/RAM while nobody is using it (0 disables). Overridable with
+# ``model.llamacpp.idle_unload_seconds``.
+_LLAMACPP_IDLE_UNLOAD_DEFAULT = 600
 
 # Set only when this backend actually spawned the server, never for one that was
 # already running (and therefore belongs to another process/session).
 _llamacpp_watchdog_managed = False
+_llamacpp_watchdog_started = False
 _llamacpp_watchdog_lock = threading.Lock()
 
 
@@ -80,13 +85,65 @@ def _watchdog_is_managed() -> bool:
         return _llamacpp_watchdog_managed
 
 
+def ensure_watchdog_running() -> bool:
+    """Start the watchdog thread once (idempotent, any thread).
+
+    It runs for the life of the backend even before a model exists, so a
+    server started later by setup is still unloaded when it goes idle.
+
+    Returns:
+        True when this call started the thread.
+    """
+    global _llamacpp_watchdog_started
+    with _llamacpp_watchdog_lock:
+        if _llamacpp_watchdog_started:
+            return False
+        _llamacpp_watchdog_started = True
+    threading.Thread(
+        target=_llamacpp_watchdog_loop,
+        name="llamacpp-watchdog",
+        daemon=True,
+    ).start()
+    return True
+
+
+def _llamacpp_idle_limit() -> int:
+    """Idle seconds before unloading; 0 means never."""
+    llamacpp = engine.config.get("model", {}).get("llamacpp", {}) or {}
+    try:
+        return max(0, int(llamacpp.get("idle_unload_seconds", _LLAMACPP_IDLE_UNLOAD_DEFAULT)))
+    except (TypeError, ValueError):
+        return _LLAMACPP_IDLE_UNLOAD_DEFAULT
+
+
+def _activation_running() -> bool:
+    # Imported here (not at module load) to keep startup free of route imports.
+    from server.routes import models as models_route
+
+    return models_route.activation_running()
+
+
 def llamacpp_watchdog_tick() -> None:
     """One watchdog pass. Separated from the sleep loop so it is testable."""
-    if not _watchdog_is_managed() or not should_autostart_llamacpp():
+    if not should_autostart_llamacpp():
         return
     log = logging.getLogger(__name__)
     try:
-        if engine._llamacpp_server_running():
+        busy = deps.analysis_running() or _activation_running()
+        if busy:
+            deps.note_llm_activity()
+        status = engine.llamacpp_status()
+        if status.get("running"):
+            limit = _llamacpp_idle_limit()
+            idle = deps.llm_idle_seconds()
+            if (status.get("owned") and not busy and limit > 0 and idle >= limit
+                    and engine.stop_llamacpp_server()):
+                deps.set_llm_hibernated(True)
+                log.info("stopped idle llama.cpp server to free memory (%d s idle)", limit)
+            return
+        if not _watchdog_is_managed() or deps.llm_hibernated():
+            # Either the server is someone else's, or it was stopped on
+            # purpose: the next analysis or activation loads it again.
             return
         log.warning("llama.cpp server stopped; restarting it")
         if not engine.ensure_llamacpp_server(timeout=_LLAMACPP_WARMUP_TIMEOUT):
@@ -148,11 +205,6 @@ def start_llamacpp_in_background() -> bool:
                 owned = engine._llamacpp_proc is not None
             if owned:
                 _set_watchdog_managed(True)
-                threading.Thread(
-                    target=_llamacpp_watchdog_loop,
-                    name="llamacpp-watchdog",
-                    daemon=True,
-                ).start()
         except Exception:  # pragma: no cover - defensive
             log.warning("llama.cpp auto-start raised", exc_info=True)
 
@@ -268,8 +320,10 @@ def create_app() -> FastAPI:
             bool(env.get("model_available")),
         )
         # Bring the bundled local AI server up in the background so the first
-        # analysis does not fail on a cold install.
+        # analysis does not fail on a cold install. The watchdog runs even
+        # before a model exists so a server started later is unloaded when idle.
         try:
+            ensure_watchdog_running()
             start_llamacpp_in_background()
         except Exception:
             logging.getLogger(__name__).warning(

@@ -1,0 +1,94 @@
+"""Deterministic review reasons attached to staged assets by ``_build_asset``.
+
+The vision model cannot always be trusted on colour (a pink heart named "red",
+a cyan glow named "blue"), and a blank frame carries no detail to name. These
+checks are cheap, pure and never call the AI.
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+from pathlib import Path
+
+import pytest
+
+from server.routes.analysis import _build_asset
+
+
+def _png_b64(
+    colour: tuple[int, int, int],
+    *,
+    background: tuple[int, int, int] = (0, 0, 0),
+    size: tuple[int, int] = (32, 32),
+    box: tuple[int, int, int, int] = (8, 8, 24, 24),
+) -> str:
+    image_module = pytest.importorskip("PIL.Image")
+    image = image_module.new("RGB", size, background)
+    for x in range(box[0], box[2]):
+        for y in range(box[1], box[3]):
+            image.putpixel((x, y), colour)
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return base64.b64encode(buffer.getvalue()).decode()
+
+
+@pytest.fixture
+def asset_path(tmp_path: Path) -> Path:
+    path = tmp_path / "clip.jpg"
+    path.write_bytes(b"x")
+    return path
+
+
+def _ai(**patch) -> dict:
+    data = {
+        "new_filename": "pink_heart_glow",
+        "tags": ["pink"],
+        "suggested_category": "uncategorized",
+        "overall_visual_summary": "",
+        "topic": "",
+        "description": "",
+    }
+    data.update(patch)
+    return data
+
+
+def test_colour_conflict_becomes_a_review_reason(asset_path):
+    asset = _build_asset(
+        asset_path,
+        _ai(new_filename="red_heart_glow", tags=["red"]),
+        False,
+        "image",
+        _png_b64((255, 105, 180)),
+    )
+    assert asset["review_reasons"] == ["colour: name says red, frame looks pink"]
+
+
+def test_agreeing_name_keeps_reasons_empty(asset_path):
+    asset = _build_asset(
+        asset_path, _ai(), False, "image", _png_b64((255, 105, 180))
+    )
+    assert asset["review_reasons"] == []
+
+
+def test_flat_frame_is_flagged(asset_path):
+    blank = _png_b64((0, 0, 0), background=(0, 0, 0), box=(0, 0, 0, 0))
+    asset = _build_asset(asset_path, _ai(), False, "image", blank)
+    assert asset["review_reasons"] == ["frame: little or no visible detail"]
+
+
+def test_video_preview_is_never_called_flat(asset_path):
+    """A single sampled video frame is not evidence of an empty video."""
+    blank = _png_b64((0, 0, 0), background=(0, 0, 0), box=(0, 0, 0, 0))
+    asset = _build_asset(asset_path, _ai(), False, "video", blank)
+    assert asset["review_reasons"] == []
+
+
+def test_text_asset_has_no_review_reasons(asset_path):
+    asset = _build_asset(asset_path, _ai(), True, "document", "plain document text")
+    assert asset["review_reasons"] == []
+
+
+def test_no_preview_has_no_review_reasons(asset_path):
+    asset = _build_asset(asset_path, _ai(), False, "image", "")
+    assert asset["review_reasons"] == []

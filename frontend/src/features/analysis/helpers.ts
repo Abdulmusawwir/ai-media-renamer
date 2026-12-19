@@ -1,6 +1,39 @@
 /** Pure helpers and constants for the Analysis page. */
 
+import { estimateRemainingMs } from "../../utils/analysisResults";
+
 export const FALLBACK_PROFILES = ["general_broll", "cinematography", "motion_overlays"];
+
+/** Middle value of a list (mean of the two middle values when even); 0 when empty. */
+export function median(values: number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1
+    ? sorted[mid]
+    : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/**
+ * Remaining time from the median of the last few asset durations.
+ *
+ * The median ignores one slow asset (a huge video, a model hiccup) that would
+ * otherwise inflate a plain average for the rest of the run. With fewer than
+ * two samples there is no "recent" trend yet, so this falls back to the
+ * existing average pace (elapsed / processed). Null when there is nothing
+ * left to estimate or nothing to measure yet.
+ */
+export function estimateRemainingMsFromDurations(
+  recentDurationsMs: number[],
+  processed: number,
+  total: number,
+  elapsedMs: number,
+): number | null {
+  if (total <= processed) return null;
+  const usable = recentDurationsMs.filter((ms) => Number.isFinite(ms) && ms > 0);
+  if (usable.length >= 2) return median(usable) * (total - processed);
+  return estimateRemainingMs(processed, total, elapsedMs);
+}
 
 export const ANALYSIS_STEPS = [
   { label: "Add media", statuses: [""] },
@@ -36,6 +69,20 @@ export function autoRouteEnabled(config: Record<string, unknown> | null): boolea
   return pp?.auto_route !== false;
 }
 
+/**
+ * Elapsed time for the asset being analysed: "12 s" under a minute, "1:34"
+ * above. Negative or unusable input reads as "0 s" so the badge never shows
+ * junk when a timestamp is missing.
+ */
+export function formatElapsed(ms: number): string {
+  if (!Number.isFinite(ms)) return "0 s";
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  if (totalSeconds < 60) return `${totalSeconds} s`;
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
+
 export type FileKind = "visual" | "audio" | "spreadsheet" | "document";
 
 /** Classify a path using the SAME config extension lists the engine uses. */
@@ -53,4 +100,21 @@ export function classifyFile(
   if (has("audio_extensions")) return "audio";
   if (ext === ".xlsx" || ext === ".csv") return "spreadsheet";
   return "document";
+}
+
+/** Shown when the queue has images/videos but the active model is text-only. */
+export const VISION_MODEL_REQUIRED =
+  "The active model cannot read images - pick a Vision model in Models.";
+
+/**
+ * Whether a run with these files would send images to a model that cannot
+ * read them. `activeVision` is the environment's `active_vision`: true/false
+ * when known, null when it cannot be told (no model configured).
+ */
+export function visionBlockReason(
+  needsVision: boolean,
+  activeVision: boolean | null | undefined,
+): string | null {
+  if (!needsVision || activeVision !== false) return null;
+  return VISION_MODEL_REQUIRED;
 }

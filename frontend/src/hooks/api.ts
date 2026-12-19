@@ -1,12 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  activateModel,
   bulkUpdateStaging,
   commit,
   deleteSession,
   downloadModel,
   exportStagingCsv,
+  getActivateStatus,
+  getAnalysisResume,
   getConfig,
   getEnvironment,
+  getInstalledModels,
   getStaging,
   importStagingCsv,
   listModels,
@@ -16,7 +20,12 @@ import {
   putStaging,
   rollback,
   saveSession,
+  testModel,
+  type ActivateModelPayload,
+  type ActivateModelStatus,
+  type AnalysisResumeSummary,
   type CommitPayload,
+  type InstalledModelsResponse,
   type Json,
   type ModelsResponse,
   type SessionInfo,
@@ -44,10 +53,62 @@ export function useModels() {
   });
 }
 
+export function useInstalledModels() {
+  return useQuery<InstalledModelsResponse>({
+    queryKey: ["models", "installed"],
+    queryFn: getInstalledModels,
+  });
+}
+
+export function useActivateModel() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: ActivateModelPayload) => activateModel(payload),
+    onSuccess: (status) => {
+      // The POST starts a background job and returns its snapshot: show it at
+      // once so the banner appears, then let useActivateStatus poll. The
+      // installed list only changes once the job ends, so it is not
+      // invalidated here.
+      qc.setQueryData(["models", "activate-status"], status);
+    },
+  });
+}
+
+export function useActivateStatus() {
+  return useQuery<ActivateModelStatus>({
+    queryKey: ["models", "activate-status"],
+    queryFn: getActivateStatus,
+    // Poll while a load is in flight; a settled job never changes again.
+    refetchInterval: (query) =>
+      query.state.data?.state === "running" ? 1000 : false,
+    staleTime: 0,
+  });
+}
+
+export function useTestModel() {
+  return useMutation({
+    mutationFn: () => testModel(),
+  });
+}
+
 export function useSessions() {
   return useQuery<{ sessions: SessionInfo[] }>({
     queryKey: ["sessions"],
     queryFn: listSessions,
+  });
+}
+
+/**
+ * An interrupted run's remaining queue. Disabled while a run is active (the
+ * server hides the journal then anyway); `staleTime: 0` keeps a fresh read
+ * after a run ends so a completed batch never shows a stale banner.
+ */
+export function useAnalysisResume(enabled = true) {
+  return useQuery<AnalysisResumeSummary | null>({
+    queryKey: ["analysis", "resume"],
+    queryFn: getAnalysisResume,
+    enabled,
+    staleTime: 0,
   });
 }
 

@@ -7,6 +7,14 @@ from pathlib import Path
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _isolate_run_journal(monkeypatch, tmp_path):
+    """Keep the analysis run journal out of the real user data dir."""
+    from server import deps
+
+    monkeypatch.setattr(deps, "RUN_JOURNAL_FILE", tmp_path / "analysis-run.json")
+
+
 @pytest.fixture
 def tmp_dir():
     """Provide a temporary directory that is cleaned up after the test."""

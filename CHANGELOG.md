@@ -2,7 +2,42 @@
 
 ## [Unreleased]
 
-> Note (2026-12-06): the fixes below shipped in the v2.2.6 asset replacements (Nov–Dec 2026) and are kept here for traceability; the version number intentionally stayed at 2.2.6. The **Emil skills pilot** entries at the top of the list below are newer: they are on `main` via PR #47 and are **not** yet in the published v2.2.6 assets (next release/replacement decision pending), still at version 2.2.6. The **UX reliability pipeline** section below is newer still and lives on the local `pipeline/2026-12-06` branch, not yet merged or released.
+## [2.2.7] - 2026-12-18
+
+> Note: the entries under Modernization, Security triage and UX reliability pipeline accumulated while the version number stayed at 2.2.6 across asset replacements; 2.2.7 is the first release that carries all of them.
+
+### Bring your own local model (PR #70)
+- **Use a model you already have:** the Models page lists GGUF files and every usable llama.cpp launcher script with one click to load it. Your script's model, projector, context size, GPU layers, MoE and cache flags carry over; the app only takes over the model, projector, alias, context, host and port arguments, and always binds `127.0.0.1`.
+- **Launchers are read the way they are written:** cmd `set`/`%VAR%`, PowerShell `$env:VAR =`/`$VAR` with the `&` operator, bash `export`/`$VAR`, `^`/backtick/`\` continuations, `--flag=value`, and quoted paths with spaces.
+- **Setup stops pushing downloads:** if you already run llama.cpp, setup configures one of your models (or skips the model download when you ask) instead of fetching several GB. A first run that finds nothing usable still installs the catalog model as before.
+- **Fit estimate before loading:** the app compares the model size plus a context allowance against your VRAM/RAM, labels it GPU / mixed / CPU / too large, and shows a rough per-asset time so a 20 GB model is not picked for a 500-file folder by accident. It never blocks a load.
+- **Background activation with rollback:** loading runs as a job you can watch (a 20 GB model takes minutes); if it fails, the previous model is restored and the server log is shown.
+- **Replies that no longer break:** truncated answers are retried with a larger budget, reasoning models that answer with empty content are retried with thinking disabled, and a text-only model given an image now says to pick a Vision model instead of showing a server error.
+- **Model folders from Settings:** the Models folder and extra search folders are editable in Settings (with the native folder picker in the desktop app) instead of only in `config.json`; a folder that does not exist is refused with the offending path named, so a typo never becomes an invisible dead entry.
+- **Grouped launcher rows and a vision override:** one row per model file with a variant selector (context size, vision, source script) instead of one row per script, and a "Reads images" checkbox for models with built-in multimodal support but no separate projector.
+- **Fit from the model's own metadata:** the estimate now reads the GGUF header (bounded, never the tensor data) for layer/KV-head counts, architecture and expert counts, computes the real KV cache for the chosen context (honouring quantized KV flags from your launcher), and names MoE models. Unreadable files keep the old size-based guess.
+- **Elapsed time on the running asset:** the Analysing badge counts seconds, so a slow vision call on a big model no longer looks hung.
+- **The model is unloaded when idle:** an app-owned llama-server is stopped after 10 minutes without analysis or activation (`model.llamacpp.idle_unload_seconds`, 0 disables), giving its VRAM/RAM back; the next run loads it again. A server you started yourself is never touched.
+- **Wizard parity and cleanup:** the legacy Tk wizard gets the same "I already have llama.cpp" option, and the permanently-zero `confidence` field was removed from analysis results.
+- **A failed asset is retried once:** a transient AI failure (local server hiccup, raised connection error, unparsable answer) is retried after half a second before the asset is reported failed. Permanent errors (no vision support, no API key) and a pending Stop are not retried, and extraction is never repeated.
+- **One shared prompt style:** every media profile gets the same filename rules (never repeat the category in the name, no "fx" or background filler, only shapes the frame shows, real hue words like pink/cyan/teal) and category hints, appended in one place instead of edited into nine prompts.
+- **Honest speed hint:** the per-asset estimate is a calibrated range from real runs ("~1.5-2 min per asset" for the 35B) instead of an optimistic single number.
+- **Maintenance:** the bundled `config.default.json` prompts were mirrored from `config.json`, so a fresh install or config recovery gets the same prompt text.
+
+### Analysis, scale and wider machines (2026-12-19)
+- **Two frames per video:** the clip is split into windows and the most detailed frame of each is sent as its own image (default 2, `preview.video_frames`), with a one-frame fallback for servers that accept a single image. Motion overlays are no longer described from a single possibly-blank frame.
+- **Resume an interrupted batch:** a run journal records the inputs and progress; after a crash the Analysis page offers Resume (remaining files, changed files counted) or Discard.
+- **Exact duplicates are analyzed once:** identical files share one AI call, the copies are staged with a `_dupN` suffix and a review reason.
+- **Review reasons:** an amber Review badge flags a colour that disagrees with the frame, an almost empty frame, or a duplicate.
+- **Bounded memory:** retained previews are capped (measured: 5000 rows x 200 KB went from 1.0 GB to 40 MB) and the Analysis result list keeps the newest 1000 cards.
+- **Better replies:** a malformed answer is repaired once with the parse error, and each request has a configurable timeout (`model.llamacpp.request_timeout_s`, default 900 s) reported readably.
+- **Model picker:** GGUF architecture, experts and trained context are shown, with a warning when a launcher asks for more context than the model was trained for; external and remote servers are labelled and never restarted; the page's duplicated provider/context/model blocks are gone.
+- **Vision pre-check:** a batch containing images is blocked up front, with a link to Models, when the active model cannot read images.
+- **Wider machines:** model discovery covers macOS/Linux locations, launcher scripts are read whatever their encoding (UTF-16 BOM, cp1252), HEIC/RAW/TIFF extraction failures say what to convert instead of a bare "extraction failed" (and the HEIC wording now distinguishes a missing decoder from a bad file), long-path moves work on Windows even with LongPathsEnabled off, macOS NFD filenames compare correctly, and a disconnected mapped drive no longer crashes model discovery.
+- **`scripts/model_matrix.py`:** the model-comparison harness (profile match, per-asset timings, JSON report, `--dry-run`) is now a documented repo tool.
+- **Prompt quality pass:** one shared style block covers multi-frame wording, filename alphabet and length, tag rules, topic/description roles and a self-check; real bad-to-good examples and one-line definitions for the confusable categories; the category list is sent once; the false "no humans or animals" premise became describe-without-identifying; the JSON repair prompt names the expected keys.
+- **Rules enforced in code, not just asked:** tags are normalised (lowercase, unique, max 8, no category words or filler) and staged names are de-collided per run (`_2`, `_3` with a review reason).
+- **Traceability and evaluation:** every run logs a prompt fingerprint, `scripts/prompt_eval.py` scores outputs against deterministic invariants, and failed or flagged assets log the model's raw reply.
 
 ### Modernization
 - **React 19:** `react`/`react-dom` upgraded to 19.3 (with the React 19 type packages). One `Tooltip` `cloneElement` typing fix and two fake-timer tests wrapped in `act`; all 59 frontend tests, the type check, the production build and the browser journey pass.
@@ -20,7 +55,7 @@
 - **Commit/rollback errors no longer echo raw exception text** to the API client; the detail is logged and the response carries the exception type only.
 - **Dependency updates:** `frontend/` upgraded to vite 6.4.6, vitest 5.1.2, react-router-dom 7.18.7 and @vitejs/plugin-react 4.7.0 (`npm audit`: 0 advisories); `cookie` bumped to 0.18.3 in the Rust lockfile; the `glib` advisory dismissed as not used (Linux-only GTK path).
 
-### UX reliability pipeline (branch `pipeline/2026-12-06` — pending merge)
+### UX reliability pipeline (merged via PR #49)
 - **Commits are safer and more honest.** Every file gets a structured result (committed / moved but metadata failed / failed with a plain-English error). Undo records every file that moved, even when its metadata write failed. Rollback never overwrites a file recreated at the original path (it suffixes and says so), partial rollbacks can be retried, and a batch that was already consumed says so clearly. Rows already committed are skipped and reported. A confirmation dialog shows the exact destinations (with predicted collisions) before anything moves, Cancel is focused first, and a source file changed since analysis is flagged with a warning. After committing you get a summary card, a CSV receipt export, and an undo-history list per batch.
 - **Staging can no longer lose your edits.** Autosave is single-flight with a visible state (Saving / Saved / Unsaved / failed with Retry), and the staging draft is written to disk (without thumbnails) so a backend restart no longer silently discards "saved" work. Selection keys on the full path, shift-select follows the visible order, and bulk/delete actions warn before touching rows hidden by a filter.
 - **Analysis survives a dropped connection.** Each run has an id and every event a sequence number; a lost socket reconnects and replays only the missed events (falling back to a run-id staging probe for expired history) instead of starting a second run. Cancel is honest ("stopping after this file", with a final kept/failed/not-started row), a second concurrent run is refused, an ETA is shown while running, and failed files can be re-run alone.

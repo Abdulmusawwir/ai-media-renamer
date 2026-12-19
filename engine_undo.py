@@ -107,6 +107,7 @@ def rollback_last_batch(
     undo_dir: Path,
     undo_log_file: Path,
     exif_factory: Callable[[], Any],
+    fs_path: Callable[[Any], Any] | None = None,
 ) -> dict[str, Any]:
     """Revert a commit batch (the most recent one, or ``batch_id`` if given).
 
@@ -124,6 +125,8 @@ def rollback_last_batch(
         undo_log_file: Undo log file to read and rewrite.
         exif_factory: Callable returning an ExifTool session (constructed
             only when a pending record has injected tags to strip).
+        fs_path: Optional adapter for the actual restore moves (e.g. the
+            Windows long-path prefix); compared/reported paths stay ordinary.
 
     Returns:
         Dict with ok, restored, failed, errors, batch_id keys.
@@ -151,6 +154,7 @@ def rollback_last_batch(
     failed = 0
     errors: list[str] = []
     restored_paths: list[str] = []
+    to_fs = fs_path or str
 
     pending = [rec for rec in records if not rec.get("completed")]
     # Only need ExifTool when there is metadata to strip. A commit made with
@@ -194,9 +198,12 @@ def rollback_last_batch(
                         if orig.exists():
                             # Never overwrite a recreated original: land at a
                             # suffixed sibling instead (same scheme as commit).
-                            dest = _commit_move(new, orig.parent, orig.stem, orig.suffix, skip_rename=False)
+                            dest = _commit_move(
+                                new, orig.parent, orig.stem, orig.suffix,
+                                skip_rename=False, fs_path=fs_path,
+                            )
                         else:
-                            shutil.move(str(new), str(orig))
+                            shutil.move(to_fs(new), to_fs(orig))
 
                     tag_names = rec.get("injected_tags", [])
                     if tag_names:

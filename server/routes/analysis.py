@@ -16,19 +16,48 @@ import asyncio
 import logging
 import os
 import threading
+import time
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 
 import engine
 from server import auth, deps, desktop, events
-from server.schemas import AnalyzeRequest
+from server.schemas import AnalysisResumeSummary, AnalyzeRequest
 from server.ws import make_event, manager
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["analysis"])
+
+# AI failures that a second identical attempt cannot fix: the model has no
+# vision support or no key is configured. Retrying those would only waste the
+# user's time (minutes on a big local model), so they fail on the first try.
+_NON_RETRYABLE_AI_ERRORS = frozenset({"vision_not_supported", "api_key_missing"})
+
+# One retry, after a short pause. The usual cause is a local-server hiccup
+# (a dropped loopback request, a model still settling), and an identical
+# rerun normally succeeds; half a second is enough to let the server recover
+# without making a genuinely dead server feel slower than it already does.
+_AI_RETRY_PAUSE_SECONDS = 0.5
+
+# The model's raw reply is kept only for failed or review-worthy assets, and
+# only in the progress event - never on the staged row, whose draft autosaves
+# would grow with every long answer. 800 chars is enough to see the bad JSON or
+# unsupported noun while keeping the event stream bounded.
+_RAW_REPLY_LIMIT = 800
+
+
+def _raw_reply_snippet(ai_result: dict, limit: int = _RAW_REPLY_LIMIT) -> str:
+    """One bounded log line of the model's raw reply, or '' when absent."""
+    raw = ai_result.get("raw_response") if isinstance(ai_result, dict) else None
+    if not raw:
+        return ""
+    text = " ".join(str(raw).split())
+    if len(text) <= limit:
+        return text
+    return text[: limit - 3].rstrip() + "..."
 
 
 def _resolve_input_path(raw: str) -> Path:
@@ -68,10 +97,15 @@ def _classify(path: Path) -> tuple[str, bool]:
 
 
 def _extract(path: Path, kind: str):
-    """Extract a preview/base64 (or text) for the asset."""
+    """Extract a preview/base64 (or text) for the asset.
+
+    Videos return a short list of frames (capped by the engine at 3, configured
+    via ``preview.video_frames``); the first entry is the UI preview. Every
+    other kind returns a single string, exactly as before.
+    """
     hw_accel = engine.detect_hw_accel()
     if kind == "video":
-        return engine.process_video_to_base64(path, hw_accel)
+        return engine.process_video_to_base64_frames(path, hw_accel)
     if kind == "audio":
         result = engine.transcribe_audio(path)
         if isinstance(result, dict):
@@ -82,11 +116,37 @@ def _extract(path: Path, kind: str):
     return engine.process_image_to_base64(path)
 
 
+def _review_reasons(ai_data: dict, is_text: bool, kind: str, preview: str) -> list[str]:
+    """Cheap deterministic checks on the preview that deserve human review.
+
+    Colour is where the vision model slips most (pink named red, cyan named
+    blue), so the frame pixels get the final say. Only images can be called
+    flat: for video the preview is a single sampled frame, and re-reading the
+    video here would be expensive.
+    """
+    reasons: list[str] = []
+    if is_text or not preview:
+        return reasons
+    name_text = " ".join(
+        [str(ai_data.get("new_filename") or ""), *(str(t) for t in (ai_data.get("tags") or []))]
+    )
+    detected = engine.detect_dominant_colour(preview)
+    conflict = engine.colour_conflict(name_text, detected)
+    if conflict:
+        reasons.append(conflict)
+    if kind == "image" and engine.preview_is_flat(preview):
+        reasons.append("frame: little or no visible detail")
+    # Exact-duplicate reasons are appended by the duplicate branch of
+    # run_analysis, which reuses the first file's result for identical copies.
+    return reasons
+
+
 def _build_asset(path: Path, ai_data: dict, is_text: bool, kind: str, preview: str) -> dict:
     """Coerce an AI result into the engine staging-asset schema."""
     safe_name = engine.sanitize_name(ai_data.get("new_filename") or path.stem)
     category, _fallback = engine.validate_category(ai_data.get("suggested_category"))
     staged_name = safe_name
+    tags = engine.normalize_tags(ai_data.get("tags", []) or [], category)
     try:
         source_mtime = path.stat().st_mtime
     except OSError:
@@ -97,14 +157,95 @@ def _build_asset(path: Path, ai_data: dict, is_text: bool, kind: str, preview: s
         "original_name": path.name,
         "staged_name": staged_name,
         "category": category,
-        "tags": ai_data.get("tags", []),
+        "tags": tags,
         "summary": ai_data.get("overall_visual_summary", ""),
         "topic": ai_data.get("topic", ""),
         "description": ai_data.get("description", ""),
         "base64_data": "" if is_text else (preview or ""),
         "audio_transcription": preview if (is_text and kind == "audio") else "",
         "commit_status": "pending",
+        "review_reasons": _review_reasons(ai_data, is_text, kind, preview),
     }
+
+
+def _duplicate_leaders(files: list[str]) -> dict[str, Path]:
+    """Map each existing input file to the first byte-identical file.
+
+    Only files of the same asset kind are compared: a JPEG and a text file
+    that happen to share bytes are different assets, not duplicates. The
+    leader (first in input order) is the one analyzed; every other member is
+    staged from its result. Paths absent from the map are unique.
+    """
+    by_kind: dict[str, list[Path]] = {}
+    seen: set[str] = set()
+    for raw in files:
+        path = _resolve_input_path(raw)
+        key = str(path)
+        if key in seen or not path.exists():
+            continue
+        seen.add(key)
+        by_kind.setdefault(engine.asset_kind(path), []).append(path)
+
+    leaders: dict[str, Path] = {}
+    for paths in by_kind.values():
+        if len(paths) < 2:
+            continue
+        for group in engine.exact_duplicate_groups(paths):
+            leader = group[0]
+            for member in group[1:]:
+                leaders[str(member)] = leader
+    return leaders
+
+
+def _duplicate_asset(leader: dict, path: Path, ordinal: int) -> dict:
+    """Stage ``path`` from the result of a byte-identical file.
+
+    The content is the same, so the AI result is reused as-is; only the
+    identity fields are this file's own. ``staged_name`` gets a deterministic
+    ``_dupN`` suffix so committing the copies can never overwrite the file
+    whose result they share.
+    """
+    asset = dict(leader)
+    asset["tags"] = list(leader.get("tags") or [])
+    reasons = list(leader.get("review_reasons") or [])
+    reasons.append(f"duplicate: identical to {leader.get('original_name', '')}")
+    asset["review_reasons"] = reasons
+    asset["original_path"] = str(path)
+    asset["original_name"] = path.name
+    try:
+        asset["source_mtime"] = path.stat().st_mtime
+    except OSError:
+        asset["source_mtime"] = None
+    asset["staged_name"] = f"{leader['staged_name']}_dup{ordinal}"
+    asset["commit_status"] = "pending"
+    return asset
+
+
+def _register_staged_name(name: str, original_name: str, used: dict[str, str]) -> None:
+    """Remember a staged name without changing it (duplicate rows keep _dupN)."""
+    used.setdefault(name.casefold(), original_name)
+
+
+def _dedupe_staged_name(
+    name: str, original_name: str, used: dict[str, str]
+) -> tuple[str, str | None]:
+    """Make ``name`` unique within one run, suffixing _2, _3 ... in input order.
+
+    ``used`` maps a casefolded staged name to the original name that first
+    claimed it (Windows paths are case-insensitive). Returns the possibly
+    suffixed name and, on a collision, a review reason naming the first owner.
+    """
+    key = name.casefold()
+    if key not in used:
+        used[key] = original_name
+        return name, None
+    owner = used[key]
+    ordinal = 2
+    while f"{name}_{ordinal}".casefold() in used:
+        ordinal += 1
+    unique = f"{name}_{ordinal}"
+    used[unique.casefold()] = original_name
+    return unique, f"name collision: also used by {owner}"
 
 
 def _strip_base64_data(value):
@@ -132,6 +273,7 @@ def run_analysis(
     ``cancel_event`` (optional) aborts the run when set.
     """
     deps.set_analysis_running(True)
+    run_id = uuid.uuid4().hex
     run_errors: list[dict] = []
     try:
         if profile:
@@ -144,12 +286,16 @@ def run_analysis(
         staging: list[dict] = []
         total = len(files)
         cancelled = False
-        run_id = uuid.uuid4().hex
-        run_errors: list[dict] = []
+        # Staged names already claimed in this run (casefolded -> first original
+        # name), so two distinct assets with the same AI name never collide.
+        used_names: dict[str, str] = {}
         deps.set_run_state(
             {"id": run_id, "status": "running", "processed": 0, "total": total, "errors": []}
         )
         deps.reset_run_events()
+        # Crash journal: the resolved input list with its size/mtime, so a
+        # backend that dies mid-batch can offer the unprocessed tail back.
+        deps.start_run_journal(run_id, [str(_resolve_input_path(raw)) for raw in files])
 
         def emit(event: dict) -> None:
             # Every event of this run carries run_id + a monotonic seq
@@ -170,6 +316,12 @@ def run_analysis(
                     event.get("type"),
                     problem,
                 )
+            # One journal write per finished asset (never per token): a crash
+            # now costs at most the in-flight file, not the whole batch.
+            if event.get("type") in ("asset_analyzed", "asset_error"):
+                index = event.get("index")
+                if isinstance(index, int):
+                    deps.update_run_journal(processed=index)
             with deps.run_event_route_lock():
                 stored = deps.append_run_event(event)
                 # Prefer the CURRENT subscriber's sender (a resumed socket
@@ -188,9 +340,20 @@ def run_analysis(
             deps.update_run_state(processed=index, errors=list(run_errors))
 
         emit(make_event("run_started", total=total))
+        logger.info(
+            "analysis start [run %s]: %d file(s); prompt %s; first=%r",
+            run_id,
+            total,
+            engine.prompt_fingerprint(),
+            files[0] if files else None,
+        )
 
-        # Upfront check: if the local AI server is not running, fail fast with a
-        # clear error instead of silently erroring on every file.
+        # Upfront check: if the local AI server is not running, try to load it
+        # first - it may have been stopped while idle to free memory - then fail
+        # fast with a clear error instead of silently erroring on every file.
+        deps.note_llm_activity()
+        if not engine._llamacpp_server_running():
+            engine.ensure_llamacpp_server(timeout=180)
         if not engine._llamacpp_server_running():
             detail = (
                 "The llama.cpp server is not running on "
@@ -198,16 +361,21 @@ def run_analysis(
                 "AI isn't set up yet - open AI setup from the banner at the top of the app."
             )
             deps.update_run_state(status="failed", errors=[{"name": "", "error": detail}])
+            deps.clear_run_journal()
             emit(make_event("error", detail=detail))
+            logger.info("analysis finish [run %s]: failed; AI server unavailable", run_id)
             return staging
 
         emit(make_event("extraction_progress", processed=0, total=total))
 
-        logger.info(
-            "analysis start: %d file(s); first=%r",
-            total,
-            files[0] if files else None,
-        )
+        # Exact duplicates are analyzed once: group the existing inputs by
+        # asset kind and byte content before extraction, so identical copies
+        # cost one AI call instead of one each (a real editing pack had dozens
+        # of byte-identical overlays under different names). Unreadable files
+        # never enter a group.
+        duplicate_leaders = _duplicate_leaders(files)
+        leader_results: dict[str, dict | None] = {}
+        duplicate_ordinals: dict[str, int] = {}
 
         for idx, raw in enumerate(files, 1):
             if cancel_event is not None and cancel_event.is_set():
@@ -238,32 +406,109 @@ def run_analysis(
 
             kind, is_text = _classify(path)
             emit(make_event("asset_started", name=path.name, path=str(path), index=idx, total=total, kind=kind))
+
+            # A byte-identical copy of an already-analyzed file: skip
+            # extraction and the AI entirely and stage it from that result.
+            # If the leader failed (no result), fall through and analyze this
+            # file normally instead of copying the failure.
+            leader = duplicate_leaders.get(str(path))
+            if leader is not None:
+                leader_asset = leader_results.get(str(leader))
+                if leader_asset is not None:
+                    ordinal = duplicate_ordinals.get(str(leader), 1) + 1
+                    duplicate_ordinals[str(leader)] = ordinal
+                    asset = _duplicate_asset(leader_asset, path, ordinal)
+                    # The _dupN name is registered, not rewritten: the
+                    # duplicate-row convention stays exactly as it was.
+                    _register_staged_name(
+                        asset["staged_name"], asset["original_name"], used_names
+                    )
+                    staging.append(asset)
+                    deps.set_active_staging(staging)
+                    deps.update_run_state(processed=idx)
+                    emit(make_event("asset_analyzed", asset=asset, index=idx, total=total))
+                    continue
+            # Recorded pessimistically: every early exit below leaves it
+            # None, so duplicates are analyzed instead of copying a failure.
+            leader_results[str(path)] = None
+
             try:
-                preview = _extract(path, kind)
+                extracted = _extract(path, kind)
             except Exception as exc:  # extraction can fail (missing ffmpeg etc.)
                 emit(make_event("asset_error", name=path.name, path=str(path), error=str(exc), index=idx, total=total))
                 note_error(path.name, str(exc), idx)
                 continue
 
+            # A video carries a short list of frames; only the first is kept as
+            # the asset preview (UI thumbnail, staging, draft). The extra
+            # frames live in this loop iteration - at most 3 per asset - and are
+            # released when ``frames`` is rebound for the next file, so a
+            # 100-file batch never accumulates them.
+            if isinstance(extracted, list):
+                frames: str | list[str] = extracted
+                preview = frames[0] if frames else ""
+            else:
+                frames = extracted
+                preview = extracted
+
             if not preview:
+                error = engine.describe_extraction_failure(path, kind)
                 emit(make_event(
                     "asset_error", name=path.name, path=str(path),
-                    error="extraction failed", index=idx, total=total,
+                    error=error, index=idx, total=total,
                 ))
-                note_error(path.name, "extraction failed", idx)
+                note_error(path.name, error, idx)
                 continue
 
             # Text assets (documents/spreadsheets/audio) are analyzed with their own
             # profile when auto-routing is on; visual assets keep the run's profile.
             asset_profile = engine.resolve_profile_for_path(path, profile)
+            raw_reply = ""
             try:
                 with engine.profile_scope(asset_profile):
-                    if is_text:
-                        ai = engine.analyze_document_with_ai(preview)
-                    else:
-                        ai = engine.analyze_asset_with_ai(preview)
+                    analyze = (
+                        engine.analyze_document_with_ai
+                        if is_text
+                        else engine.analyze_asset_with_ai
+                    )
+                    # Text assets carry one string; visual assets may carry
+                    # several frames (one image for non-video kinds).
+                    analyze_input: str | list[str] = preview if is_text else frames
+
+                    def _attempt() -> dict:
+                        # A provider that raises (reset connection, timeout) is
+                        # a failed attempt like any other, so the retry covers it.
+                        try:
+                            return analyze(analyze_input)
+                        except Exception as exc:  # noqa: BLE001 - reported below
+                            logger.warning(
+                                "analysis: %r raised %s: %s", path.name, type(exc).__name__, exc
+                            )
+                            return {"ok": False, "error": "exception", "detail": str(exc)}
+
+                    ai = _attempt()
+                    if (
+                        not ai.get("ok")
+                        and ai.get("error") not in _NON_RETRYABLE_AI_ERRORS
+                        and not (cancel_event is not None and cancel_event.is_set())
+                    ):
+                        # Retry only the AI step - extraction is deterministic
+                        # and expensive, so it is never repeated. The retry is
+                        # traced in the run log (no new WS event type, so the
+                        # event schema stays unchanged); the user sees the
+                        # existing asset_error only if both attempts fail.
+                        logger.info(
+                            "analysis: retrying %r after AI error %r",
+                            path.name,
+                            ai.get("error") or ai.get("detail") or "unknown",
+                        )
+                        time.sleep(_AI_RETRY_PAUSE_SECONDS)
+                        ai = _attempt()
                     if not ai.get("ok"):
                         detail = ai.get("detail") or ai.get("error") or "analysis failed"
+                        snippet = _raw_reply_snippet(ai)
+                        if snippet:
+                            detail = f"{detail} | model reply: {snippet}"
                         emit(make_event(
                             "asset_error", name=path.name, path=str(path), error=str(detail), index=idx, total=total,
                         ))
@@ -271,6 +516,7 @@ def run_analysis(
                         continue
                     # Build inside the scope so category validation uses this profile.
                     asset = _build_asset(path, ai.get("data", {}), is_text, kind, preview)
+                    raw_reply = _raw_reply_snippet(ai) if asset.get("review_reasons") else ""
             except Exception as exc:
                 emit(make_event("asset_error", name=path.name, path=str(path), error=str(exc), index=idx, total=total))
                 note_error(path.name, str(exc), idx)
@@ -292,12 +538,29 @@ def run_analysis(
                 rendered = engine.truncate_filename(rendered, max_chars)
                 asset["staged_name"] = rendered
 
+            # Distinct assets can still get the same AI name; suffix the later
+            # ones (_2, _3 ...) in input order and flag them for review.
+            unique_name, collision = _dedupe_staged_name(
+                asset["staged_name"], asset["original_name"], used_names
+            )
+            asset["staged_name"] = unique_name
+            if collision:
+                reasons = list(asset.get("review_reasons") or [])
+                reasons.append(collision)
+                asset["review_reasons"] = reasons
+
             staging.append(asset)
+            leader_results[str(path)] = asset
             # Publish per asset so a dropped socket can recover this run's
             # partial staging by run_id probe (disconnect no longer cancels).
             deps.set_active_staging(staging)
             deps.update_run_state(processed=idx)
-            emit(make_event("asset_analyzed", asset=asset, index=idx, total=total))
+            analyzed_event = make_event("asset_analyzed", asset=asset, index=idx, total=total)
+            if raw_reply:
+                # Top-level, not on the asset: the UI log can show it while the
+                # staged row (and its autosaved draft) stays lean.
+                analyzed_event["raw_reply"] = raw_reply
+            emit(analyzed_event)
 
         deps.set_active_staging(staging)
         if staging:
@@ -312,16 +575,27 @@ def run_analysis(
             # state, and the still-running flag clears right after this
             # emit instead of after a draft fsync.
             deps.update_run_state(status="cancelled", processed=len(staging))
+            deps.clear_run_journal()
             emit(make_event("cancelled", kept=len(staging), total=total))
+            logger.info(
+                "analysis finish [run %s]: cancelled; kept=%d failed=%d total=%d",
+                run_id, len(staging), len(run_errors), total,
+            )
             return staging
         deps.update_run_state(status="complete", processed=total)
+        deps.clear_run_journal()
         emit(make_event("complete", staged=staging, count=len(staging), failed=len(run_errors)))
+        logger.info(
+            "analysis finish [run %s]: complete; kept=%d failed=%d total=%d",
+            run_id, len(staging), len(run_errors), total,
+        )
         return staging
     except Exception as exc:
         deps.update_run_state(
             status="failed",
             errors=[*run_errors, {"name": "", "error": str(exc)}],
         )
+        logger.exception("analysis finish [run %s]: failed", run_id)
         raise
     finally:
         deps.set_analysis_running(False)
@@ -360,6 +634,71 @@ def cancel_analysis() -> dict:
     clients whose WebSocket dropped)."""
     deps.get_cancel_event().set()
     return {"cancelled": True}
+
+
+def _resume_summary(journal: dict) -> dict:
+    """Turn a journal into the resume summary, re-checking files on disk."""
+    files = journal.get("files") or []
+    processed = max(0, min(int(journal.get("processed") or 0), len(files)))
+    changed: list[str] = []
+    for entry in files:
+        path = str(entry.get("path") or "")
+        try:
+            stat = os.stat(path)
+            size: int | None = stat.st_size
+            mtime: float | None = stat.st_mtime
+        except OSError:
+            size = mtime = None
+        recorded_size = entry.get("size")
+        recorded_mtime = entry.get("mtime")
+        if recorded_size != size:
+            changed.append(path)
+        elif (
+            recorded_mtime is not None
+            and mtime is not None
+            and abs(float(recorded_mtime) - mtime) > 1e-6
+        ):
+            changed.append(path)
+    return {
+        "run_id": journal["run_id"],
+        "started_at": journal.get("started_at") or "",
+        "total": len(files),
+        "processed": processed,
+        "remaining": [str(entry["path"]) for entry in files[processed:]],
+        "changed": changed,
+    }
+
+
+@router.get(
+    "/analysis/resume",
+    dependencies=[Depends(deps.require_auth)],
+    response_model=AnalysisResumeSummary | None,
+)
+def get_analysis_resume() -> AnalysisResumeSummary | None:
+    """The interrupted run's remaining queue, or null when there is none.
+
+    The whole remaining list is returned inline: the client has to seed its
+    queue with exactly those paths to resume, so paging would only make it
+    reassemble the same list. Paths are the bulk of a 100k-file answer (~10 MB
+    of JSON); that is still cheaper than re-deriving the list client-side, and
+    it is a one-off local read, not a polled endpoint.
+    """
+    # A live run owns the journal; the banner is only for a run that stopped.
+    if deps.analysis_running():
+        return None
+    journal = deps.read_run_journal()
+    if journal is None or journal.get("status") != "running":
+        return None
+    return AnalysisResumeSummary(**_resume_summary(journal))
+
+
+@router.post("/analysis/resume/discard", dependencies=[Depends(deps.require_auth)])
+def discard_analysis_resume() -> dict:
+    """Drop the interrupted run's journal (the staging draft is untouched)."""
+    if deps.analysis_running():
+        raise HTTPException(status_code=409, detail="analysis is running")
+    deps.clear_run_journal()
+    return {"discarded": True}
 
 
 @router.websocket("/analyze/stream")

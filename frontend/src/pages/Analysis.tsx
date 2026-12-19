@@ -14,6 +14,7 @@ import {
 import {
   browseFolder,
   connectAnalysisWS,
+  discardAnalysisResume,
   getAnalysisToken,
   getStaging,
   loadSession,
@@ -22,7 +23,7 @@ import {
   type BrowseEntry,
 } from "../api/client";
 import { asEvent } from "../api/wsEventNarrow";
-import { useEnvironment, useSessions } from "../hooks/api";
+import { useAnalysisResume, useEnvironment, useSessions } from "../hooks/api";
 import { openSetup } from "../utils/openSetup";
 import { SmallButton } from "../ui/SmallButton";
 import { ProgressBar } from "../ui/ProgressBar";
@@ -37,13 +38,13 @@ import { relativeTime, relativeFromIso } from "../utils/relativeTime";
 import { middleTruncate } from "../utils/middleTruncate";
 import {
   basename,
-  estimateRemainingMs,
   forgetFileStatus,
   formatEta,
   initialFileStatus,
   markFileStatus,
   mergeLiveResult,
   sessionKey,
+  trimLiveResults,
   type AnalyzedAsset,
   type FileStatus,
   type LiveResult,
@@ -52,11 +53,16 @@ import { Tooltip } from "../components/Tooltip";
 import { Spinner } from "../components/Skeleton";
 import {
   ANALYSIS_STEPS,
+  VISION_MODEL_REQUIRED,
   autoRouteEnabled,
   classifyFile,
+  estimateRemainingMsFromDurations,
+  formatElapsed,
   profileOptions,
   stepIndexFor,
+  visionBlockReason,
 } from "../features/analysis/helpers";
+import { useElapsed } from "../features/analysis/useElapsed";
 import { LostConnectionBanner } from "../features/analysis/LostConnectionBanner";
 import { ResultsGrid } from "../features/analysis/ResultsGrid";
 import { SettingsPanel } from "../features/analysis/SettingsPanel";
@@ -246,8 +252,36 @@ export default function Analysis() {
   }, [showOptions]);
   const [progress, setProgress] = useState<ProgressState>(INITIAL_PROGRESS);
   const [results, setResults] = useState<Record<string, LiveResult>>({});
+  // Mirror of `results` plus the bounded-publish bookkeeping (see
+  // publishResults): a 100k-file run must not grow this map forever.
+  const resultsRef = useRef<Record<string, LiveResult>>({});
+  const resultsTrimNotifiedRef = useRef(false);
+  const publishResults = useCallback((next: Record<string, LiveResult>) => {
+    const { results: bounded, trimmed } = trimLiveResults(next);
+    resultsRef.current = bounded;
+    setResults(bounded);
+    if (trimmed > 0 && !resultsTrimNotifiedRef.current) {
+      resultsTrimNotifiedRef.current = true;
+      setProgress((p) => ({
+        ...p,
+        log: [...p.log, "older result cards trimmed - every row is in Staging"],
+      }));
+    }
+  }, []);
   const [completedCount, setCompletedCount] = useState(0);
   const [fileStatus, setFileStatus] = useState<Record<string, FileStatus>>({});
+  // When the asset currently being analysed started. Analysis is sequential
+  // (Phase 2 streams one result per asset), so one timestamp covers the row.
+  const [currentStartedAt, setCurrentStartedAt] = useState<number | null>(null);
+  // Durations of the last few finished assets (max 5) feed the rolling ETA;
+  // the median ignores one slow outlier that would skew a plain average.
+  const assetStartedAtRef = useRef<number | null>(null);
+  const recentDurationsRef = useRef<number[]>([]);
+  // An interrupted run's journal, offered as a banner when no run is active.
+  const [resumeHidden, setResumeHidden] = useState(false);
+  const resumeQuery = useAnalysisResume(!progress.running);
+  const resumeSummary =
+    !resumeHidden && !progress.running ? resumeQuery.data ?? null : null;
   // Disconnect recovery state: the socket is never silently re-opened with
   // the file list (that would start a second run). Instead we probe
   // GET /staging for THIS run's id (see probeRun below).
@@ -267,6 +301,20 @@ export default function Analysis() {
   // Used to suppress reconnection once the job is truly finished.
   const cleanEndRef = useRef(false);
   const lastParamsRef = useRef<AnalysisParams | null>(null);
+
+  // One finished asset: remember how long it took (last 5 only) and stop the
+  // per-row elapsed timer.
+  const finishAsset = () => {
+    const started = assetStartedAtRef.current;
+    if (started !== null) {
+      const duration = Date.now() - started;
+      if (duration > 0) {
+        recentDurationsRef.current = [...recentDurationsRef.current, duration].slice(-5);
+      }
+      assetStartedAtRef.current = null;
+    }
+    setCurrentStartedAt(null);
+  };
 
   const options = profileOptions(config as Record<string, unknown> | null);
   const activeProfile = profile || options[0]?.value || "";
@@ -326,7 +374,7 @@ export default function Analysis() {
           cleanEndRef.current = true;
           setLostCheck({ phase: null, runId });
           setStaged(res.assets);
-          setResults((prev) => res.assets.reduce(mergeLiveResult, prev));
+          publishResults(res.assets.reduce(mergeLiveResult, resultsRef.current));
           if (run.status === "complete") {
             setCompletedCount(res.assets.length);
             setProgress((p) => ({
@@ -383,7 +431,7 @@ export default function Analysis() {
         ],
       }));
     },
-    [setStaged, toast],
+    [setStaged, toast, publishResults],
   );
 
   function openConnection(params: AnalysisParams) {
@@ -435,26 +483,32 @@ export default function Analysis() {
         } else if (assetStarted) {
           const startedPath = String(assetStarted.path ?? assetStarted.name ?? "");
           if (startedPath) {
+            const startedAt = Date.now();
+            assetStartedAtRef.current = startedAt;
             setFileStatus((prev) => markFileStatus(prev, startedPath, "analysing"));
+            setCurrentStartedAt(startedAt);
           }
         } else if (assetAnalyzed) {
+          finishAsset();
           // The union models `asset` loosely (Record<string, unknown>); the UI
           // needs the richer shape, so this cast stays on the permissive field.
           const asset = data.asset as AnalyzedAsset | undefined;
           const name = asset?.original_name;
           const path = asset?.original_path;
           if (asset && path) {
-            setResults((prev) => mergeLiveResult(prev, asset));
+            publishResults(mergeLiveResult(resultsRef.current, asset));
             setFileStatus((prev) => markFileStatus(prev, path, "done"));
           }
           setProgress((p) => ({
             ...p,
             processed: Number(assetAnalyzed.index ?? p.processed),
             total: Number(assetAnalyzed.total ?? p.total),
-            status: "analyzing",
+            // A late result must not flip a terminal state back to "analyzing".
+            status: p.running ? "analyzing" : p.status,
             log: [...p.log, `✓ analyzed ${name ?? "asset"}`],
           }));
         } else if (assetError) {
+          finishAsset();
           const failedName = String(
             assetError.path ?? assetError.name ?? "asset"
           );
@@ -476,6 +530,8 @@ export default function Analysis() {
           // emits only cancelled), so a success toast is truthful.
           cleanEndRef.current = true;
           setLostCheck({ phase: null, runId: null });
+          assetStartedAtRef.current = null;
+          setCurrentStartedAt(null);
           const count = Number(complete.count ?? 0);
           const failed = Number(complete.failed ?? failedCountRef.current);
           setCompletedCount(count);
@@ -518,6 +574,8 @@ export default function Analysis() {
         } else if (cancelled) {
           cleanEndRef.current = true;
           setLostCheck({ phase: null, runId: null });
+          assetStartedAtRef.current = null;
+          setCurrentStartedAt(null);
           const kept = Number(cancelled.kept ?? completedCount);
           const total = Number(cancelled.total ?? 0);
           const notStarted = Math.max(0, total - kept - failedCountRef.current);
@@ -546,7 +604,7 @@ export default function Analysis() {
             .then((res) => {
               if (!res.run || !runIdRef.current || res.run.id === runIdRef.current) {
                 setStaged(res.assets);
-                setResults((prev) => res.assets.reduce(mergeLiveResult, prev));
+                publishResults(res.assets.reduce(mergeLiveResult, resultsRef.current));
               }
             })
             .catch(() => {
@@ -558,6 +616,8 @@ export default function Analysis() {
         } else if (errorEvent) {
           cleanEndRef.current = true;
           setLostCheck({ phase: null, runId: null });
+          assetStartedAtRef.current = null;
+          setCurrentStartedAt(null);
           setProgress((p) => ({
             ...p,
             running: false,
@@ -645,6 +705,10 @@ export default function Analysis() {
     // Profile-aware model gate: visual files need a vision model; a
     // text-only run (documents/spreadsheets/audio) can use a text model.
     const needsVision = runFiles.some((f) => classifyFile(f, configRecord) === "visual");
+    // The specific, actionable message wins: a text-only active model is the
+    // real problem even when some OTHER vision model is on the server.
+    const visionBlocked = visionBlockReason(needsVision, env.active_vision);
+    if (visionBlocked) return visionBlocked;
     if (needsVision && !env.model_available) return "No AI model downloaded yet.";
     if (!needsVision && runFiles.length > 0 && !env.model_available && !env.text_model_available)
       return "No AI model downloaded yet.";
@@ -670,9 +734,16 @@ export default function Analysis() {
     resumeAttemptsRef.current = 0;
     runStartedAtRef.current = Date.now();
     failedCountRef.current = 0;
+    assetStartedAtRef.current = null;
+    recentDurationsRef.current = [];
+    setCurrentStartedAt(null);
+    // The journal banner is for a stopped run only; starting any run hides it.
+    setResumeHidden(true);
     setCancelRequested(false);
     setLostCheck({ phase: null, runId: null });
     setResults({});
+    resultsRef.current = {};
+    resultsTrimNotifiedRef.current = false;
     setCompletedCount(0);
     setFileStatus(initialFileStatus(runFiles));
     setProgress({
@@ -686,6 +757,30 @@ export default function Analysis() {
   };
 
   const runAnalysis = () => startRun(files);
+
+  const resumePreviousRun = () => {
+    const remaining = resumeSummary?.remaining ?? [];
+    if (!remaining.length) {
+      toast.info("Nothing left to resume - the previous run reached every file.");
+      return;
+    }
+    // Seed the queue with exactly the unprocessed files, then run them
+    // through the normal flow (no separate resume mechanism on the server).
+    filesRef.current = remaining;
+    setFiles(remaining);
+    startRun(remaining);
+  };
+
+  const discardPreviousRun = () => {
+    discardAnalysisResume()
+      .then(() => {
+        setResumeHidden(true);
+        void resumeQuery.refetch();
+      })
+      .catch((err) => {
+        toast.error(`Could not discard the previous run. (${String(err)})`);
+      });
+  };
 
   const failedFiles = files.filter((f) => fileStatus[f] === "failed");
   const rerunFailed = () => {
@@ -769,6 +864,18 @@ export default function Analysis() {
     progress.total > 0
       ? Math.round((progress.processed / progress.total) * 100)
       : 0;
+
+  // One timer for the page (never one per row): it ticks only while an asset
+  // is analysing and clears itself when the run stops or the asset finishes.
+  const elapsedMs = useElapsed(progress.running ? currentStartedAt : null);
+
+  // Rolling ETA: median of the last few asset durations, average as fallback.
+  const etaMs = estimateRemainingMsFromDurations(
+    recentDurationsRef.current,
+    progress.processed,
+    progress.total,
+    Date.now() - runStartedAtRef.current,
+  );
 
   // Keep the newest log lines visible during a run.
   useEffect(() => {
@@ -1046,7 +1153,16 @@ export default function Analysis() {
                         : status === "failed"
                           ? "Failed"
                           : status === "analysing"
-                            ? "Analysing…"
+                            ? (
+                              <>
+                                Analysing…
+                                {/* Not aria-live: a per-second announcement
+                                    would spam screen readers. */}
+                                <span className="inline-block min-w-[4ch] text-right tabular-nums">
+                                  {formatElapsed(elapsedMs)}
+                                </span>
+                              </>
+                            )
                             : "Queued"}
                     </span>
                   )}
@@ -1092,6 +1208,41 @@ export default function Analysis() {
         onToggleAdvanced={() => setShowSettings((v) => !v)}
       />
 
+      {/* Interrupted run: offer the unprocessed tail back (never while running) */}
+      {resumeSummary && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warn/40 bg-warn/10 px-4 py-2.5 text-xs">
+          <span className="text-text-dim">
+            A previous run stopped at{" "}
+            <span className="font-semibold text-text">{resumeSummary.processed}</span> of{" "}
+            <span className="font-semibold text-text">{resumeSummary.total}</span>
+            {resumeSummary.changed.length > 0 && (
+              <>
+                {" "}
+                · {resumeSummary.changed.length} file
+                {resumeSummary.changed.length === 1 ? "" : "s"} changed on disk
+              </>
+            )}
+          </span>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              className="ui-btn ui-btn-primary"
+              onClick={resumePreviousRun}
+              disabled={resumeSummary.remaining.length === 0}
+            >
+              Resume
+            </button>
+            <button
+              type="button"
+              className="ui-btn ui-btn-secondary"
+              onClick={discardPreviousRun}
+            >
+              Discard
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Run */}
       <div className="flex items-center gap-3">
         <button
@@ -1134,15 +1285,21 @@ export default function Analysis() {
       {runBlockReason && !progress.running && (
         <div className="flex flex-wrap items-center gap-2 text-sm text-warn" role="status">
           <span>{runBlockReason}</span>
-          {aiBlocked && (
-            <SmallButton
-              type="button"
-              onClick={() => {
-                void onOpenSetup();
-              }}
-            >
-              Set up AI
+          {runBlockReason === VISION_MODEL_REQUIRED ? (
+            <SmallButton type="button" onClick={() => navigate("/models")}>
+              Open Models
             </SmallButton>
+          ) : (
+            aiBlocked && (
+              <SmallButton
+                type="button"
+                onClick={() => {
+                  void onOpenSetup();
+                }}
+              >
+                Set up AI
+              </SmallButton>
+            )
           )}
         </div>
       )}
@@ -1198,26 +1355,12 @@ export default function Analysis() {
               {progress.running && progress.processed === 0 && (
                 <Spinner size={12} />
               )}
-              {progress.status}
-              {progress.running &&
-                formatEta(
-                  estimateRemainingMs(
-                    progress.processed,
-                    progress.total,
-                    Date.now() - runStartedAtRef.current,
-                  ),
-                ) && (
-                  <span>
-                    ·{" "}
-                    {formatEta(
-                      estimateRemainingMs(
-                        progress.processed,
-                        progress.total,
-                        Date.now() - runStartedAtRef.current,
-                      ),
-                    )}
-                  </span>
-                )}
+              {cancelRequested && progress.running
+                ? "stopping after this file"
+                : progress.status}
+              {progress.running && !cancelRequested && formatEta(etaMs) && (
+                <span>· {formatEta(etaMs)}</span>
+              )}
             </span>
           </div>
           <ProgressBar value={pct} ariaLabel="Analysis progress" />

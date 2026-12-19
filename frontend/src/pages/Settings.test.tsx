@@ -2,7 +2,16 @@
 import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { checkForUpdate } = vi.hoisted(() => ({ checkForUpdate: vi.fn() }));
+const { checkForUpdate, putConfig, configRef } = vi.hoisted(() => ({
+  checkForUpdate: vi.fn(),
+  putConfig: vi.fn(async (v: unknown) => v),
+  configRef: {
+    current: {
+      model: {},
+      prompt_profiles: { profiles: {} },
+    } as Record<string, unknown>,
+  },
+}));
 
 vi.mock("../desktop", () => ({
   isDesktop: true,
@@ -11,6 +20,7 @@ vi.mock("../desktop", () => ({
       cmd === "get_shell_settings" ? { close_to_tray: true } : undefined
     ),
     listen: vi.fn(async () => () => undefined),
+    pickFolder: vi.fn(async () => null),
     checkForUpdate,
     downloadAndInstall: vi.fn(async () => undefined),
     relaunch: vi.fn(async () => undefined),
@@ -19,18 +29,18 @@ vi.mock("../desktop", () => ({
 
 vi.mock("../hooks/api", () => ({
   useConfig: () => ({
-    data: { model: {}, prompt_profiles: { profiles: {} } },
+    data: configRef.current,
     dataUpdatedAt: 0,
     isLoading: false,
     refetch: vi.fn(),
   }),
-  usePutConfig: () => ({ mutateAsync: vi.fn(async (v: unknown) => v) }),
+  usePutConfig: () => ({ mutateAsync: putConfig, isPending: false }),
 }));
 
 vi.mock("../store", () => ({
   useStore: (selector: (s: Record<string, unknown>) => unknown) =>
     selector({
-      config: { model: {}, prompt_profiles: { profiles: {} } },
+      config: configRef.current,
       setConfig: vi.fn(),
       pendingUpdateCheck: false,
       setPendingUpdateCheck: vi.fn(),
@@ -39,6 +49,8 @@ vi.mock("../store", () => ({
 }));
 
 import Settings from "./Settings";
+
+const BASE_CONFIG = { model: {}, prompt_profiles: { profiles: {} } };
 
 describe("Settings update errors", () => {
   beforeEach(() => {
@@ -66,6 +78,87 @@ describe("Settings update errors", () => {
     fireEvent.click(screen.getByRole("button", { name: /check for updates/i }));
     await waitFor(() => {
       expect(screen.getByText("You're up to date.")).toBeTruthy();
+    });
+  });
+});
+
+describe("Settings local model folders", () => {
+  beforeEach(() => {
+    configRef.current = BASE_CONFIG;
+    putConfig.mockClear();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("lists the download folder and every search folder", () => {
+    configRef.current = {
+      model: {
+        llamacpp: {
+          model_dir: "D:\\Models",
+          scan_dirs: ["E:\\AI\\models", "F:\\GGUF"],
+        },
+      },
+      prompt_profiles: { profiles: {} },
+    };
+    render(<Settings />);
+
+    expect(screen.getByText("D:\\Models")).toBeTruthy();
+    expect(screen.getByText("E:\\AI\\models")).toBeTruthy();
+    expect(screen.getByText("F:\\GGUF")).toBeTruthy();
+  });
+
+  it("reads a ;-separated scan_dirs string", () => {
+    configRef.current = {
+      model: { llamacpp: { scan_dirs: "E:\\AI\\models;F:\\GGUF" } },
+      prompt_profiles: { profiles: {} },
+    };
+    render(<Settings />);
+
+    expect(screen.getByText("E:\\AI\\models")).toBeTruthy();
+    expect(screen.getByText("F:\\GGUF")).toBeTruthy();
+  });
+
+  it("adds a folder (trimmed, deduped) and saves it in the patch", async () => {
+    render(<Settings />);
+
+    const input = screen.getByLabelText("Add a model folder");
+    fireEvent.change(input, { target: { value: "  E:\\AI\\models  " } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+
+    fireEvent.change(input, { target: { value: "E:\\AI\\models" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+
+    expect(screen.getAllByText("E:\\AI\\models")).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: /save folders/i }));
+
+    await waitFor(() => {
+      expect(putConfig).toHaveBeenCalledWith({
+        model: { llamacpp: { scan_dirs: ["E:\\AI\\models"] } },
+      });
+    });
+  });
+
+  it("removes a folder and saves the remaining list", async () => {
+    configRef.current = {
+      model: { llamacpp: { scan_dirs: ["E:\\AI\\models", "F:\\GGUF"] } },
+      prompt_profiles: { profiles: {} },
+    };
+    render(<Settings />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove E:\\AI\\models" }));
+
+    expect(screen.queryByText("E:\\AI\\models")).toBeNull();
+    expect(screen.getByText("F:\\GGUF")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /save folders/i }));
+
+    await waitFor(() => {
+      expect(putConfig).toHaveBeenCalledWith({
+        model: { llamacpp: { scan_dirs: ["F:\\GGUF"] } },
+      });
     });
   });
 });

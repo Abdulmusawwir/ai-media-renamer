@@ -91,13 +91,13 @@ This is the tool that fixes it.
 > **Only download from the official Releases page.** Windows may show an "unknown publisher" warning on first run because the installer is signed for secure in-app updates, but is not code-signed by a certificate authority Microsoft trusts. If you're unsure, compare the download's SHA-256 digest with the one shown for that file on the release page.
 
 1. Download the `AI.Media.Renamer_*_x64-setup.exe` installer from the [official Releases page](https://github.com/Abdulmusawwir/ai-media-renamer/releases/latest) — per-user, no admin, no accounts. It's the largest `.exe` file on the page. **Only download from there** — unofficial copies may be tampered with.
-2. Run it and launch the app. If AI isn't set up yet, a banner offers one-click setup in a dedicated window: it downloads the llama.cpp runtime and a model that fits what you organize (videos, photos, docs, audio). This happens **once**; afterwards everything runs locally.
+2. Run it and launch the app. If AI isn't set up yet, a banner offers one-click setup in a dedicated window: it downloads the llama.cpp runtime and a model that fits what you organize (videos, photos, docs, audio) — or, if you already run llama.cpp with your own models, it uses one of those instead and downloads no model at all. This happens **once**; afterwards everything runs locally.
 3. Add files by drag-and-drop, the native picker, or the folder browser → **Run AI Analysis** → review in the staging table → **Commit** (one-click Rollback reverses the batch).
 
 **Good to know before you install:**
 
 - **Windows 10/11 (64-bit).** The installer is built for 64-bit Windows.
-- **First setup needs internet** to download the runtime and model — a few hundred MB for the light choices, several GB for the highest-quality vision model. Analysis itself never uploads anything.
+- **First setup needs internet** to download the runtime and model — a few hundred MB for the light choices, several GB for the highest-quality vision model (nothing is downloaded when setup finds an existing llama.cpp model). Analysis itself never uploads anything.
 - **Your files stay put until you Commit.** Closing the app window hides it to the tray instead of quitting — click the tray icon (or choose **Show**) to bring it back, **Quit** to exit.
 - **Your data lives in `%APPDATA%\ai-media-renamer`** (config, models, sessions, logs), overridable with `AMR_DATA_DIR`. Uninstalling the app leaves that folder in place, so a reinstall finds your models and sessions.
 - **Updates are signed and in-app** — "Check for Updates" in Settings or the tray. Some builds are published by replacing an existing release's files without changing the version number; if an update you expect isn't offered, download the latest installer and reinstall manually.
@@ -142,7 +142,7 @@ Full release history, going back to the v2.0 rewrite, is in [CHANGELOG.md](CHANG
 <details>
 <summary><strong>Does it work without internet after setup?</strong></summary>
 
-Yes. Once setup has downloaded the runtime and model, analysis is 100% local and works fully offline. Internet is only used when you run setup again or check for updates.
+Yes. Once setup has downloaded the runtime and model (or picked up a llama.cpp model you already had), analysis is 100% local and works fully offline. Internet is only used when you run setup again or check for updates.
 
 </details>
 

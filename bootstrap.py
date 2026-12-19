@@ -708,6 +708,63 @@ def _pick_llamacpp_model(kind: str, rec: dict[str, str]) -> dict:
     return next((m for m in LLAMACPP_GGUF_CATALOG if m["kind"] == kind), None)
 
 
+def _existing_local_model(needs_vision: bool) -> dict | None:
+    """Pick an already-installed model that can serve the selected use cases.
+
+    A launcher carries flags tuned for its own ``llama-server`` build, so it is
+    only reused when that binary is present; otherwise the app's bundled
+    runtime could reject a flag it does not know. A script with no extra flags
+    is safe with either binary.
+    """
+    try:
+        models = engine.find_local_models()
+    except Exception as exc:  # a broken launcher must never break setup
+        _log(f"local model scan failed: {type(exc).__name__}: {exc}")
+        return None
+    for model in models:
+        if not model.get("available"):
+            continue
+        if needs_vision and not model.get("vision"):
+            continue
+        if not (model.get("server_exe") or not model.get("extra_args")):
+            continue
+        return model
+    return None
+
+
+def _configured_model_ready(needs_vision: bool) -> bool:
+    """True when the saved model is present and can serve the selection."""
+    llamacpp = engine.config.get("model", {}).get("llamacpp", {}) or {}
+    raw = str(llamacpp.get("gguf_path") or "").strip()
+    if not raw or not Path(raw).expanduser().is_file():
+        return False
+    if needs_vision and engine._llamacpp_vision_known() is not True:
+        return False
+    return True
+
+
+def _use_existing_model(win, step: int, model: dict) -> None:
+    """Point the runtime at a model the user already has, keeping its flags."""
+    win.set_step(step, f"\u27f3 Using your model: {model.get('name') or 'local model'}...")
+    win.set_progress(50)
+    win.set_info("")
+    win.update()
+    engine.configure_llamacpp_custom(
+        model["model_path"],
+        model.get("mmproj_path") or None,
+        alias=str(model.get("alias") or model.get("name") or ""),
+        ctx=model.get("ctx"),
+        extra_args=model.get("extra_args") or None,
+        server_exe=model.get("server_exe") or None,
+        vision=bool(model.get("vision")),
+    )
+    _log(f"using existing model {model.get('name')}: {model['model_path']}")
+    win.set_step(step, f"\u2713 Using your model: {model.get('name') or 'local model'}")
+    win.set_progress(100)
+    win.set_info("")
+    win.update()
+
+
 def _install_llamacpp_models(win, step: int, needs: set[str],
                              rec: dict[str, str]) -> None:
     """Download the GGUF models the profile needs and record them in config.
@@ -803,6 +860,8 @@ class UseCaseDialog:
 
     def __init__(self, parent):
         self.result: list[str] | None = None
+        # No-download choice: setup then reuses a local model or defers the pick.
+        self.skip_models = False
         self._closed = False
 
         self.top = tk.Toplevel(parent)
@@ -886,6 +945,24 @@ class UseCaseDialog:
                 w.bind("<Button-1>",
                        lambda _e, v=var: (v.set(not v.get())))
 
+        # Optional: someone who already runs llama.cpp with their own models
+        # should not be pushed through a multi-GB catalog download.
+        own = tk.Frame(self.top, bg=BG)
+        own.pack(fill="x", padx=28, pady=(8, 0))
+        self.skip_models_var = tk.BooleanVar(value=False)
+        tk.Checkbutton(
+            own,
+            text="I already have llama.cpp and my own models (no download)",
+            variable=self.skip_models_var, bg=BG, fg=FG,
+            activebackground=BG, activeforeground=FG,
+            selectcolor="#2d3a4f", highlightthickness=0, bd=0,
+            cursor="hand2", font=FONT_SEMI, anchor="w",
+        ).pack(fill="x")
+        tk.Label(own, text="Setup will use a model found on this machine \u2014 "
+                           "you can also pick one later in Models.",
+                 font=FONT_MUTED, bg=BG, fg=MUTED, anchor="w").pack(
+                     fill="x", padx=(22, 0))
+
         # Footer buttons (pinned, always visible)
         footer = tk.Frame(self.top, bg=BG)
         footer.pack(fill="x", padx=28, pady=(10, 16))
@@ -919,6 +996,7 @@ class UseCaseDialog:
         if not chosen:
             return
         self.result = chosen
+        self.skip_models = bool(self.skip_models_var.get())
         _close_dialog(self)
 
     def _on_skip(self):
@@ -935,6 +1013,19 @@ class UseCaseDialog:
         h = self.top.winfo_height()
         self.top.geometry(f"+{px + (pw - w) // 2}+{py + (ph - h) // 2}")
         self.top.geometry(f"+{px + (pw - w) // 2}+{py + (ph - h) // 2}")
+
+
+def _resolve_wizard_choice(result: list[str] | None,
+                           skip_models: bool) -> tuple[list[str], bool]:
+    """Resolve the first-run questionnaire into ``(profile, skip_models)``.
+
+    Cancelling the questionnaire (``result is None``) keeps the existing
+    behaviour: an empty profile, so nothing is installed. The no-download
+    choice only applies when a use-case selection was confirmed.
+    """
+    if not result:
+        return [], False
+    return list(result), bool(skip_models)
 
 
 def _plan_sizes(rec_models: dict[str, str]) -> dict[str, str]:
@@ -957,11 +1048,14 @@ def _plan_sizes(rec_models: dict[str, str]) -> dict[str, str]:
     return sizes
 
 
-def _build_plan(profile: list[str], needs: set[str], rec_models: dict[str, str]) -> list[dict]:
+def _build_plan(profile: list[str], needs: set[str], rec_models: dict[str, str],
+                skip_models: bool = False) -> list[dict]:
     """Build the 'you will download once' plan for the chosen use cases.
 
     The local AI runtime is the small (~18 MB) llama.cpp ``llama-server`` that
     runs the GGUF models locally; it is the default (and only) runtime.
+    ``skip_models`` keeps the plan honest when the user already has models:
+    the AI model rows then promise no download.
     """
     sizes = _plan_sizes(rec_models)
     runtime = "llamacpp"
@@ -980,13 +1074,19 @@ def _build_plan(profile: list[str], needs: set[str], rec_models: dict[str, str])
         if key not in needs:
             continue
         kind = key.replace("_model", "")
+        if skip_models:
+            plan.append({"label": SETUP_DEPENDENCIES[key]["label"], "size": "",
+                         "desc": "Use a model you already have \u2014 no download.",
+                         "status": "included"})
+            continue
         rec_name = rec_models.get(kind, "")
         gguf_path, _ = _llamacpp_gguf_paths(rec_name)
         status = "installed" if gguf_path.exists() else "download"
         size = sizes.get(f"{kind}_gguf", "?")
         plan.append({"label": SETUP_DEPENDENCIES[key]["label"], "size": size,
                      "desc": SETUP_DEPENDENCIES[key]["desc"], "status": status})
-    if runtime == "llamacpp" and "vision_model" in needs and "text_model" in needs:
+    if (not skip_models and runtime == "llamacpp"
+            and "vision_model" in needs and "text_model" in needs):
         plan.append({"label": "Text analysis (vision model handles it)", "size": "",
                      "desc": "No extra download \u2014 the vision GGUF also answers "
                              "text-only prompts.",
@@ -1304,15 +1404,14 @@ def main(argv: list[str] | None = None) -> int:
         profile_data = load_setup_profile()
         onboarded = profile_data.get("onboarded", False)
         profile = profile_data.get("profile", [])
+        skip_models = False
 
         if not onboarded or force_setup:
             dlg = UseCaseDialog(win.root)
             _show_modal(win, dlg)
+            profile, skip_models = _resolve_wizard_choice(dlg.result, dlg.skip_models)
             if dlg.result is None:
-                profile = []
                 save_setup_profile(profile=[], onboarded=True)
-            else:
-                profile = dlg.result
 
         needs = use_cases_needs(profile) if profile else {"ffmpeg", "exiftool"}
         rec_models = recommended_models(profile) if profile else {}
@@ -1325,14 +1424,15 @@ def main(argv: list[str] | None = None) -> int:
 
         # Confirm the one-time download plan when onboarding / re-running setup
         if do_installs and (not onboarded or force_setup):
-            dlg = PlanConfirmDialog(win.root, _build_plan(profile, needs, rec_models))
+            dlg = PlanConfirmDialog(win.root, _build_plan(profile, needs, rec_models,
+                                                         skip_models))
             _show_modal(win, dlg)
             if not dlg.result:
                 save_setup_profile(profile=profile, onboarded=True)
                 return _finish_setup(win, no_launch)
 
         return run_setup_flow(profile, win, no_launch, no_update_check,
-                              force_setup, onboarded)
+                              force_setup, onboarded, skip_models=skip_models)
 
     except Exception as exc:
         _log(f"setup failed: {type(exc).__name__}: {exc}")
@@ -1351,12 +1451,17 @@ def main(argv: list[str] | None = None) -> int:
 
 def run_setup_flow(profile: list[str], win, no_launch: bool = True,
                    no_update_check: bool = True, force_setup: bool = True,
-                   onboarded: bool = False) -> int:
+                   onboarded: bool = False, skip_models: bool = False) -> int:
     """Run the install steps with any progress reporter.
 
     The Tk wizard and the in-app React setup both call this, so there is a
     single setup engine. ``win`` only needs set_step/set_progress/set_info,
     update, close, show_update and wait_for_user.
+
+    Args:
+        skip_models: Never download a catalog GGUF. Used when the user already
+            runs llama.cpp with their own models, so a fresh install does not
+            push several GB at someone who has nothing to gain from it.
     """
     needs = use_cases_needs(profile) if profile else {"ffmpeg", "exiftool"}
     step = 1
@@ -1399,16 +1504,41 @@ def run_setup_flow(profile: list[str], win, no_launch: bool = True,
     needs_vision = "vision_model" in needs
     needs_text = "text_model" in needs
 
+    # Somebody who already runs llama.cpp should never be pushed through a
+    # multi-GB catalog download: their own model is configured in place, with
+    # the flags their launcher was tuned with. Only when nothing usable is
+    # found (and downloading was not refused) does the catalog install run.
+    models_pending = False
     if needs_vision or needs_text:
-        rec_llamacpp = recommended_llamacpp_models(profile)
-        _install_llamacpp_models(win, step, needs, rec_llamacpp)
+        if _configured_model_ready(needs_vision):
+            win.set_step(step, "\u2713 Your own model is already set up")
+            win.set_progress(100)
+            win.set_info("")
+        else:
+            existing = None if skip_models else _existing_local_model(needs_vision)
+            if existing is not None:
+                _use_existing_model(win, step, existing)
+            elif skip_models:
+                models_pending = True
+                win.set_step(step, "\u2713 No download \u2014 choose a model in Models")
+                win.set_progress(100)
+                win.set_info("Open Models after setup and pick one of your GGUF files.")
+            else:
+                rec_llamacpp = recommended_llamacpp_models(profile)
+                _install_llamacpp_models(win, step, needs, rec_llamacpp)
         step += 1
     win.update()
 
     # Start the server only after the model step. A fresh install previously
     # tried this first, so llama-server had no GGUF to load and setup always
     # failed at "Starting llama.cpp server".
-    if not _llamacpp_server_running():
+    if models_pending:
+        # Deliberately no server: there is no model to load yet, and failing
+        # here would look like a broken setup instead of a deferred choice.
+        win.set_step(step, "\u2713 Skip \u2014 no model selected yet")
+        win.set_progress(100)
+        win.set_info("")
+    elif not _llamacpp_server_running():
         if not _start_llamacpp_server(win):
             win.set_step(step, "\u26a0 llama.cpp server did not start")
             win.set_progress(100)

@@ -232,28 +232,42 @@ def _safe_stem(raw: str) -> str:
     return cleaned or "unnamed"
 
 
-def _remove_partial_copy(old_path: Path, target: Path) -> None:
+def _remove_partial_copy(old_path: Path, target: Path, fs_path: Any = None) -> None:
     """Delete ``target`` when it is only a leftover copy of ``old_path``.
 
     Called after a failed move/copy: the source still existing proves the
     move never completed, so the destination is ours to clean up. Errors
     are swallowed - the original failure is the one worth reporting.
     """
+    to_fs = fs_path or str
     try:
         if old_path.exists() and target.exists() and target != old_path:
-            os.unlink(str(target))
+            os.unlink(to_fs(target))
     except OSError:
         pass
 
 
-def _commit_move(old_path: Path, final_folder: Path, base_stem: str, suffix: str, skip_rename: bool) -> Path:
+def _commit_move(
+    old_path: Path,
+    final_folder: Path,
+    base_stem: str,
+    suffix: str,
+    skip_rename: bool,
+    *,
+    fs_path: Any = None,
+) -> Path:
     """Move (or copy) ``old_path`` into ``final_folder`` using an unused name.
 
     Uses ``os.rename`` with a copy+delete fallback instead of ``Path.rename``,
     which fails across Windows drives (AGENTS.md rule). When a destination name
     is already taken - including races from parallel CLI commit workers - it
     retries with an incrementing ``_N`` suffix. Returns the resolved target path.
+
+    ``fs_path`` is an optional adapter applied only to the actual move/copy
+    calls (e.g. the Windows long-path prefix); returned and compared paths stay
+    ordinary.
     """
+    to_fs = fs_path or str
     base_stem = _safe_stem(base_stem)
     counter = 0
     final_folder.mkdir(parents=True, exist_ok=True)
@@ -266,27 +280,27 @@ def _commit_move(old_path: Path, final_folder: Path, base_stem: str, suffix: str
             try:
                 if skip_rename:
                     try:
-                        shutil.copy2(str(old_path), str(target))
+                        shutil.copy2(to_fs(old_path), to_fs(target))
                     except OSError:
-                        _remove_partial_copy(old_path, target)
+                        _remove_partial_copy(old_path, target, fs_path)
                         raise
                 else:
                     try:
-                        os.rename(str(old_path), str(target))
+                        os.rename(to_fs(old_path), to_fs(target))
                     except OSError:
                         # Cross-drive / filesystem-dependent rename failure:
                         # fall back to copy + delete the source.
                         if target.exists():
                             raise FileExistsError(str(target))
                         try:
-                            shutil.copy2(str(old_path), str(target))
-                            os.unlink(str(old_path))
+                            shutil.copy2(to_fs(old_path), to_fs(target))
+                            os.unlink(to_fs(old_path))
                         except OSError:
                             # A failed move must not leave a half-moved
                             # copy behind that looks committed (e.g. the
                             # source is open in another app, so copy
                             # succeeds but delete fails).
-                            _remove_partial_copy(old_path, target)
+                            _remove_partial_copy(old_path, target, fs_path)
                             raise
                 return target
             except FileExistsError:
@@ -306,6 +320,7 @@ def _execute_commit_structured(
     document_extensions: Collection[str],
     audio_extensions: Collection[str],
     video_extensions: Collection[str],
+    fs_path: Any = None,
 ) -> dict[str, Any]:
     """Rename/move a staged asset to the target directory and write metadata.
 
@@ -334,9 +349,15 @@ def _execute_commit_structured(
 
     try:
         if skip_rename:
-            target_file = _commit_move(old_path, final_folder, old_path.stem, old_path.suffix, skip_rename=True)
+            target_file = _commit_move(
+                old_path, final_folder, old_path.stem, old_path.suffix,
+                skip_rename=True, fs_path=fs_path,
+            )
         else:
-            target_file = _commit_move(old_path, final_folder, safe_name, suffix, skip_rename=False)
+            target_file = _commit_move(
+                old_path, final_folder, safe_name, suffix,
+                skip_rename=False, fs_path=fs_path,
+            )
     except Exception as e:
         return {"status": "failed", "new_path": None, "error": str(e), "moved": False}
 
@@ -384,6 +405,7 @@ def execute_commit(
     document_extensions: Collection[str],
     audio_extensions: Collection[str],
     video_extensions: Collection[str],
+    fs_path: Any = None,
 ) -> str | Path:
     """Legacy (CLI) wrapper: structured single commit mapped to the old
     relative-path / 'ERROR:<message>' string contract."""
@@ -393,6 +415,7 @@ def execute_commit(
         document_extensions=document_extensions,
         audio_extensions=audio_extensions,
         video_extensions=video_extensions,
+        fs_path=fs_path,
     )
     if result["status"] in ("failed", "moved_metadata_failed"):
         return f"ERROR:{result['error']}"
@@ -413,6 +436,7 @@ def _execute_commit_batch_structured(
     document_extensions: Collection[str],
     audio_extensions: Collection[str],
     video_extensions: Collection[str],
+    fs_path: Any = None,
 ) -> list[dict[str, Any]]:
     """Commit multiple assets in a batch with a single ExifTool IPC call.
 
@@ -453,9 +477,15 @@ def _execute_commit_batch_structured(
         final_folder = target_dir / asset['category'] if sort_into_folders else target_dir
         try:
             if skip_rename:
-                target_file = _commit_move(old_path, final_folder, old_path.stem, old_path.suffix, skip_rename=True)
+                target_file = _commit_move(
+                    old_path, final_folder, old_path.stem, old_path.suffix,
+                    skip_rename=True, fs_path=fs_path,
+                )
             else:
-                target_file = _commit_move(old_path, final_folder, safe_name, suffix, skip_rename=False)
+                target_file = _commit_move(
+                    old_path, final_folder, safe_name, suffix,
+                    skip_rename=False, fs_path=fs_path,
+                )
             prepared.append((index, asset, target_file))
         except Exception as exc:
             results[index] = {"status": "failed", "new_path": None, "error": str(exc), "moved": False}
@@ -525,6 +555,7 @@ def execute_commit_batch(
     document_extensions: Collection[str],
     audio_extensions: Collection[str],
     video_extensions: Collection[str],
+    fs_path: Any = None,
 ) -> list[str | Path]:
     """Legacy (CLI) wrapper over the structured batch commit: relative-path /
     'ERROR:<message>' strings, one per asset, in input order."""
@@ -534,6 +565,7 @@ def execute_commit_batch(
         document_extensions=document_extensions,
         audio_extensions=audio_extensions,
         video_extensions=video_extensions,
+        fs_path=fs_path,
     )
     out: list[str | Path] = []
     for result in structured:

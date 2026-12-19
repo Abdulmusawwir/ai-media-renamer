@@ -11,8 +11,10 @@ import json
 import logging
 import os
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime, timezone
 
 from fastapi import HTTPException, Request
 
@@ -60,6 +62,47 @@ def commit_running() -> bool:
     """Return True while a commit is in progress."""
     with _running_lock:
         return _commit_running
+
+
+# ---------------------------------------------------------------------------
+# Local AI server activity (idle unloading)
+# ---------------------------------------------------------------------------
+# The local llama-server keeps its model in VRAM/RAM for as long as it runs.
+# The watchdog uses this clock to stop an app-owned server once nothing has
+# used it for a while, and this flag remembers that the stop was deliberate so
+# the watchdog does not immediately start it again.
+_llm_activity_lock = threading.Lock()
+_llm_last_used = time.monotonic()
+_llm_hibernated = False
+
+
+def note_llm_activity() -> None:
+    """Record that the local AI server is in use (or about to be)."""
+    global _llm_last_used, _llm_hibernated
+    with _llm_activity_lock:
+        _llm_last_used = time.monotonic()
+        _llm_hibernated = False
+
+
+def llm_idle_seconds() -> float:
+    """Seconds since the local AI server was last used."""
+    with _llm_activity_lock:
+        return time.monotonic() - _llm_last_used
+
+
+def set_llm_hibernated(value: bool) -> None:
+    """Mark the server as deliberately unloaded (or wanted again)."""
+    global _llm_last_used, _llm_hibernated
+    with _llm_activity_lock:
+        _llm_hibernated = bool(value)
+        if not value:
+            _llm_last_used = time.monotonic()
+
+
+def llm_hibernated() -> bool:
+    """True when the server was stopped on purpose to free memory."""
+    with _llm_activity_lock:
+        return _llm_hibernated
 
 
 # Last analysis run identity/state, exposed additively on GET /staging so a
@@ -207,15 +250,44 @@ def reset_cancel_event() -> threading.Event:
         return _analysis_cancel
 
 
+# In-memory preview budget: a staged row can carry a base64 preview of a few
+# hundred KB, and a long batch would keep every one of them in RAM for the
+# life of the session (100k rows is gigabytes). Only the newest previews stay
+# in memory; older rows keep the key as "" (same row shape) and the Staging
+# page regenerates their hover preview from the file on disk through
+# POST /api/assets/thumbnail. The file on disk is the source of truth.
+STAGING_PREVIEW_CAP = 200
+
+
+def cap_staging_previews(rows: list[dict], cap: int = STAGING_PREVIEW_CAP) -> int:
+    """Blank the base64 preview on all but the newest ``cap`` rows (in place).
+
+    Rows are published in analysis order, so the end of the list is the
+    newest. Returns how many previews were dropped (0 when under the cap).
+    """
+    kept = 0
+    blanked = 0
+    for row in reversed(rows):
+        if not row.get("base64_data"):
+            continue
+        if kept < cap:
+            kept += 1
+        else:
+            row["base64_data"] = ""
+            blanked += 1
+    return blanked
+
+
 def get_active_staging() -> list[dict]:
     """Return the current in-memory staging list (a copy for safety)."""
     return list(ACTIVE_STAGING)
 
 
 def set_active_staging(assets: list[dict]) -> None:
-    """Replace the in-memory staging list."""
+    """Replace the in-memory staging list (previews capped)."""
     ACTIVE_STAGING.clear()
     ACTIVE_STAGING.extend(assets)
+    cap_staging_previews(ACTIVE_STAGING)
 
 
 # Staging draft persistence: autosave PUTs were memory-only, so a backend
@@ -226,6 +298,18 @@ DRAFT_FILE = engine.USER_DATA_DIR / "staging-draft.json"
 _draft_lock = threading.Lock()
 
 
+def _atomic_write_json(path, payload) -> None:
+    """Write JSON through a temp file + replace, so readers never see a half
+    file (a crash mid-write leaves the previous version intact)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(payload, f, default=str)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
 def write_staging_draft(rows: list[dict] | None = None) -> None:
     """Atomically persist the staging draft (thumbnails excluded)."""
     source = ACTIVE_STAGING if rows is None else rows
@@ -234,13 +318,7 @@ def write_staging_draft(rows: list[dict] | None = None) -> None:
     ]
     try:
         with _draft_lock:
-            DRAFT_FILE.parent.mkdir(parents=True, exist_ok=True)
-            tmp = DRAFT_FILE.with_name(DRAFT_FILE.name + ".tmp")
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(snapshot, f, default=str)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp, DRAFT_FILE)
+            _atomic_write_json(DRAFT_FILE, snapshot)
     except Exception:
         logging.getLogger(__name__).warning("staging draft write failed", exc_info=True)
 
@@ -274,6 +352,122 @@ def clear_staging_draft() -> None:
         DRAFT_FILE.unlink(missing_ok=True)
     except Exception:
         logging.getLogger(__name__).warning("staging draft clear failed", exc_info=True)
+
+
+# Run journal: a crash-resumable record of the current analysis batch. It is
+# written when a run starts, updated once per finished asset (never per token),
+# and cleared on every graceful terminal outcome (complete / cancel / reported
+# error). A backend crash leaves it "running" on disk, so the next start can
+# offer to resume the files that were not processed yet. The staging draft is
+# separate: rows already analysed stay in Staging regardless.
+RUN_JOURNAL_FILE = engine.USER_DATA_DIR / "cache" / "analysis-run.json"
+_run_journal_lock = threading.Lock()
+
+_JOURNAL_VERSION = 1
+
+
+def _validate_run_journal(raw) -> dict | None:
+    """Return a normalized journal, or None for anything unusable/corrupt."""
+    if not isinstance(raw, dict):
+        return None
+    files = raw.get("files")
+    if not isinstance(files, list) or not isinstance(raw.get("run_id"), str):
+        return None
+    try:
+        processed = int(raw.get("processed", 0))
+        total = int(raw.get("total", len(files)))
+    except (TypeError, ValueError):
+        return None
+    if total != len(files) or processed < 0:
+        return None
+    entries = []
+    for item in files:
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+            return None
+        entries.append(
+            {"path": item["path"], "size": item.get("size"), "mtime": item.get("mtime")}
+        )
+    return {
+        "version": int(raw.get("version", _JOURNAL_VERSION)),
+        "run_id": raw["run_id"],
+        "started_at": str(raw.get("started_at") or ""),
+        "status": str(raw.get("status") or "running"),
+        "total": total,
+        "processed": min(processed, total),
+        "files": entries,
+    }
+
+
+def _read_run_journal_unlocked() -> dict | None:
+    try:
+        raw = json.loads(RUN_JOURNAL_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    return _validate_run_journal(raw)
+
+
+def start_run_journal(run_id: str, files: list[str]) -> None:
+    """Write the journal for a starting run, replacing any previous one.
+
+    Each input is recorded with its current size/mtime so a later resume can
+    tell which files changed on disk in the meantime. A file that cannot be
+    stat'ed is recorded with null metadata (and will count as changed if it
+    appears later).
+    """
+    entries = []
+    for raw_path in files:
+        path = str(raw_path)
+        try:
+            stat = os.stat(path)
+            size, mtime = stat.st_size, stat.st_mtime
+        except OSError:
+            size = mtime = None
+        entries.append({"path": path, "size": size, "mtime": mtime})
+    journal = {
+        "version": _JOURNAL_VERSION,
+        "run_id": run_id,
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "status": "running",
+        "total": len(entries),
+        "processed": 0,
+        "files": entries,
+    }
+    try:
+        with _run_journal_lock:
+            _atomic_write_json(RUN_JOURNAL_FILE, journal)
+    except Exception:
+        logging.getLogger(__name__).warning("run journal write failed", exc_info=True)
+
+
+def update_run_journal(processed: int | None = None, status: str | None = None) -> None:
+    """Advance the journal after one asset (or mark a status). Best-effort."""
+    try:
+        with _run_journal_lock:
+            journal = _read_run_journal_unlocked()
+            if journal is None:
+                return
+            if processed is not None:
+                journal["processed"] = max(0, min(int(processed), journal["total"]))
+            if status is not None:
+                journal["status"] = status
+            _atomic_write_json(RUN_JOURNAL_FILE, journal)
+    except Exception:
+        logging.getLogger(__name__).warning("run journal update failed", exc_info=True)
+
+
+def read_run_journal() -> dict | None:
+    """The current journal, or None when absent/corrupt."""
+    with _run_journal_lock:
+        return _read_run_journal_unlocked()
+
+
+def clear_run_journal() -> None:
+    """Remove the journal (a terminal run has nothing left to resume)."""
+    try:
+        with _run_journal_lock:
+            RUN_JOURNAL_FILE.unlink(missing_ok=True)
+    except Exception:
+        logging.getLogger(__name__).warning("run journal clear failed", exc_info=True)
 
 
 def sanitize_config(cfg: dict) -> dict:

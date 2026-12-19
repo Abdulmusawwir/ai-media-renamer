@@ -6,7 +6,12 @@ names so callers and tests keep working unchanged.
 
 from __future__ import annotations
 
+import base64
+import colorsys
 import datetime
+import io
+import math
+import re
 from collections.abc import Collection
 from typing import Any
 
@@ -64,6 +69,51 @@ def sanitize_name(raw_name: str) -> str:
     if len(safe.split('_')) < 3:
         safe = f"{safe}_media_asset"
     return safe
+
+
+# Words that describe the medium rather than the subject: a tag made only of
+# these adds nothing a search would use.
+GENERIC_TAG_WORDS = frozenset({"abstract", "background", "video", "clip", "image"})
+MAX_TAGS = 8
+
+
+def _tag_words(text: str) -> list[str]:
+    """Lowercase alphanumeric words of a tag (underscores/spaces separate)."""
+    return [word for word in re.split(r"[^a-z0-9]+", str(text).lower()) if word]
+
+
+def normalize_tags(tags: Any, category: str = "", limit: int = MAX_TAGS) -> list[str]:
+    """Clean an AI tag list: lowercase, de-duplicated, capped, no noise words.
+
+    The prompt *asks* for this shape, but a model still returns "Particles",
+    repeats a word, or tags the category/medium, so the same rules are enforced
+    here. A tag is dropped when any of its words is a chosen-category word or a
+    generic filler word. First occurrence wins and order is preserved.
+
+    Args:
+        tags: Raw tag values from the AI reply (a single string counts as one tag).
+        category: The chosen category; its words are never valid tags.
+        limit: Maximum number of tags kept.
+    """
+    if isinstance(tags, str):
+        tags = [tags]
+    category_words = set(_tag_words(category))
+    kept: list[str] = []
+    seen: set[str] = set()
+    for raw in tags or []:
+        if raw is None:
+            continue
+        tag = str(raw).strip().lower()
+        if not tag or tag in seen:
+            continue
+        words = set(_tag_words(tag))
+        if words & category_words or words & GENERIC_TAG_WORDS:
+            continue
+        seen.add(tag)
+        kept.append(tag)
+        if len(kept) >= limit:
+            break
+    return kept
 
 
 def apply_case_style(name: str, style: str) -> str:
@@ -153,3 +203,202 @@ def apply_naming_template(template_string: str, asset_data: dict[str, Any]) -> s
         return fallback
 
     return result
+
+
+# ---------------------------------------------------------------------------
+# Preview colour / detail checks
+#
+# The vision model cannot always be trusted on colour (a pink heart renamed
+# "red", a cyan glow "blue"). These helpers read the preview pixels instead:
+# cheap, pure, no AI call, so the analysis route can flag a likely mistake for
+# human review without blocking the run.
+# ---------------------------------------------------------------------------
+
+# Small vocabulary the detector can return. "black" is deliberately absent:
+# an overlay that is mostly black has no visible colour and returns None.
+COLOUR_VOCABULARY = (
+    "red",
+    "pink",
+    "magenta",
+    "orange",
+    "yellow",
+    "green",
+    "teal",
+    "cyan",
+    "blue",
+    "violet",
+    "purple",
+    "white",
+    "grey",
+)
+
+# A pixel dimmer than this on every channel is treated as background: video
+# overlays and glows sit on black, and counting that black would let a mostly
+# empty frame claim a colour.
+_VISIBLE_CHANNEL_MIN = 40
+# ... and if barely anything is visible, claim nothing at all.
+_MIN_VISIBLE_PIXELS = 16
+_MIN_VISIBLE_FRACTION = 0.02
+
+# Luminance variance under which a frame counts as flat/empty (no detail).
+_FLAT_VARIANCE_THRESHOLD = 20.0
+
+# Pairs a human would call a real mistake in either direction. Anything else
+# (green vs blue, red vs orange) is too subjective to flag.
+_CONFUSABLE_COLOUR_PAIRS = (
+    frozenset({"pink", "red"}),
+    frozenset({"cyan", "blue"}),
+    frozenset({"magenta", "purple"}),
+    frozenset({"orange", "yellow"}),
+)
+# Neutral words never produce a review reason, whatever the frame shows.
+_NEUTRAL_COLOUR_WORDS = frozenset({"black", "white", "grey"})
+
+
+def _preview_pixels(preview_b64: str) -> list[tuple[int, int, int]] | None:
+    """Decode a base64 JPEG/PNG preview into a small RGB pixel list.
+
+    Returns None for an empty payload, a data: URI with no data, undecodable
+    bytes, or a text preview (documents/audio), so callers can treat "no
+    picture" and "could not read it" the same way.
+    """
+    if not preview_b64:
+        return None
+    payload = str(preview_b64).strip()
+    if payload.startswith("data:"):
+        _, _, payload = payload.partition(",")
+    try:
+        raw = base64.b64decode(payload, validate=False)
+    except (ValueError, TypeError):
+        return None
+    try:
+        from PIL import Image  # lazy: only visual assets ever need it
+
+        with Image.open(io.BytesIO(raw)) as image:
+            small = image.convert("RGB")
+            small.thumbnail((64, 64))
+            # tobytes() avoids the deprecated Image.getdata() API.
+            packed = small.tobytes()
+            return [
+                (packed[i], packed[i + 1], packed[i + 2])
+                for i in range(0, len(packed), 3)
+            ]
+    except Exception:
+        return None
+
+
+def _classify_colour(hue: float, saturation: float, value: float) -> str:
+    """Map a mean HSV colour to one name from COLOUR_VOCABULARY."""
+    if saturation < 0.12:
+        return "white" if value >= 0.7 else "grey"
+    if hue < 15 or hue >= 345:
+        # Light, washed-out red reads as pink to a human.
+        return "pink" if value >= 0.75 and saturation <= 0.55 else "red"
+    if hue < 40:
+        return "orange"
+    if hue < 70:
+        return "yellow"
+    if hue < 160:
+        return "green"
+    if hue < 185:
+        # Teal and cyan share a hue; a bright pixel is cyan, a muted one teal.
+        return "cyan" if value >= 0.75 else "teal"
+    if hue < 205:
+        return "cyan"
+    if hue < 245:
+        return "blue"
+    if hue < 265:
+        return "violet"
+    if hue < 290:
+        return "purple"
+    if hue < 325:
+        # Magenta and purple share a hue; brightness is what separates them.
+        return "purple" if value < 0.75 else "magenta"
+    return "pink"
+
+
+def detect_dominant_colour(preview_b64: str) -> str | None:
+    """Return the dominant colour name of a preview, or None when nothing is visible.
+
+    Near-black pixels are ignored (overlays are mostly black), the remaining
+    pixels' hues are averaged circularly with colorsys, and the result is
+    mapped to COLOUR_VOCABULARY. A black frame therefore never claims "black".
+    """
+    pixels = _preview_pixels(preview_b64)
+    if not pixels:
+        return None
+    sin_sum = cos_sum = weight_sum = 0.0
+    sat_sum = val_sum = 0.0
+    visible = 0
+    for r, g, b in pixels:
+        if max(r, g, b) < _VISIBLE_CHANNEL_MIN:
+            continue
+        hue, saturation, value = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+        weight = saturation * value
+        angle = hue * 2.0 * math.pi
+        sin_sum += math.sin(angle) * weight
+        cos_sum += math.cos(angle) * weight
+        weight_sum += weight
+        sat_sum += saturation
+        val_sum += value
+        visible += 1
+    if visible < _MIN_VISIBLE_PIXELS or visible / len(pixels) < _MIN_VISIBLE_FRACTION:
+        return None
+    mean_sat = sat_sum / visible
+    mean_val = val_sum / visible
+    if weight_sum <= 0.0:
+        hue_deg = 0.0
+    else:
+        hue_deg = math.degrees(math.atan2(sin_sum, cos_sum)) % 360.0
+    return _classify_colour(hue_deg, mean_sat, mean_val)
+
+
+def _colour_words_in(text: str) -> set[str]:
+    """Colour names mentioned in free text (filename/tags), gray normalised."""
+    words = set(re.findall(r"[a-z]+", str(text).lower()))
+    found = {w for w in words if w in COLOUR_VOCABULARY}
+    if "gray" in words:
+        found.add("grey")
+    return found
+
+
+def colour_conflict(name_text: str, detected: str | None) -> str | None:
+    """Flag a confident colour mismatch between generated text and the frame.
+
+    Only the pairs in _CONFUSABLE_COLOUR_PAIRS are reported, both directions,
+    and never for black/white/grey or when detection returned None. Returns a
+    human-readable reason, or None when the name agrees (or is not specific).
+    """
+    if not detected or detected in _NEUTRAL_COLOUR_WORDS:
+        return None
+    named = _colour_words_in(name_text)
+    if not named or detected in named:
+        return None
+    for word in sorted(named):
+        if word in _NEUTRAL_COLOUR_WORDS:
+            continue
+        if frozenset({word, detected}) in _CONFUSABLE_COLOUR_PAIRS:
+            return f"colour: name says {word}, frame looks {detected}"
+    return None
+
+
+def preview_is_flat(preview_b64: str, threshold: float = _FLAT_VARIANCE_THRESHOLD) -> bool:
+    """True when a preview has almost no luminance detail (blank/flat frame).
+
+    A cheap variance check over the decoded preview - the video/asset is never
+    re-read. Undecodable or empty previews return False: "cannot tell" must
+    not turn into a review flag.
+    """
+    pixels = _preview_pixels(preview_b64)
+    if not pixels:
+        return False
+    total = len(pixels)
+    lum_sum = 0.0
+    lum_sq_sum = 0.0
+    for r, g, b in pixels:
+        luminance = 0.299 * r + 0.587 * g + 0.114 * b
+        lum_sum += luminance
+        lum_sq_sum += luminance * luminance
+    mean = lum_sum / total
+    variance = max(0.0, lum_sq_sum / total - mean * mean)
+    return variance < threshold

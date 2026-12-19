@@ -1,6 +1,91 @@
 {
   "components": {
     "schemas": {
+      "ActiveLocalModel": {
+        "description": "The model the llama.cpp runtime is configured to load.",
+        "properties": {
+          "alias": {
+            "default": "",
+            "title": "Alias",
+            "type": "string"
+          },
+          "mmproj": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mmproj"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "vision": {
+            "default": false,
+            "title": "Vision",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "path"
+        ],
+        "title": "ActiveLocalModel",
+        "type": "object"
+      },
+      "AnalysisResumeSummary": {
+        "description": "GET /api/analysis/resume - what is left of an interrupted analysis run.\n\n``remaining`` is the unprocessed tail of the journal's input list (the\nclient seeds its queue with exactly these paths); ``changed`` lists files\nwhose size/mtime no longer match what the journal recorded.",
+        "properties": {
+          "changed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Changed",
+            "type": "array"
+          },
+          "processed": {
+            "title": "Processed",
+            "type": "integer"
+          },
+          "remaining": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Remaining",
+            "type": "array"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "run_id",
+          "started_at",
+          "total",
+          "processed",
+          "remaining",
+          "changed"
+        ],
+        "title": "AnalysisResumeSummary",
+        "type": "object"
+      },
       "AnalyzeRequest": {
         "description": "Payload to start an analysis run (POST or WS init message).",
         "properties": {
@@ -530,6 +615,17 @@
       "EnvironmentResponse": {
         "description": "Tool/service availability snapshot (one key per ``check_environment``).\n\nFields are required (no defaults) on purpose: the route always sends them,\nand defaults would make every property optional in the generated TS types.",
         "properties": {
+          "active_vision": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Vision"
+          },
           "errors": {
             "items": {
               "type": "string"
@@ -577,12 +673,32 @@
           "exiftool",
           "llamacpp_running",
           "model_available",
+          "active_vision",
           "text_model_available",
           "vision_models",
           "text_models",
           "errors"
         ],
         "title": "EnvironmentResponse",
+        "type": "object"
+      },
+      "GpuInfo": {
+        "description": "One detected GPU.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "vram_mb": {
+            "title": "Vram Mb",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "vram_mb"
+        ],
+        "title": "GpuInfo",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -596,6 +712,456 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HardwareInfo": {
+        "description": "Detected GPU VRAM and system RAM, for the fit estimate.",
+        "properties": {
+          "gpus": {
+            "items": {
+              "$ref": "#/components/schemas/GpuInfo"
+            },
+            "title": "Gpus",
+            "type": "array"
+          },
+          "ram_mb": {
+            "default": 0,
+            "title": "Ram Mb",
+            "type": "integer"
+          },
+          "vram_total_mb": {
+            "default": 0,
+            "title": "Vram Total Mb",
+            "type": "integer"
+          }
+        },
+        "title": "HardwareInfo",
+        "type": "object"
+      },
+      "InstalledModelEntry": {
+        "description": "One GGUF discovered on disk.",
+        "properties": {
+          "active": {
+            "default": false,
+            "title": "Active",
+            "type": "boolean"
+          },
+          "fit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelFit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelMetadata"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mmproj": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mmproj"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "vision": {
+            "title": "Vision",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "size_bytes",
+          "vision"
+        ],
+        "title": "InstalledModelEntry",
+        "type": "object"
+      },
+      "InstalledModelsResponse": {
+        "description": "GET /api/models/installed - discovered GGUFs, launcher profiles and hardware.",
+        "properties": {
+          "active": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActiveLocalModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hardware": {
+            "$ref": "#/components/schemas/HardwareInfo"
+          },
+          "llamacpp": {
+            "$ref": "#/components/schemas/LlamaCppBinary"
+          },
+          "model_dir": {
+            "title": "Model Dir",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/InstalledModelEntry"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "profiles": {
+            "items": {
+              "$ref": "#/components/schemas/LauncherProfile"
+            },
+            "title": "Profiles",
+            "type": "array"
+          },
+          "server": {
+            "$ref": "#/components/schemas/LocalModelServer"
+          }
+        },
+        "required": [
+          "model_dir",
+          "models",
+          "server",
+          "llamacpp",
+          "hardware"
+        ],
+        "title": "InstalledModelsResponse",
+        "type": "object"
+      },
+      "LauncherProfile": {
+        "description": "A ``llama-server`` command line recovered from a launcher script.",
+        "properties": {
+          "alias": {
+            "default": "",
+            "title": "Alias",
+            "type": "string"
+          },
+          "available": {
+            "default": true,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "ctx": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ctx"
+          },
+          "extra_args": {
+            "default": "",
+            "title": "Extra Args",
+            "type": "string"
+          },
+          "fit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelFit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelMetadata"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mmproj_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mmproj Path"
+          },
+          "model_path": {
+            "title": "Model Path",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "server_exe": {
+            "default": "",
+            "title": "Server Exe",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "source_name": {
+            "default": "",
+            "title": "Source Name",
+            "type": "string"
+          },
+          "vision": {
+            "default": false,
+            "title": "Vision",
+            "type": "boolean"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "source",
+          "model_path"
+        ],
+        "title": "LauncherProfile",
+        "type": "object"
+      },
+      "LlamaCppBinary": {
+        "description": "A ``llama-server`` binary found on this machine.",
+        "properties": {
+          "found": {
+            "title": "Found",
+            "type": "boolean"
+          },
+          "path": {
+            "default": "",
+            "title": "Path",
+            "type": "string"
+          },
+          "source": {
+            "default": "",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "found"
+        ],
+        "title": "LlamaCppBinary",
+        "type": "object"
+      },
+      "LocalModelServer": {
+        "description": "Whether llama-server answers, and whether this app owns the process.",
+        "properties": {
+          "base_url": {
+            "title": "Base Url",
+            "type": "string"
+          },
+          "local": {
+            "default": true,
+            "title": "Local",
+            "type": "boolean"
+          },
+          "owned": {
+            "title": "Owned",
+            "type": "boolean"
+          },
+          "running": {
+            "title": "Running",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "running",
+          "owned",
+          "base_url"
+        ],
+        "title": "LocalModelServer",
+        "type": "object"
+      },
+      "ModelActivateRequest": {
+        "description": "POST /api/models/activate - use a GGUF or a launcher profile.",
+        "properties": {
+          "alias": {
+            "default": "",
+            "title": "Alias",
+            "type": "string"
+          },
+          "ctx": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ctx"
+          },
+          "extra_args": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extra Args"
+          },
+          "gguf_path": {
+            "default": "",
+            "title": "Gguf Path",
+            "type": "string"
+          },
+          "mmproj_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mmproj Path"
+          },
+          "profile_id": {
+            "default": "",
+            "title": "Profile Id",
+            "type": "string"
+          },
+          "server_exe": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Server Exe"
+          },
+          "vision": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vision"
+          }
+        },
+        "title": "ModelActivateRequest",
+        "type": "object"
+      },
+      "ModelActivateStatus": {
+        "description": "Activation progress: POST starts it, GET /activate-status polls it.",
+        "properties": {
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "log_tail": {
+            "default": "",
+            "title": "Log Tail",
+            "type": "string"
+          },
+          "message": {
+            "default": "",
+            "title": "Message",
+            "type": "string"
+          },
+          "model": {
+            "default": "",
+            "title": "Model",
+            "type": "string"
+          },
+          "restarted": {
+            "default": false,
+            "title": "Restarted",
+            "type": "boolean"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "vision": {
+            "default": false,
+            "title": "Vision",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "ModelActivateStatus",
         "type": "object"
       },
       "ModelCatalogEntry": {
@@ -658,6 +1224,138 @@
           "error"
         ],
         "title": "ModelDownloadStatus",
+        "type": "object"
+      },
+      "ModelFit": {
+        "description": "Pre-load estimate of whether a model suits this machine.",
+        "properties": {
+          "kv_mb": {
+            "default": 0,
+            "title": "Kv Mb",
+            "type": "number"
+          },
+          "level": {
+            "title": "Level",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "mmproj_mb": {
+            "default": 0,
+            "title": "Mmproj Mb",
+            "type": "number"
+          },
+          "model_mb": {
+            "default": 0,
+            "title": "Model Mb",
+            "type": "number"
+          },
+          "ram_mb": {
+            "default": 0,
+            "title": "Ram Mb",
+            "type": "integer"
+          },
+          "required_mb": {
+            "default": 0,
+            "title": "Required Mb",
+            "type": "number"
+          },
+          "speed": {
+            "default": "",
+            "title": "Speed",
+            "type": "string"
+          },
+          "vram_mb": {
+            "default": 0,
+            "title": "Vram Mb",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "level",
+          "message"
+        ],
+        "title": "ModelFit",
+        "type": "object"
+      },
+      "ModelMetadata": {
+        "description": "GGUF header facts shown on a model row (architecture, experts, context).",
+        "properties": {
+          "architecture": {
+            "default": "",
+            "title": "Architecture",
+            "type": "string"
+          },
+          "context_length": {
+            "default": 0,
+            "title": "Context Length",
+            "type": "integer"
+          },
+          "expert_count": {
+            "default": 0,
+            "title": "Expert Count",
+            "type": "integer"
+          },
+          "expert_used_count": {
+            "default": 0,
+            "title": "Expert Used Count",
+            "type": "integer"
+          }
+        },
+        "title": "ModelMetadata",
+        "type": "object"
+      },
+      "ModelTestResponse": {
+        "description": "POST /api/models/test - one tiny prompt against the running model.",
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "json_valid": {
+            "default": false,
+            "title": "Json Valid",
+            "type": "boolean"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency Ms"
+          },
+          "model": {
+            "default": "",
+            "title": "Model",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "reply": {
+            "default": "",
+            "title": "Reply",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "ModelTestResponse",
         "type": "object"
       },
       "ModelsDownloadRequest": {
@@ -984,6 +1682,51 @@
         "title": "SetupInstalled",
         "type": "object"
       },
+      "SetupLocalModel": {
+        "description": "A model already on this machine, usable without downloading anything.",
+        "properties": {
+          "ctx": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ctx"
+          },
+          "folder": {
+            "default": "",
+            "title": "Folder",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "vision": {
+            "title": "Vision",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "vision",
+          "source"
+        ],
+        "title": "SetupLocalModel",
+        "type": "object"
+      },
       "SetupPlanResponse": {
         "description": "GET /api/setup/plan - use cases, needs, recommendations, disk space.",
         "properties": {
@@ -1000,6 +1743,13 @@
           },
           "installed": {
             "$ref": "#/components/schemas/SetupInstalled"
+          },
+          "local_models": {
+            "items": {
+              "$ref": "#/components/schemas/SetupLocalModel"
+            },
+            "title": "Local Models",
+            "type": "array"
           },
           "needs": {
             "items": {
@@ -1042,6 +1792,11 @@
             },
             "title": "Profile",
             "type": "array"
+          },
+          "skip_models": {
+            "default": false,
+            "title": "Skip Models",
+            "type": "boolean"
           }
         },
         "title": "SetupStartRequest",
@@ -1250,10 +2005,64 @@
   },
   "info": {
     "title": "AI Media Renamer API",
-    "version": "2.2.6"
+    "version": "2.2.7"
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/analysis/resume": {
+      "get": {
+        "description": "The interrupted run's remaining queue, or null when there is none.\n\nThe whole remaining list is returned inline: the client has to seed its\nqueue with exactly those paths to resume, so paging would only make it\nreassemble the same list. Paths are the bulk of a 100k-file answer (~10 MB\nof JSON); that is still cheaper than re-deriving the list client-side, and\nit is a one-off local read, not a polled endpoint.",
+        "operationId": "get_analysis_resume_api_analysis_resume_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/AnalysisResumeSummary"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Analysis Resume Api Analysis Resume Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Analysis Resume",
+        "tags": [
+          "analysis"
+        ]
+      }
+    },
+    "/api/analysis/resume/discard": {
+      "post": {
+        "description": "Drop the interrupted run's journal (the staging draft is untouched).",
+        "operationId": "discard_analysis_resume_api_analysis_resume_discard_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Discard Analysis Resume Api Analysis Resume Discard Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Discard Analysis Resume",
+        "tags": [
+          "analysis"
+        ]
+      }
+    },
     "/api/analyze": {
       "post": {
         "description": "Kick off analysis in a background thread and accept the job.\n\nThe WebSocket ``/api/analyze/stream`` is the primary way to observe\nprogress; this endpoint exists for fire-and-forget callers.",
@@ -1825,6 +2634,70 @@
         ]
       }
     },
+    "/api/models/activate": {
+      "post": {
+        "description": "Start loading a model in the background; poll ``/models/activate-status``.\n\nRefuses while an analysis, commit or model download is in flight (409). The\nwhole ``model`` config is restored when the new model cannot start, so one\nbad file cannot brick a working setup. Loading a large model takes minutes,\nhence the background job rather than a long-lived request.",
+        "operationId": "activate_model_api_models_activate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelActivateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelActivateStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Activate Model",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/api/models/activate-status": {
+      "get": {
+        "description": "Return the current activation job state (``idle``/``running``/``done``/``error``).",
+        "operationId": "activate_status_api_models_activate_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelActivateStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Activate Status",
+        "tags": [
+          "models"
+        ]
+      }
+    },
     "/api/models/download": {
       "post": {
         "description": "Trigger a background GGUF model download via ``engine.download_llamacpp_model``.\n\nAccepts ``{model: <name>}`` and starts the download in a daemon thread,\nreturning immediately with ``accepted``. Poll ``GET /api/models/{name}/download-status``\nfor progress.",
@@ -1864,6 +2737,50 @@
           }
         },
         "summary": "Download Model",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/api/models/installed": {
+      "get": {
+        "description": "List GGUFs and launcher profiles on disk, plus hardware and server state.",
+        "operationId": "installed_models_api_models_installed_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstalledModelsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Installed Models",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/api/models/test": {
+      "post": {
+        "description": "Send one tiny JSON prompt to the running model and report the result.",
+        "operationId": "test_model_api_models_test_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelTestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Test Model",
         "tags": [
           "models"
         ]
@@ -2159,7 +3076,7 @@
     },
     "/api/setup/plan": {
       "get": {
-        "description": "Use cases, their needs and the recommended GGUF for each kind.",
+        "description": "Use cases, their needs, the recommended GGUF and any local models.",
         "operationId": "setup_plan_api_setup_plan_get",
         "responses": {
           "200": {

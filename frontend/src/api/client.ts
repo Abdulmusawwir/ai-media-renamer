@@ -41,6 +41,23 @@ interface RequestOptions {
   _retried?: boolean;
 }
 
+/**
+ * Request failure that keeps the parsed response body. Model activation
+ * returns `log_tail` alongside the error message, so the UI can show the
+ * server log without a second request.
+ */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly payload: unknown;
+
+  constructor(message: string, status: number, payload: unknown) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.payload = payload;
+  }
+}
+
 async function request<T = any>(
   method: string,
   path: string,
@@ -81,8 +98,10 @@ async function request<T = any>(
       }
     }
     let detail = `${res.status} ${res.statusText}`;
+    let payload: unknown = null;
     try {
       const err = await res.json();
+      payload = err;
       if (Array.isArray(err.detail)) {
         // FastAPI validation shape: [{type, loc, msg, input}]
         detail = err.detail
@@ -98,7 +117,7 @@ async function request<T = any>(
     } catch {
       /* keep default detail */
     }
-    throw new Error(`API ${method} ${path} failed: ${detail}`);
+    throw new ApiError(`API ${method} ${path} failed: ${detail}`, res.status, payload);
   }
   // Some endpoints (CSV export) return text; callers handle parsing.
   const contentType = res.headers.get("content-type") || "";
@@ -132,6 +151,8 @@ export interface StagedAsset {
   commit_status?: string;
   committed_path?: string;
   commit_error?: string;
+  /** Deterministic analysis warnings (colour mismatch, flat frame, ...). */
+  review_reasons?: string[];
   // Client-only UI flag for bulk selection in the staging table.
   selected?: boolean;
 }
@@ -226,6 +247,17 @@ export function getStaging(includeThumbs = false): Promise<StagingList> {
 // PUT /api/staging expects the full list (array) as the body.
 export function putStaging(rows: StagedAsset[]): Promise<StagingSaveResponse> {
   return request<StagingSaveResponse>("PUT", "/api/staging", rows);
+}
+
+/** What is left of an interrupted analysis run (null when there is none). */
+export type AnalysisResumeSummary = components["schemas"]["AnalysisResumeSummary"];
+
+export function getAnalysisResume(): Promise<AnalysisResumeSummary | null> {
+  return request<AnalysisResumeSummary | null>("GET", "/api/analysis/resume");
+}
+
+export function discardAnalysisResume(): Promise<{ discarded: boolean }> {
+  return request<{ discarded: boolean }>("POST", "/api/analysis/resume/discard");
 }
 
 export function bulkUpdateStaging(payload: {
@@ -336,6 +368,167 @@ export function getModelDownloadStatus(name: string): Promise<ModelDownloadStatu
   );
 }
 
+// ---------------------------------------------------------------------------
+// Local (bring-your-own) llama.cpp models
+// ---------------------------------------------------------------------------
+
+/** How well a GGUF is expected to fit on this machine. */
+export type ModelFitLevel = "gpu" | "mixed" | "cpu" | "too_large" | "unknown";
+
+/** Pre-load hardware estimate for one GGUF (VRAM/RAM split, context cost). */
+export interface ModelFit {
+  level: ModelFitLevel;
+  message: string;
+  /** Rough per-asset time, e.g. "~90 s per asset"; empty when unknown. */
+  speed?: string;
+  model_mb: number;
+  mmproj_mb: number;
+  kv_mb: number;
+  required_mb: number;
+  vram_mb: number;
+  ram_mb: number;
+}
+
+/** GGUF header facts shown on a model row. */
+export interface ModelMetadata {
+  architecture: string;
+  expert_count: number;
+  expert_used_count: number;
+  context_length: number;
+}
+
+/** One GGUF discovered in the local model directory. */
+export interface InstalledModel {
+  name: string;
+  path: string;
+  size_bytes: number;
+  vision: boolean;
+  mmproj: string | null;
+  active: boolean;
+  fit: ModelFit | null;
+  metadata?: ModelMetadata | null;
+}
+
+/** A llama-server command line recovered from a launcher script on disk. */
+export interface LauncherProfile {
+  id: string;
+  name: string;
+  alias: string;
+  source: string;
+  source_name: string;
+  model_path: string;
+  mmproj_path: string | null;
+  ctx: number | null;
+  extra_args: string;
+  server_exe: string;
+  vision: boolean;
+  available: boolean;
+  warnings: string[];
+  fit: ModelFit | null;
+  metadata?: ModelMetadata | null;
+}
+
+/** The model llama-server is currently configured with. */
+export interface ActiveLocalModel {
+  name: string;
+  path: string;
+  mmproj: string | null;
+  vision: boolean;
+  alias: string;
+}
+
+export interface LocalModelServer {
+  running: boolean;
+  /** True when this backend started the server (as opposed to an external one). */
+  owned: boolean;
+  base_url: string;
+  /** False when base_url points at another machine (hardware hints unknown). */
+  local?: boolean;
+}
+
+export interface GpuInfo {
+  name: string;
+  vram_mb: number;
+}
+
+export interface HardwareInfo {
+  gpus: GpuInfo[];
+  vram_total_mb: number;
+  ram_mb: number;
+}
+
+/** A llama-server binary found on this machine (or not). */
+export interface LlamaCppBinary {
+  found: boolean;
+  path: string;
+  source: string;
+}
+
+export interface InstalledModelsResponse {
+  model_dir: string;
+  models: InstalledModel[];
+  profiles: LauncherProfile[];
+  active: ActiveLocalModel | null;
+  server: LocalModelServer;
+  llamacpp: LlamaCppBinary;
+  hardware: HardwareInfo;
+}
+
+/**
+ * POST /api/models/activate: send a launcher profile id OR a GGUF path.
+ * The server resolves a profile's model, mmproj, ctx, extra args and alias.
+ */
+export interface ActivateModelPayload {
+  profile_id?: string;
+  gguf_path?: string;
+  mmproj_path?: string | null;
+  alias?: string;
+  ctx?: number | null;
+  extra_args?: string | null;
+  server_exe?: string | null;
+  vision?: boolean | null;
+}
+
+export type ActivateState = "idle" | "running" | "done" | "error";
+
+/** Background activation job snapshot: POST returns it, GET polls it. */
+export interface ActivateModelStatus {
+  state: ActivateState;
+  message: string;
+  model: string;
+  vision: boolean;
+  restarted: boolean;
+  log_tail: string;
+  started_at: number | null;
+  finished_at: number | null;
+  duration_ms: number | null;
+}
+
+export interface TestModelResponse {
+  ok: boolean;
+  model: string;
+  json_valid: boolean;
+  latency_ms: number | null;
+  reply: string;
+  error: string | null;
+}
+
+export function getInstalledModels(): Promise<InstalledModelsResponse> {
+  return request<InstalledModelsResponse>("GET", "/api/models/installed");
+}
+
+export function activateModel(payload: ActivateModelPayload): Promise<ActivateModelStatus> {
+  return request<ActivateModelStatus>("POST", "/api/models/activate", payload);
+}
+
+export function getActivateStatus(): Promise<ActivateModelStatus> {
+  return request<ActivateModelStatus>("GET", "/api/models/activate-status");
+}
+
+export function testModel(): Promise<TestModelResponse> {
+  return request<TestModelResponse>("POST", "/api/models/test");
+}
+
 export type SetupPlan = components["schemas"]["SetupPlanResponse"];
 
 export interface SetupEvent {
@@ -361,8 +554,8 @@ export function getSetupPlan(): Promise<SetupPlan> {
   return request<SetupPlan>("GET", "/api/setup/plan");
 }
 
-export function startSetup(profile: string[]): Promise<Json> {
-  return request<Json>("POST", "/api/setup/start", { profile });
+export function startSetup(profile: string[], skipModels = false): Promise<Json> {
+  return request<Json>("POST", "/api/setup/start", { profile, skip_models: skipModels });
 }
 
 export function getSetupStatus(): Promise<SetupStatus> {

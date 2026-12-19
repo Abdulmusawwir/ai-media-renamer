@@ -3,6 +3,7 @@ from unittest.mock import MagicMock, patch
 import openai
 import pytest
 
+import engine
 from engine import (
     TEXT_MODEL_NAME,
     AIProvider,
@@ -50,38 +51,38 @@ class TestProviderRegistry:
 
 class TestParseAndValidate:
     def test_valid_json(self):
-        prov = LlamaCppProvider()
+        prov = LlamaCppProvider(gguf_path="model.gguf")
         raw = '{"new_filename": "test_file", "topic": "test"}'
         result = prov._parse_and_validate(raw)
         assert result["ok"] is True
         assert result["data"]["new_filename"] == "test_file"
 
     def test_invalid_json(self):
-        prov = LlamaCppProvider()
+        prov = LlamaCppProvider(gguf_path="model.gguf")
         result = prov._parse_and_validate("not json")
         assert result["ok"] is False
         assert result["error"] == "json_parse_error"
 
     def test_missing_new_filename(self):
-        prov = LlamaCppProvider()
+        prov = LlamaCppProvider(gguf_path="model.gguf")
         result = prov._parse_and_validate('{"topic": "test"}')
         assert result["ok"] is False
         assert result["error"] == "missing_keys"
 
     def test_empty_string(self):
-        prov = LlamaCppProvider()
+        prov = LlamaCppProvider(gguf_path="model.gguf")
         result = prov._parse_and_validate("")
         assert result["ok"] is False
         assert result["error"] == "empty_response"
 
     def test_json_with_code_block(self):
-        prov = LlamaCppProvider()
+        prov = LlamaCppProvider(gguf_path="model.gguf")
         raw = '```json\n{"new_filename": "test", "topic": "x"}\n```'
         result = prov._parse_and_validate(raw)
         assert result["ok"] is True
 
     def test_json_with_plain_block(self):
-        prov = LlamaCppProvider()
+        prov = LlamaCppProvider(gguf_path="model.gguf")
         raw = '```\n{"new_filename": "test", "topic": "x"}\n```'
         result = prov._parse_and_validate(raw)
         assert result["ok"] is True
@@ -93,7 +94,7 @@ class TestParseAndValidate:
 
 class TestLlamaCppProvider:
     def setup_method(self):
-        self.prov = LlamaCppProvider()
+        self.prov = LlamaCppProvider(gguf_path="model.gguf")
 
     def test_inherits_from_openai(self):
         assert isinstance(self.prov, OpenAIProvider)
@@ -412,3 +413,240 @@ class TestFormatAiError:
             verbose=True,
         )
         assert "RAW DATA" in msg
+
+
+# ---------------------------------------------------------------------------
+# One-shot repair of malformed JSON answers
+# ---------------------------------------------------------------------------
+
+def _completion(content: str, finish_reason: str = "stop", reasoning: str = ""):
+    message = MagicMock()
+    message.content = content
+    message.reasoning_content = reasoning
+    choice = MagicMock()
+    choice.message = message
+    choice.finish_reason = finish_reason
+    response = MagicMock()
+    response.choices = [choice]
+    return response
+
+
+def _provider_with_client(monkeypatch, client, timeout=None):
+    prov = LlamaCppProvider(
+        base_url="http://127.0.0.1:8080/v1", gguf_path="model.gguf", timeout=timeout
+    )
+    monkeypatch.setattr(prov, "_make_client", lambda: client)
+    return prov
+
+
+class TestMalformedJsonRepair:
+    def test_invalid_then_valid_repairs_once(self, monkeypatch):
+        client = MagicMock()
+        client.chat.completions.create.side_effect = [
+            _completion("this is not json"),
+            _completion('{"new_filename": "fixed_name"}'),
+        ]
+        prov = _provider_with_client(monkeypatch, client)
+
+        result = prov.analyze("fake_base64")
+
+        assert result["ok"] is True
+        assert result["data"]["new_filename"] == "fixed_name"
+        assert client.chat.completions.create.call_count == 2
+        repair_messages = client.chat.completions.create.call_args_list[1].kwargs["messages"]
+        assert repair_messages[-2] == {"role": "assistant", "content": "this is not json"}
+        assert repair_messages[-1]["role"] == "user"
+        assert "JSON decode failed" in repair_messages[-1]["content"]
+        assert "ONLY the JSON object" in repair_messages[-1]["content"]
+        # The repair names the schema keys the model must return.
+        from engine_providers import AssetAnalysisResponse
+        for key in AssetAnalysisResponse.model_fields:
+            assert key in repair_messages[-1]["content"], key
+        # The original user message (with the image) is reused, not rebuilt.
+        image_parts = [
+            part for message in repair_messages if isinstance(message["content"], list)
+            for part in message["content"]
+            if isinstance(part, dict) and part.get("type") == "image_url"
+        ]
+        assert len(image_parts) == 1
+
+    def test_invalid_twice_returns_second_error(self, monkeypatch):
+        client = MagicMock()
+        client.chat.completions.create.side_effect = [
+            _completion("not json"),
+            _completion('{"topic": "no filename"}'),
+        ]
+        prov = _provider_with_client(monkeypatch, client)
+
+        result = prov.analyze("fake_base64")
+
+        assert result["ok"] is False
+        assert result["error"] == "missing_keys"
+        assert result["raw_response"] == '{"topic": "no filename"}'
+        assert client.chat.completions.create.call_count == 2
+
+    def test_api_error_is_not_repaired(self, monkeypatch):
+        client = MagicMock()
+        client.chat.completions.create.side_effect = Exception("connection reset")
+        prov = _provider_with_client(monkeypatch, client)
+
+        result = prov.analyze("fake_base64")
+
+        assert result["ok"] is False
+        assert result["error"] == "openai_api_error"
+        assert client.chat.completions.create.call_count == 1
+
+    def test_empty_reply_is_not_repaired(self, monkeypatch):
+        client = MagicMock()
+        client.chat.completions.create.side_effect = [_completion("")]
+        prov = _provider_with_client(monkeypatch, client)
+
+        result = prov.analyze("fake_base64")
+
+        assert result["ok"] is False
+        assert result["error"] == "openai_api_error"
+        assert client.chat.completions.create.call_count == 1
+
+
+# ---------------------------------------------------------------------------
+# Explicit, configurable request timeout
+# ---------------------------------------------------------------------------
+
+class TestRequestTimeout:
+    def test_configured_timeout_reaches_the_provider(self, monkeypatch):
+        monkeypatch.setattr(engine, "config", {
+            "model": {"llamacpp": {"request_timeout_s": 42}},
+        })
+        captured = {}
+        monkeypatch.setattr(
+            engine._engine_providers,
+            "get_provider",
+            lambda name, **kwargs: captured.update(kwargs),
+        )
+
+        engine.get_provider("llamacpp")
+
+        assert captured["request_timeout_s"] == 42
+
+    def test_configured_timeout_is_used(self):
+        with patch("engine.openai.OpenAI") as mock_openai:
+            OpenAIProvider(timeout=42)._make_client()
+        assert mock_openai.call_args.kwargs["timeout"] == 42
+
+    def test_default_timeout_when_key_is_absent(self):
+        with patch("engine.openai.OpenAI") as mock_openai:
+            OpenAIProvider()._make_client()
+        assert mock_openai.call_args.kwargs["timeout"] == 900
+
+    def test_timeout_error_is_readable(self, monkeypatch):
+        client = MagicMock()
+        client.chat.completions.create.side_effect = TimeoutError("Request timed out")
+        prov = _provider_with_client(monkeypatch, client, timeout=42)
+
+        result = prov.analyze("fake_base64")
+
+        assert result["ok"] is False
+        assert result["error"] == "openai_api_error"
+        assert "timed out" in result["detail"].lower()
+        assert "42" in result["detail"]
+        assert client.chat.completions.create.call_count == 1
+
+    def test_sdk_timeout_error_is_readable(self, monkeypatch):
+        client = MagicMock()
+        client.chat.completions.create.side_effect = openai.APITimeoutError(
+            request=MagicMock())
+        prov = _provider_with_client(monkeypatch, client, timeout=30)
+
+        result = prov.analyze("fake_base64")
+
+        assert result["error"] == "openai_api_error"
+        assert "30" in result["detail"]
+
+
+# ---------------------------------------------------------------------------
+# Multiple video frames in one message
+# ---------------------------------------------------------------------------
+
+class _BadImageRequestError(Exception):
+    """Stand-in for a 400/422 about the content or image parts."""
+
+    status_code = 400
+
+
+def _image_parts(call) -> list[dict]:
+    content = call.kwargs["messages"][0]["content"]
+    return [part for part in content if part.get("type") == "image_url"]
+
+
+class TestMultiImageAnalysis:
+    def test_two_frames_become_two_image_parts(self, monkeypatch):
+        client = MagicMock()
+        client.chat.completions.create.return_value = _completion('{"new_filename": "x"}')
+        prov = _provider_with_client(monkeypatch, client)
+
+        result = prov.analyze(["frame-a", "frame-b"], prompt_override="describe")
+
+        assert result["ok"] is True
+        parts = _image_parts(client.chat.completions.create.call_args)
+        assert [p["image_url"]["url"] for p in parts] == [
+            "data:image/jpeg;base64,frame-a",
+            "data:image/jpeg;base64,frame-b",
+        ]
+
+    def test_one_frame_list_builds_one_image_part(self, monkeypatch):
+        client = MagicMock()
+        client.chat.completions.create.return_value = _completion('{"new_filename": "x"}')
+        prov = _provider_with_client(monkeypatch, client)
+
+        prov.analyze(["frame-a"], prompt_override="describe")
+
+        assert len(_image_parts(client.chat.completions.create.call_args)) == 1
+
+    def test_plain_string_still_builds_one_image_part(self, monkeypatch):
+        client = MagicMock()
+        client.chat.completions.create.return_value = _completion('{"new_filename": "x"}')
+        prov = _provider_with_client(monkeypatch, client)
+
+        prov.analyze("frame-a", prompt_override="describe")
+
+        assert len(_image_parts(client.chat.completions.create.call_args)) == 1
+
+    def test_rejected_multi_image_falls_back_to_the_first_frame(self, monkeypatch):
+        client = MagicMock()
+        client.chat.completions.create.side_effect = [
+            _BadImageRequestError("invalid content: expected a single image part"),
+            _completion('{"new_filename": "x"}'),
+        ]
+        prov = _provider_with_client(monkeypatch, client)
+
+        result = prov.analyze(["frame-a", "frame-b"], prompt_override="describe")
+
+        assert result["ok"] is True
+        assert client.chat.completions.create.call_count == 2
+        parts = _image_parts(client.chat.completions.create.call_args_list[1])
+        assert len(parts) == 1
+        assert parts[0]["image_url"]["url"].endswith("frame-a")
+
+    def test_vision_refusal_is_not_retried_with_one_frame(self, monkeypatch):
+        client = MagicMock()
+        client.chat.completions.create.side_effect = _BadImageRequestError(
+            "image input is not supported without the mmproj projector"
+        )
+        prov = _provider_with_client(monkeypatch, client)
+
+        result = prov.analyze(["frame-a", "frame-b"], prompt_override="describe")
+
+        assert result["ok"] is False
+        assert result["error"] == "vision_not_supported"
+        assert client.chat.completions.create.call_count == 1
+
+    def test_text_only_model_refuses_before_any_request(self, monkeypatch):
+        client = MagicMock()
+        prov = _provider_with_client(monkeypatch, client)
+        prov._vision = False
+
+        result = prov.analyze(["frame-a", "frame-b"], prompt_override="describe")
+
+        assert result["error"] == "vision_not_supported"
+        assert client.chat.completions.create.call_count == 0
+

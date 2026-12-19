@@ -226,6 +226,7 @@ def test_plan_declined_setup_returns_zero(monkeypatch):
     class _FakeUseCaseDialog:
         def __init__(self, root):
             self.result = ["video"]
+            self.skip_models = False
 
     class _FakePlanDialog:
         def __init__(self, root, plan):
@@ -242,7 +243,8 @@ def test_plan_declined_setup_returns_zero(monkeypatch):
     monkeypatch.setattr(bootstrap, "_show_modal", lambda w, d: None)
     monkeypatch.setattr(bootstrap, "use_cases_needs", lambda profile: set())
     monkeypatch.setattr(bootstrap, "recommended_models", lambda profile: {})
-    monkeypatch.setattr(bootstrap, "_build_plan", lambda profile, needs, rec: [])
+    monkeypatch.setattr(bootstrap, "_build_plan",
+                        lambda profile, needs, rec, skip_models=False: [])
     monkeypatch.setattr(
         bootstrap,
         "save_setup_profile",
@@ -252,6 +254,44 @@ def test_plan_declined_setup_returns_zero(monkeypatch):
     assert bootstrap.main(["--setup", "--no-launch"]) == 0
     assert win.closed is True
     assert saved == [{"profile": ["video"], "onboarded": True}]
+
+
+def test_wizard_own_models_choice_reaches_setup(monkeypatch):
+    win = _FakeWin()
+
+    class _FakeUseCaseDialog:
+        def __init__(self, root):
+            self.result = ["photos"]
+            self.skip_models = True
+
+    class _FakePlanDialog:
+        def __init__(self, root, plan):
+            self.result = True
+
+    seen: dict = {}
+
+    def _fake_flow(profile, win, no_launch, no_update_check, force_setup,
+                   onboarded, skip_models=False):
+        seen.update(profile=profile, skip_models=skip_models)
+        return 0
+
+    monkeypatch.setattr(bootstrap, "SetupWindow", lambda: win)
+    monkeypatch.setattr(
+        bootstrap,
+        "load_setup_profile",
+        lambda: {"onboarded": False, "profile": []},
+    )
+    monkeypatch.setattr(bootstrap, "UseCaseDialog", _FakeUseCaseDialog)
+    monkeypatch.setattr(bootstrap, "PlanConfirmDialog", _FakePlanDialog)
+    monkeypatch.setattr(bootstrap, "_show_modal", lambda w, d: None)
+    monkeypatch.setattr(bootstrap, "use_cases_needs", lambda profile: set())
+    monkeypatch.setattr(bootstrap, "recommended_models", lambda profile: {})
+    monkeypatch.setattr(bootstrap, "_build_plan",
+                        lambda profile, needs, rec, skip_models=False: [])
+    monkeypatch.setattr(bootstrap, "run_setup_flow", _fake_flow)
+
+    assert bootstrap.main(["--setup", "--no-launch"]) == 0
+    assert seen == {"profile": ["photos"], "skip_models": True}
 
 
 def test_launch_app_does_not_import_pywebview(monkeypatch):

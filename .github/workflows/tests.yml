@@ -33,7 +33,8 @@ jobs:
         run: python -m pytest -q
 
       - name: Version consistency
-        run: python scripts/check_versions.py --tag v2.2.6
+        shell: pwsh
+        run: python scripts/check_versions.py --tag "v$(Get-Content VERSION)"
 
       - name: Documentation links and coverage
         run: python scripts/check_doc_links.py
@@ -79,6 +80,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+
+      # Supply-chain audit against the RustSec advisory database. The prebuilt
+      # binary from taiki-e/install-action avoids a multi-minute source build.
+      # Fails on vulnerabilities; unmaintained/yanked crates only warn.
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      - name: Rust security audit
+        working-directory: src-tauri
+        run: cargo audit
 
       - name: Rust format
         working-directory: src-tauri

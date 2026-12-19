@@ -4,6 +4,52 @@
  */
 
 export interface paths {
+    "/api/analysis/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Analysis Resume
+         * @description The interrupted run's remaining queue, or null when there is none.
+         *
+         *     The whole remaining list is returned inline: the client has to seed its
+         *     queue with exactly those paths to resume, so paging would only make it
+         *     reassemble the same list. Paths are the bulk of a 100k-file answer (~10 MB
+         *     of JSON); that is still cheaper than re-deriving the list client-side, and
+         *     it is a one-off local read, not a polled endpoint.
+         */
+        get: operations["get_analysis_resume_api_analysis_resume_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analysis/resume/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Discard Analysis Resume
+         * @description Drop the interrupted run's journal (the staging draft is untouched).
+         */
+        post: operations["discard_analysis_resume_api_analysis_resume_discard_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/analyze": {
         parameters: {
             query?: never;
@@ -357,6 +403,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/models/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Activate Model
+         * @description Start loading a model in the background; poll ``/models/activate-status``.
+         *
+         *     Refuses while an analysis, commit or model download is in flight (409). The
+         *     whole ``model`` config is restored when the new model cannot start, so one
+         *     bad file cannot brick a working setup. Loading a large model takes minutes,
+         *     hence the background job rather than a long-lived request.
+         */
+        post: operations["activate_model_api_models_activate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/models/activate-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Activate Status
+         * @description Return the current activation job state (``idle``/``running``/``done``/``error``).
+         */
+        get: operations["activate_status_api_models_activate_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/models/download": {
         parameters: {
             query?: never;
@@ -375,6 +466,46 @@ export interface paths {
          *     for progress.
          */
         post: operations["download_model_api_models_download_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/models/installed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Installed Models
+         * @description List GGUFs and launcher profiles on disk, plus hardware and server state.
+         */
+        get: operations["installed_models_api_models_installed_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/models/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Model
+         * @description Send one tiny JSON prompt to the running model and report the result.
+         */
+        post: operations["test_model_api_models_test_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -524,7 +655,7 @@ export interface paths {
         };
         /**
          * Setup Plan
-         * @description Use cases, their needs and the recommended GGUF for each kind.
+         * @description Use cases, their needs, the recommended GGUF and any local models.
          */
         get: operations["setup_plan_api_setup_plan_get"];
         put?: never;
@@ -722,6 +853,50 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * ActiveLocalModel
+         * @description The model the llama.cpp runtime is configured to load.
+         */
+        ActiveLocalModel: {
+            /**
+             * Alias
+             * @default
+             */
+            alias: string;
+            /** Mmproj */
+            mmproj?: string | null;
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /**
+             * Vision
+             * @default false
+             */
+            vision: boolean;
+        };
+        /**
+         * AnalysisResumeSummary
+         * @description GET /api/analysis/resume - what is left of an interrupted analysis run.
+         *
+         *     ``remaining`` is the unprocessed tail of the journal's input list (the
+         *     client seeds its queue with exactly these paths); ``changed`` lists files
+         *     whose size/mtime no longer match what the journal recorded.
+         */
+        AnalysisResumeSummary: {
+            /** Changed */
+            changed: string[];
+            /** Processed */
+            processed: number;
+            /** Remaining */
+            remaining: string[];
+            /** Run Id */
+            run_id: string;
+            /** Started At */
+            started_at: string;
+            /** Total */
+            total: number;
+        };
         /**
          * AnalyzeRequest
          * @description Payload to start an analysis run (POST or WS init message).
@@ -967,6 +1142,8 @@ export interface components {
          *     and defaults would make every property optional in the generated TS types.
          */
         EnvironmentResponse: {
+            /** Active Vision */
+            active_vision: boolean | null;
             /** Errors */
             errors: string[];
             /** Exiftool */
@@ -984,10 +1161,234 @@ export interface components {
             /** Vision Models */
             vision_models: string[];
         };
+        /**
+         * GpuInfo
+         * @description One detected GPU.
+         */
+        GpuInfo: {
+            /** Name */
+            name: string;
+            /** Vram Mb */
+            vram_mb: number;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * HardwareInfo
+         * @description Detected GPU VRAM and system RAM, for the fit estimate.
+         */
+        HardwareInfo: {
+            /** Gpus */
+            gpus?: components["schemas"]["GpuInfo"][];
+            /**
+             * Ram Mb
+             * @default 0
+             */
+            ram_mb: number;
+            /**
+             * Vram Total Mb
+             * @default 0
+             */
+            vram_total_mb: number;
+        };
+        /**
+         * InstalledModelEntry
+         * @description One GGUF discovered on disk.
+         */
+        InstalledModelEntry: {
+            /**
+             * Active
+             * @default false
+             */
+            active: boolean;
+            fit?: components["schemas"]["ModelFit"] | null;
+            metadata?: components["schemas"]["ModelMetadata"] | null;
+            /** Mmproj */
+            mmproj?: string | null;
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Vision */
+            vision: boolean;
+        };
+        /**
+         * InstalledModelsResponse
+         * @description GET /api/models/installed - discovered GGUFs, launcher profiles and hardware.
+         */
+        InstalledModelsResponse: {
+            active?: components["schemas"]["ActiveLocalModel"] | null;
+            hardware: components["schemas"]["HardwareInfo"];
+            llamacpp: components["schemas"]["LlamaCppBinary"];
+            /** Model Dir */
+            model_dir: string;
+            /** Models */
+            models: components["schemas"]["InstalledModelEntry"][];
+            /** Profiles */
+            profiles?: components["schemas"]["LauncherProfile"][];
+            server: components["schemas"]["LocalModelServer"];
+        };
+        /**
+         * LauncherProfile
+         * @description A ``llama-server`` command line recovered from a launcher script.
+         */
+        LauncherProfile: {
+            /**
+             * Alias
+             * @default
+             */
+            alias: string;
+            /**
+             * Available
+             * @default true
+             */
+            available: boolean;
+            /** Ctx */
+            ctx?: number | null;
+            /**
+             * Extra Args
+             * @default
+             */
+            extra_args: string;
+            fit?: components["schemas"]["ModelFit"] | null;
+            /** Id */
+            id: string;
+            metadata?: components["schemas"]["ModelMetadata"] | null;
+            /** Mmproj Path */
+            mmproj_path?: string | null;
+            /** Model Path */
+            model_path: string;
+            /** Name */
+            name: string;
+            /**
+             * Server Exe
+             * @default
+             */
+            server_exe: string;
+            /** Source */
+            source: string;
+            /**
+             * Source Name
+             * @default
+             */
+            source_name: string;
+            /**
+             * Vision
+             * @default false
+             */
+            vision: boolean;
+            /** Warnings */
+            warnings?: string[];
+        };
+        /**
+         * LlamaCppBinary
+         * @description A ``llama-server`` binary found on this machine.
+         */
+        LlamaCppBinary: {
+            /** Found */
+            found: boolean;
+            /**
+             * Path
+             * @default
+             */
+            path: string;
+            /**
+             * Source
+             * @default
+             */
+            source: string;
+        };
+        /**
+         * LocalModelServer
+         * @description Whether llama-server answers, and whether this app owns the process.
+         */
+        LocalModelServer: {
+            /** Base Url */
+            base_url: string;
+            /**
+             * Local
+             * @default true
+             */
+            local: boolean;
+            /** Owned */
+            owned: boolean;
+            /** Running */
+            running: boolean;
+        };
+        /**
+         * ModelActivateRequest
+         * @description POST /api/models/activate - use a GGUF or a launcher profile.
+         */
+        ModelActivateRequest: {
+            /**
+             * Alias
+             * @default
+             */
+            alias: string;
+            /** Ctx */
+            ctx?: number | null;
+            /** Extra Args */
+            extra_args?: string | null;
+            /**
+             * Gguf Path
+             * @default
+             */
+            gguf_path: string;
+            /** Mmproj Path */
+            mmproj_path?: string | null;
+            /**
+             * Profile Id
+             * @default
+             */
+            profile_id: string;
+            /** Server Exe */
+            server_exe?: string | null;
+            /** Vision */
+            vision?: boolean | null;
+        };
+        /**
+         * ModelActivateStatus
+         * @description Activation progress: POST starts it, GET /activate-status polls it.
+         */
+        ModelActivateStatus: {
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /** Finished At */
+            finished_at?: number | null;
+            /**
+             * Log Tail
+             * @default
+             */
+            log_tail: string;
+            /**
+             * Message
+             * @default
+             */
+            message: string;
+            /**
+             * Model
+             * @default
+             */
+            model: string;
+            /**
+             * Restarted
+             * @default false
+             */
+            restarted: boolean;
+            /** Started At */
+            started_at?: number | null;
+            /** State */
+            state: string;
+            /**
+             * Vision
+             * @default false
+             */
+            vision: boolean;
         };
         /**
          * ModelCatalogEntry
@@ -1012,6 +1413,104 @@ export interface components {
             state: string;
             /** Total */
             total: number | null;
+        };
+        /**
+         * ModelFit
+         * @description Pre-load estimate of whether a model suits this machine.
+         */
+        ModelFit: {
+            /**
+             * Kv Mb
+             * @default 0
+             */
+            kv_mb: number;
+            /** Level */
+            level: string;
+            /** Message */
+            message: string;
+            /**
+             * Mmproj Mb
+             * @default 0
+             */
+            mmproj_mb: number;
+            /**
+             * Model Mb
+             * @default 0
+             */
+            model_mb: number;
+            /**
+             * Ram Mb
+             * @default 0
+             */
+            ram_mb: number;
+            /**
+             * Required Mb
+             * @default 0
+             */
+            required_mb: number;
+            /**
+             * Speed
+             * @default
+             */
+            speed: string;
+            /**
+             * Vram Mb
+             * @default 0
+             */
+            vram_mb: number;
+        };
+        /**
+         * ModelMetadata
+         * @description GGUF header facts shown on a model row (architecture, experts, context).
+         */
+        ModelMetadata: {
+            /**
+             * Architecture
+             * @default
+             */
+            architecture: string;
+            /**
+             * Context Length
+             * @default 0
+             */
+            context_length: number;
+            /**
+             * Expert Count
+             * @default 0
+             */
+            expert_count: number;
+            /**
+             * Expert Used Count
+             * @default 0
+             */
+            expert_used_count: number;
+        };
+        /**
+         * ModelTestResponse
+         * @description POST /api/models/test - one tiny prompt against the running model.
+         */
+        ModelTestResponse: {
+            /** Error */
+            error?: string | null;
+            /**
+             * Json Valid
+             * @default false
+             */
+            json_valid: boolean;
+            /** Latency Ms */
+            latency_ms?: number | null;
+            /**
+             * Model
+             * @default
+             */
+            model: string;
+            /** Ok */
+            ok: boolean;
+            /**
+             * Reply
+             * @default
+             */
+            reply: string;
         };
         /**
          * ModelsDownloadRequest
@@ -1172,6 +1671,27 @@ export interface components {
             llamacpp: boolean;
         };
         /**
+         * SetupLocalModel
+         * @description A model already on this machine, usable without downloading anything.
+         */
+        SetupLocalModel: {
+            /** Ctx */
+            ctx?: number | null;
+            /**
+             * Folder
+             * @default
+             */
+            folder: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Source */
+            source: string;
+            /** Vision */
+            vision: boolean;
+        };
+        /**
          * SetupPlanResponse
          * @description GET /api/setup/plan - use cases, needs, recommendations, disk space.
          */
@@ -1179,6 +1699,8 @@ export interface components {
             /** Disk Free Bytes */
             disk_free_bytes: number | null;
             installed: components["schemas"]["SetupInstalled"];
+            /** Local Models */
+            local_models?: components["schemas"]["SetupLocalModel"][];
             /** Needs */
             needs: string[];
             /** Recommendations */
@@ -1195,6 +1717,11 @@ export interface components {
         SetupStartRequest: {
             /** Profile */
             profile?: string[];
+            /**
+             * Skip Models
+             * @default false
+             */
+            skip_models: boolean;
         };
         /**
          * SetupUseCase
@@ -1305,6 +1832,48 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_analysis_resume_api_analysis_resume_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisResumeSummary"] | null;
+                };
+            };
+        };
+    };
+    discard_analysis_resume_api_analysis_resume_discard_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
     post_analyze_api_analyze_post: {
         parameters: {
             query?: never;
@@ -1741,6 +2310,59 @@ export interface operations {
             };
         };
     };
+    activate_model_api_models_activate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelActivateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelActivateStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    activate_status_api_models_activate_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelActivateStatus"];
+                };
+            };
+        };
+    };
     download_model_api_models_download_post: {
         parameters: {
             query?: never;
@@ -1772,6 +2394,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    installed_models_api_models_installed_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstalledModelsResponse"];
+                };
+            };
+        };
+    };
+    test_model_api_models_test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelTestResponse"];
                 };
             };
         };

@@ -1,0 +1,74 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  VISION_MODEL_REQUIRED,
+  estimateRemainingMsFromDurations,
+  median,
+  visionBlockReason,
+} from "./helpers";
+
+describe("median", () => {
+  it("takes the middle value for an odd count", () => {
+    expect(median([30, 10, 20])).toBe(20);
+  });
+
+  it("averages the two middle values for an even count", () => {
+    expect(median([10, 20, 30, 40])).toBe(25);
+  });
+
+  it("returns 0 for an empty list", () => {
+    expect(median([])).toBe(0);
+  });
+});
+
+describe("estimateRemainingMsFromDurations", () => {
+  it("multiplies the median recent duration by the remaining files", () => {
+    // Median of [10s, 10s, 100s] is 10s; two files left -> 20s.
+    expect(estimateRemainingMsFromDurations([10000, 10000, 100000], 3, 5, 60000)).toBe(20000);
+  });
+
+  it("resists an outlier: one slow asset does not blow up the ETA", () => {
+    const steady = estimateRemainingMsFromDurations([10000, 10000, 10000, 10000], 4, 10, 40000);
+    const withOutlier = estimateRemainingMsFromDurations(
+      [10000, 10000, 10000, 600000],
+      4,
+      10,
+      40000,
+    );
+    expect(steady).toBe(60000);
+    expect(withOutlier).toBe(60000);
+  });
+
+  it("falls back to the average pace with 0-1 samples", () => {
+    // No samples: average = 20s elapsed / 2 done -> 20s each, 2 left -> 40s.
+    expect(estimateRemainingMsFromDurations([], 2, 4, 40000)).toBe(40000);
+    // One sample is not a trend: still the average, not that asset's time.
+    expect(estimateRemainingMsFromDurations([5000], 2, 4, 40000)).toBe(40000);
+  });
+
+  it("returns null when nothing remains or nothing is measurable", () => {
+    expect(estimateRemainingMsFromDurations([10000, 10000], 4, 4, 40000)).toBeNull();
+    expect(estimateRemainingMsFromDurations([], 0, 4, 0)).toBeNull();
+    // An all-unusable sample list degrades to the average fallback.
+    expect(estimateRemainingMsFromDurations([0, Number.NaN], 0, 4, 1000)).toBeNull();
+  });
+});
+
+describe("visionBlockReason", () => {
+  it("blocks visual files when the active model is known text-only", () => {
+    expect(visionBlockReason(true, false)).toBe(VISION_MODEL_REQUIRED);
+  });
+
+  it("does not block when the active model reads images", () => {
+    expect(visionBlockReason(true, true)).toBeNull();
+  });
+
+  it("does not guess when the active model is unknown", () => {
+    expect(visionBlockReason(true, null)).toBeNull();
+    expect(visionBlockReason(true, undefined)).toBeNull();
+  });
+
+  it("does not block a text-only queue", () => {
+    expect(visionBlockReason(false, false)).toBeNull();
+  });
+});

@@ -75,6 +75,7 @@ class SetupStartRequest(BaseModel):
     """Use cases selected in the in-app setup wizard."""
 
     profile: list[str] = Field(default_factory=list)
+    skip_models: bool = False
 
 
 class RollbackRequest(BaseModel):
@@ -100,6 +101,9 @@ class EnvironmentResponse(BaseModel):
     exiftool: bool
     llamacpp_running: bool
     model_available: bool
+    # Whether the configured model can read images; None when unknown
+    # (server down, or no model configured on an external server).
+    active_vision: bool | None
     text_model_available: bool
     vision_models: list[str]
     text_models: list[str]
@@ -141,6 +145,22 @@ class RunState(BaseModel):
     processed: int
     total: int
     errors: list[RunError]
+
+
+class AnalysisResumeSummary(BaseModel):
+    """GET /api/analysis/resume - what is left of an interrupted analysis run.
+
+    ``remaining`` is the unprocessed tail of the journal's input list (the
+    client seeds its queue with exactly these paths); ``changed`` lists files
+    whose size/mtime no longer match what the journal recorded.
+    """
+
+    run_id: str
+    started_at: str
+    total: int
+    processed: int
+    remaining: list[str]
+    changed: list[str]
 
 
 class StagingResponse(BaseModel):
@@ -312,6 +332,17 @@ class SetupInstalled(BaseModel):
     exiftool: bool
 
 
+class SetupLocalModel(BaseModel):
+    """A model already on this machine, usable without downloading anything."""
+
+    id: str
+    name: str
+    vision: bool
+    ctx: int | None = None
+    source: str
+    folder: str = ""
+
+
 class SetupPlanResponse(BaseModel):
     """GET /api/setup/plan - use cases, needs, recommendations, disk space."""
 
@@ -320,6 +351,7 @@ class SetupPlanResponse(BaseModel):
     recommendations: dict[str, str]
     installed: SetupInstalled
     disk_free_bytes: int | None
+    local_models: list[SetupLocalModel] = Field(default_factory=list)
 
 
 class DiagnosticsLogFile(BaseModel):
@@ -359,3 +391,153 @@ class ModelDownloadStatus(BaseModel):
     downloaded: int
     total: int | None
     error: str | None
+
+
+class ModelFit(BaseModel):
+    """Pre-load estimate of whether a model suits this machine."""
+
+    level: str
+    message: str
+    speed: str = ""
+    model_mb: float = 0
+    mmproj_mb: float = 0
+    kv_mb: float = 0
+    required_mb: float = 0
+    vram_mb: int = 0
+    ram_mb: int = 0
+
+
+class ModelMetadata(BaseModel):
+    """GGUF header facts shown on a model row (architecture, experts, context)."""
+
+    architecture: str = ""
+    expert_count: int = 0
+    expert_used_count: int = 0
+    context_length: int = 0
+
+
+class InstalledModelEntry(BaseModel):
+    """One GGUF discovered on disk."""
+
+    name: str
+    path: str
+    size_bytes: int
+    vision: bool
+    mmproj: str | None = None
+    active: bool = False
+    fit: ModelFit | None = None
+    metadata: ModelMetadata | None = None
+
+
+class LauncherProfile(BaseModel):
+    """A ``llama-server`` command line recovered from a launcher script."""
+
+    id: str
+    name: str
+    alias: str = ""
+    source: str
+    source_name: str = ""
+    model_path: str
+    mmproj_path: str | None = None
+    ctx: int | None = None
+    extra_args: str = ""
+    server_exe: str = ""
+    vision: bool = False
+    available: bool = True
+    warnings: list[str] = Field(default_factory=list)
+    fit: ModelFit | None = None
+    metadata: ModelMetadata | None = None
+
+
+class GpuInfo(BaseModel):
+    """One detected GPU."""
+
+    name: str
+    vram_mb: int
+
+
+class HardwareInfo(BaseModel):
+    """Detected GPU VRAM and system RAM, for the fit estimate."""
+
+    gpus: list[GpuInfo] = Field(default_factory=list)
+    vram_total_mb: int = 0
+    ram_mb: int = 0
+
+
+class LlamaCppBinary(BaseModel):
+    """A ``llama-server`` binary found on this machine."""
+
+    found: bool
+    path: str = ""
+    source: str = ""
+
+
+class ActiveLocalModel(BaseModel):
+    """The model the llama.cpp runtime is configured to load."""
+
+    name: str
+    path: str
+    mmproj: str | None = None
+    vision: bool = False
+    alias: str = ""
+
+
+class LocalModelServer(BaseModel):
+    """Whether llama-server answers, and whether this app owns the process."""
+
+    running: bool
+    owned: bool
+    base_url: str
+    # False when base_url points at another machine: local hardware hints
+    # (VRAM/RAM/fit) do not describe that server.
+    local: bool = True
+
+
+class InstalledModelsResponse(BaseModel):
+    """GET /api/models/installed - discovered GGUFs, launcher profiles and hardware."""
+
+    model_dir: str
+    models: list[InstalledModelEntry]
+    profiles: list[LauncherProfile] = Field(default_factory=list)
+    active: ActiveLocalModel | None = None
+    server: LocalModelServer
+    llamacpp: LlamaCppBinary
+    hardware: HardwareInfo
+
+
+class ModelActivateRequest(BaseModel):
+    """POST /api/models/activate - use a GGUF or a launcher profile."""
+
+    profile_id: str = ""
+    gguf_path: str = ""
+    mmproj_path: str | None = None
+    alias: str = ""
+    ctx: int | None = None
+    extra_args: str | None = None
+    server_exe: str | None = None
+    vision: bool | None = None
+
+
+class ModelActivateStatus(BaseModel):
+    """Activation progress: POST starts it, GET /activate-status polls it."""
+
+    state: str
+    message: str = ""
+    model: str = ""
+    vision: bool = False
+    restarted: bool = False
+    log_tail: str = ""
+    started_at: float | None = None
+    finished_at: float | None = None
+    duration_ms: int | None = None
+
+
+class ModelTestResponse(BaseModel):
+    """POST /api/models/test - one tiny prompt against the running model."""
+
+    ok: bool
+    model: str = ""
+    json_valid: bool = False
+    latency_ms: int | None = None
+    reply: str = ""
+    error: str | None = None

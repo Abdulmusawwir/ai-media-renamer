@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import subprocess
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -276,6 +276,126 @@ def find_duplicates(
                 })
 
     return duplicates
+
+
+# Exact-duplicate matching reads files in bounded chunks: a small head+tail
+# sample decides whether a full pass is worth it, and nothing larger than one
+# chunk is ever held in memory.
+_EXACT_SAMPLE_BYTES = 64 * 1024
+_EXACT_CHUNK_BYTES = 1024 * 1024
+
+
+def _feed_chunks(digest: Any, handle: Any, limit: int | None = None) -> int:
+    """Update ``digest`` from ``handle`` in bounded chunks; return bytes read."""
+    read = 0
+    while limit is None or read < limit:
+        size = _EXACT_CHUNK_BYTES if limit is None else min(_EXACT_CHUNK_BYTES, limit - read)
+        block = handle.read(size)
+        if not block:
+            break
+        digest.update(block)
+        read += len(block)
+    return read
+
+
+def _exact_sample_digest(path: Path, size: int, sample_bytes: int) -> str | None:
+    """SHA-256 of the first and last ``sample_bytes`` of a file, or None.
+
+    The whole file is read only when it is no larger than the two samples
+    together; otherwise the head and tail are read directly and the middle is
+    never touched. Unreadable files return None and drop out of the grouping.
+    """
+    try:
+        with path.open("rb") as handle:
+            digest = hashlib.sha256()
+            if size <= sample_bytes * 2:
+                _feed_chunks(digest, handle)
+            else:
+                _feed_chunks(digest, handle, sample_bytes)
+                handle.seek(size - sample_bytes)
+                _feed_chunks(digest, handle, sample_bytes)
+            return digest.hexdigest()
+    except OSError:
+        return None
+
+
+def _exact_full_digest(path: Path) -> str | None:
+    """SHA-256 of the whole file, streamed in chunks, or None if unreadable."""
+    try:
+        with path.open("rb") as handle:
+            digest = hashlib.sha256()
+            _feed_chunks(digest, handle)
+            return digest.hexdigest()
+    except OSError:
+        return None
+
+
+def exact_duplicate_groups(
+    paths: Iterable[str | Path],
+    *,
+    sample_bytes: int = _EXACT_SAMPLE_BYTES,
+) -> list[list[Path]]:
+    """Group files whose contents are byte-identical.
+
+    Cheap tests run first so a folder is never hashed more than it has to be:
+
+    1. group by file size - a unique size cannot be a duplicate, so those
+       files are never opened;
+    2. for each size group, hash a bounded head+tail sample;
+    3. only files sharing a sample hash get a full chunked SHA-256.
+
+    Unreadable files (and directories, and repeated paths) are skipped.
+    Groups and their members keep input order, and the first member of a
+    group is the one a caller should analyze.
+
+    Cost: each file is stat'ed once, read for at most one bounded sample when
+    it shares a size with another file, and read fully at most once - only
+    when its sample already matches. File contents are never held in memory.
+    """
+    unique: list[Path] = []
+    sizes: dict[str, int] = {}
+    seen: set[str] = set()
+    for raw in paths:
+        path = Path(raw)
+        key = str(path)
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            info = path.stat()
+        except OSError:
+            continue
+        if not path.is_file():
+            continue
+        sizes[key] = info.st_size
+        unique.append(path)
+
+    order = {str(path): index for index, path in enumerate(unique)}
+    by_size: dict[int, list[Path]] = {}
+    for path in unique:
+        by_size.setdefault(sizes[str(path)], []).append(path)
+
+    groups: list[list[Path]] = []
+    for size, candidates in by_size.items():
+        if len(candidates) < 2:
+            continue
+        by_sample: dict[str, list[Path]] = {}
+        for path in candidates:
+            sample = _exact_sample_digest(path, size, sample_bytes)
+            if sample is not None:
+                by_sample.setdefault(sample, []).append(path)
+        for same_sample in by_sample.values():
+            if len(same_sample) < 2:
+                continue
+            by_full: dict[str, list[Path]] = {}
+            for path in same_sample:
+                full = _exact_full_digest(path)
+                if full is not None:
+                    by_full.setdefault(full, []).append(path)
+            groups.extend(group for group in by_full.values() if len(group) >= 2)
+
+    groups.sort(key=lambda group: order[str(group[0])])
+    return groups
 
 
 def _chromaprint_similarity(fp_a: str, fp_b: str) -> float:

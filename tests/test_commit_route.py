@@ -589,3 +589,22 @@ def test_cross_drive_commit_moves_file(client, tmp_path: Path):
         import shutil
 
         shutil.rmtree(out_dir, ignore_errors=True)
+
+
+def test_commit_moves_with_extended_paths_but_reports_the_normal_path(tmp_path: Path, monkeypatch):
+    """Windows long paths get the \\\\?\\ prefix for the move only, never the result."""
+    monkeypatch.setattr(engine, "_is_windows", lambda: True)
+    old = tmp_path / ("s" * 220 + ".mp4")
+    calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(engine.os, "rename", lambda src, dst: calls.append((src, dst)))
+
+    asset = _asset(old, "n" * 220)
+    asset["original_path"] = old
+    result = engine.execute_commit(asset, tmp_path, False, None, skip_metadata=True)
+
+    assert calls
+    source, destination = calls[0]
+    assert source.startswith("\\\\?\\")
+    assert destination.startswith("\\\\?\\")
+    # The staged/reported path stays ordinary (no prefix in the UI or log).
+    assert not str(result).startswith("\\\\?\\")

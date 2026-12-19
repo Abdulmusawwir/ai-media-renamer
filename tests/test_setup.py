@@ -193,6 +193,32 @@ class TestPlanSizes:
         assert text_row["status"] == "download"
         assert text_row["size"] == "2.1 GB"
 
+    def test_build_plan_with_own_models_promises_no_model_download(self, monkeypatch):
+        import bootstrap
+        monkeypatch.setattr(bootstrap, "_resolve_binary_path", lambda name: None)
+        plan = bootstrap._build_plan(["documents"], {"text_model"},
+                                     {"text": "qwen2.5:3b"}, skip_models=True)
+        text_row = next(p for p in plan if p["label"] == "Text AI model")
+        assert text_row["status"] == "included"
+        assert text_row["size"] == ""
+
+
+class TestWizardOwnModelsChoice:
+    """The Tk wizard's no-download checkbox, resolved without a display."""
+
+    def test_confirmed_selection_keeps_no_download(self):
+        import bootstrap
+        assert bootstrap._resolve_wizard_choice(["photos"], True) == (["photos"], True)
+
+    def test_confirmed_selection_without_no_download(self):
+        import bootstrap
+        assert bootstrap._resolve_wizard_choice(["documents"], False) == (["documents"], False)
+
+    def test_cancel_clears_profile_and_no_download(self):
+        # Cancel (dlg.result is None) must keep its old meaning: install nothing.
+        import bootstrap
+        assert bootstrap._resolve_wizard_choice(None, True) == ([], False)
+
 
 # ---------------------------------------------------------------------------
 # Profile-aware environment checks

@@ -8,22 +8,13 @@ import {
   getFilteredRowModel,
   getSortedRowModel,
   useReactTable,
-  type RowSelectionState,
   type SortingState,
 } from "@tanstack/react-table";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
-  PieChart,
-  Pie,
-  Cell,
-  ResponsiveContainer,
-  Tooltip,
-} from "recharts";
-import {
   Download,
   Upload,
   Save,
-  Tag,
   ArrowRight,
   Layers,
 } from "lucide-react";
@@ -36,16 +27,33 @@ import {
   downloadStagingCsv,
 } from "../hooks/api";
 import { useStore, useToast } from "../store";
-import { Skeleton, SkeletonRows, Spinner } from "../components/Skeleton";
 import { middleTruncate } from "../utils/middleTruncate";
-import { hiddenSelectedCount, rangeIdsBetween, rowIdFor } from "../utils/stagingSelection";
+import { hiddenSelectedCount, rowIdFor } from "../utils/stagingSelection";
 import { ShortcutsHelpPanel } from "../components/ShortcutsHelp";
 import { CategoryCell, TagsCell } from "../features/staging/cells";
-import { PIE_COLORS, assetKey, globalFilterFn } from "../features/staging/helpers";
+import { BulkEditBar } from "../features/staging/BulkEditBar";
+import { CategoryChart } from "../features/staging/CategoryChart";
+import {
+  assetKey,
+  buildCategoryOptions,
+  categoryChartData,
+  cleanRowsForSave,
+  effectiveBulkCategory,
+  globalFilterFn,
+  isValidCategoryName,
+  nextRowSelection,
+  normalizeTagInput,
+  type PendingHiddenAction,
+  type SaveStatus,
+} from "../features/staging/helpers";
+import { HiddenActionBanner } from "../features/staging/HiddenActionBanner";
+import { HoverThumbnail } from "../features/staging/HoverThumbnail";
+import { ReviewBadge } from "../features/staging/ReviewBadge";
 import { useGridKeyboard } from "../features/staging/hooks/useGridKeyboard";
+import { SaveStatusBadge } from "../features/staging/SaveStatusBadge";
+import { StagingLoading } from "../features/staging/StagingLoading";
 import { InlineError } from "../ui/InlineError";
 import { EmptyState } from "../ui/EmptyState";
-import { SmallButton } from "../ui/SmallButton";
 
 const columnHelper = createColumnHelper<StagedAsset>();
 
@@ -79,17 +87,13 @@ export default function Staging() {
   // Single-flight autosave state machine (see flushSave below): edits made
   // during a flight bump the generation and are re-saved by the same loop,
   // so a refetch can never overwrite in-flight typing.
-  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "unsaved" | "saved" | "failed">("idle");
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
   const [savedAt, setSavedAt] = useState("");
   const [showGoAnyway, setShowGoAnyway] = useState(false);
   const savePromiseRef = useRef<Promise<boolean> | null>(null);
   const saveGenRef = useRef(0);
-  const [pendingHiddenAction, setPendingHiddenAction] = useState<
-    | { type: "delete" }
-    | { type: "bulk"; category: string }
-    | { type: "tagadd"; tag: string }
-    | null
-  >(null);
+  const [pendingHiddenAction, setPendingHiddenAction] =
+    useState<PendingHiddenAction | null>(null);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const shortcutsButtonRef = useRef<HTMLButtonElement>(null);
   // Mirror of `rows` for the unmount flush (refs survive past render scope).
@@ -130,22 +134,15 @@ export default function Staging() {
     }
   }
 
-  const categoryOptions = useMemo(() => {
-    const set = new Set<string>(categories);
-    rows.forEach((r) => r.category && set.add(r.category));
-    return Array.from(set).sort();
-  }, [categories, rows]);
+  const categoryOptions = useMemo(
+    () => buildCategoryOptions(categories, rows),
+    [categories, rows]
+  );
 
   const updateRow = (idx: number, patch: Partial<StagedAsset>) => {
     dirtyRef.current = true;
     setRows((prev) => prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
   };
-
-  // Save payloads strip the client-only selection flag and base64
-  // thumbnails: the server merge-preserves thumbnails by stable identity,
-  // so autosaves stay small even with hundreds of rows.
-  const cleanRowsForSave = (source: StagedAsset[]): StagedAsset[] =>
-    source.map(({ selected: _s, base64_data: _b, ...rest }) => rest) as StagedAsset[];
 
   // Single-flight saver: one PUT at a time, always the newest snapshot.
   // Edits made during a flight bump saveGenRef (in the schedule effect);
@@ -284,16 +281,19 @@ export default function Staging() {
       columnHelper.accessor("staged_name", {
         header: "Proposed filename",
         cell: (info) => (
-          <input
-            dir="auto"
-            aria-label={`Proposed filename for ${info.row.original.original_name}`}
-            tabIndex={controlTabIndex(info.row.id)}
-            className="w-full rounded border border-transparent bg-transparent px-1 py-0.5 text-sm hover:border-border focus:border-accent focus:bg-bg"
-            value={info.getValue() ?? ""}
-            onChange={(e) =>
-              updateRow(info.row.index, { staged_name: e.target.value })
-            }
-          />
+          <div className="flex items-center gap-1">
+            <input
+              dir="auto"
+              aria-label={`Proposed filename for ${info.row.original.original_name}`}
+              tabIndex={controlTabIndex(info.row.id)}
+              className="w-full min-w-0 rounded border border-transparent bg-transparent px-1 py-0.5 text-sm hover:border-border focus:border-accent focus:bg-bg"
+              value={info.getValue() ?? ""}
+              onChange={(e) =>
+                updateRow(info.row.index, { staged_name: e.target.value })
+              }
+            />
+            <ReviewBadge reasons={info.row.original.review_reasons} />
+          </div>
         ),
       }),
       columnHelper.accessor("category", {
@@ -412,33 +412,15 @@ export default function Staging() {
     setActiveVisibleIndex(visibleIndex);
     const meta = e.metaKey || e.ctrlKey;
     const shift = e.shiftKey;
-    setRowSelection((prev) => {
-      const next: RowSelectionState = { ...prev };
-      if (shift && lastClicked.current !== null) {
-        // Range over the CURRENT visible (sorted/filtered) order; if the
-        // anchor was filtered out, fall through to a plain click.
-        const range = rangeIdsBetween(
-          visibleRows.map((r) => r.id),
-          lastClicked.current,
-          clickedId,
-        );
-        if (range) {
-          range.forEach((id) => {
-            next[id] = true;
-          });
-          return next;
-        }
-      }
-      if (meta) {
-        next[clickedId] = !prev[clickedId];
-      } else {
-        Object.keys(next).forEach((k) => {
-          next[k] = false;
-        });
-        next[clickedId] = true;
-      }
-      return next;
-    });
+    setRowSelection((prev) =>
+      nextRowSelection(
+        prev,
+        clickedId,
+        visibleRows.map((r) => r.id),
+        lastClicked.current,
+        { shift, meta },
+      ),
+    );
     if (!shift) {
       lastClicked.current = clickedId;
       setAnchor(clickedId);
@@ -574,8 +556,6 @@ export default function Staging() {
     };
   }, [performDelete, selectedKeys, toast, visibleHiddenCount, requestRowFocus, setAnchor]);
 
-  const effectiveBulkCategory = () => bulkNewCategory.trim() || bulkCategory;
-
   const performBulk = async (keys: string[], category: string) => {
     const keySet = new Set(keys);
     try {
@@ -609,12 +589,12 @@ export default function Staging() {
   };
 
   const applyBulk = async () => {
-    const category = effectiveBulkCategory();
+    const category = effectiveBulkCategory(bulkNewCategory, bulkCategory);
     if (selectedKeys.length === 0 || !category) {
       toast.error("Select rows and choose a category first.");
       return;
     }
-    if (/[/\\:*?"<>|]/.test(category)) {
+    if (!isValidCategoryName(category)) {
       toast.error("Category names cannot contain / \\ : * ? \" < > |");
       return;
     }
@@ -662,7 +642,7 @@ export default function Staging() {
   };
 
   const applyBulkTag = () => {
-    const tag = bulkTag.trim().replace(/^,+\s*/, "");
+    const tag = normalizeTagInput(bulkTag);
     if (selectedKeys.length === 0 || !tag) {
       toast.error("Select rows and type a tag to add.");
       return;
@@ -721,49 +701,17 @@ export default function Staging() {
 
   // Filter-aware chart: counts the VISIBLE rows, top 8 categories + Other,
   // so labels stay readable at 54 categories.
-  const chartData = useMemo(() => {
-    const counts = new Map<string, number>();
-    visibleRows.forEach((r) => {
-      const c = r.original.category || "uncategorized";
-      counts.set(c, (counts.get(c) ?? 0) + 1);
-    });
-    const sorted = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
-    const top = sorted.slice(0, 8).map(([name, value]) => ({ name, value }));
-    if (sorted.length > 8) {
-      top.push({
-        name: "Other",
-        value: sorted.slice(8).reduce((sum, [, v]) => sum + v, 0),
-      });
-    }
-    return top;
-  }, [visibleRows]);
+  const chartData = useMemo(
+    () => categoryChartData(visibleRows.map((r) => r.original)),
+    [visibleRows]
+  );
 
   // NOTE: This early return MUST come after every hook above is declared.
   // Returning before the hooks run would, on the next render (once loading
   // finishes), change the number of hooks React sees — tripping
   // "Rendered more hooks than during the previous render" (#310).
   if (query.isLoading) {
-    return (
-      <div className="space-y-4">
-        <div>
-          <h2 className="text-lg font-semibold">Staging</h2>
-          <p className="text-sm text-text-dim">
-            Review and edit AI suggestions before committing to disk.
-          </p>
-        </div>
-        <div className="flex items-center gap-2 px-1 text-sm text-text-dim">
-          <Spinner size={16} label="Loading staged assets…" />
-        </div>
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-4">
-          <div className="ui-surface lg:col-span-3">
-            <SkeletonRows rows={6} />
-          </div>
-          <div className="ui-surface">
-            <Skeleton className="h-48" />
-          </div>
-        </div>
-      </div>
-    );
+    return <StagingLoading />;
   }
 
   return (
@@ -794,111 +742,43 @@ export default function Staging() {
       )}
 
       {pendingHiddenAction && (
-        <div
-          className="flex flex-wrap items-center gap-2 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm"
-          role="alert"
-        >
-          <span>
-            {pendingHiddenAction.type === "delete"
-              ? "Delete"
-              : pendingHiddenAction.type === "tagadd"
-                ? `Add tag "${pendingHiddenAction.tag}" to`
-                : "Apply category to"}{" "}
-            {selectedKeys.length} selected rows, including{" "}
-            {hiddenSelectedCount(selectedKeys, visibleRows.map((r) => r.id))} hidden by the
-            filter?
-          </span>
-          <button
-            className="ui-btn ui-btn-danger"
-            style={{ padding: "4px 10px" }}
-            onClick={() => confirmHiddenAction("all")}
-          >
-            {pendingHiddenAction.type === "delete"
-              ? "Delete all"
-              : pendingHiddenAction.type === "tagadd"
-                ? "Add to all"
-                : "Apply to all"}
-          </button>
-          <SmallButton onClick={() => confirmHiddenAction("visible")}>
-            Visible rows only
-          </SmallButton>
-          <SmallButton onClick={() => setPendingHiddenAction(null)}>Cancel</SmallButton>
-        </div>
+        <HiddenActionBanner
+          pending={pendingHiddenAction}
+          selectedCount={selectedKeys.length}
+          hiddenCount={hiddenSelectedCount(
+            selectedKeys,
+            visibleRows.map((r) => r.id),
+          )}
+          onConfirmAll={() => confirmHiddenAction("all")}
+          onConfirmVisible={() => confirmHiddenAction("visible")}
+          onCancel={() => setPendingHiddenAction(null)}
+        />
       )}
 
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-bg-elev p-3">
-        <select
-          aria-label="Bulk category"
-          className="rounded-md border border-border bg-bg px-3 py-1.5 text-sm"
-          value={bulkCategory}
-          onChange={(e) => setBulkCategory(e.target.value)}
-        >
-          <option value="">Bulk category…</option>
-          {categoryOptions.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
-        <input
-          type="text"
-          aria-label="New bulk category"
-          value={bulkNewCategory}
-          onChange={(e) => setBulkNewCategory(e.target.value)}
-          placeholder="or new category"
-          className="w-36 rounded-md border border-border bg-bg px-3 py-1.5 text-sm placeholder:text-text-dim"
+        <BulkEditBar
+          categoryOptions={categoryOptions}
+          category={bulkCategory}
+          onCategoryChange={setBulkCategory}
+          newCategory={bulkNewCategory}
+          onNewCategoryChange={setBulkNewCategory}
+          tag={bulkTag}
+          onTagChange={setBulkTag}
+          onApplyCategory={applyBulk}
+          onApplyTag={applyBulkTag}
+          pending={bulk.isPending}
         />
-        <button
-          className="ui-btn ui-btn-secondary"
-          onClick={applyBulk}
-          disabled={bulk.isPending}
-        >
-          <Tag size={14} /> Apply to selected
-        </button>
-        <input
-          type="text"
-          aria-label="Tag to add to selected rows"
-          value={bulkTag}
-          onChange={(e) => setBulkTag(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") applyBulkTag();
+        <SaveStatusBadge
+          status={saveStatus}
+          savedAt={savedAt}
+          dirty={dirtyRef.current}
+          showGoAnyway={showGoAnyway}
+          onRetry={() => {
+            void flushSave();
           }}
-          placeholder="or add tag"
-          className="w-32 rounded-md border border-border bg-bg px-3 py-1.5 text-sm placeholder:text-text-dim"
+          onGoAnyway={() => navigate("/commit")}
         />
-        <button
-          className="ui-btn ui-btn-secondary"
-          onClick={applyBulkTag}
-          disabled={bulk.isPending}
-        >
-          Add tag
-        </button>
-        <span className="text-xs text-text-dim" role="status">
-          {saveStatus === "saving"
-            ? "Saving…"
-            : saveStatus === "saved" && savedAt
-              ? `Saved ${savedAt}`
-              : saveStatus === "failed"
-                ? "Save failed"
-                : dirtyRef.current
-                  ? "Unsaved changes"
-                  : ""}
-        </span>
-        {saveStatus === "failed" && (
-          <>
-            <SmallButton
-              onClick={() => {
-                void flushSave();
-              }}
-            >
-              Retry save
-            </SmallButton>
-            {showGoAnyway && (
-              <SmallButton onClick={() => navigate("/commit")}>Go anyway</SmallButton>
-            )}
-          </>
-        )}
         <span className="text-xs text-text-dim">
           {selectedKeys.length} selected
           {hiddenSelectedCount(selectedKeys, visibleRows.map((r) => r.id)) > 0 &&
@@ -1103,76 +983,16 @@ export default function Staging() {
         </div>
 
         {/* Analytics */}
-        <div className="ui-surface ui-chart-card">
-          <div className="mb-2 text-sm font-medium text-text-dim">
-            Category distribution
-          </div>
-          {chartData.length === 0 ? (
-            <div className="py-10 text-center text-xs text-text-dim">
-              <div className="ui-empty">No data</div>
-            </div>
-          ) : (
-            <>
-              <div
-                className="h-48"
-                role="img"
-                aria-label={`Category distribution: ${chartData
-                  .map((c) => `${c.name} ${c.value}`)
-                  .join(", ")}`}
-              >
-                <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={chartData}
-                    dataKey="value"
-                    nameKey="name"
-                    outerRadius={70}
-                    label={(e: { name?: string; percent?: number }) =>
-                      `${e.name} ${Math.round((e.percent ?? 0) * 100)}%`
-                    }
-                  >
-                    {chartData.map((_, i) => (
-                      <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />
-                    ))}
-                  </Pie>
-                  <Tooltip
-                    contentStyle={{
-                      background: "#171a21",
-                      border: "1px solid #2a2f3a",
-                      borderRadius: 8,
-                      fontSize: 12,
-                    }}
-                  />
-                </PieChart>
-                </ResponsiveContainer>
-              </div>
-              <ul className="sr-only">
-                {chartData.map((c) => (
-                  <li key={c.name}>
-                    {c.name}: {c.value}
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-        </div>
+        <CategoryChart data={chartData} />
       </div>
 
       {hoverThumbSrc && (
-        <div
-          ref={hoverThumbRef}
-          className="pointer-events-none fixed z-[60] w-48 rounded-md border border-border bg-bg-elev p-1 shadow-lg"
-          style={{
-            left: Math.min(hoverPosRef.current.x + 12, window.innerWidth - 200),
-            top: Math.min(hoverPosRef.current.y + 12, window.innerHeight - 200),
-          }}
-        >
-          <img
-            src={hoverThumbSrc}
-            alt="preview"
-            className="h-40 w-full rounded object-contain"
-          />
-        </div>
+        <HoverThumbnail
+          src={hoverThumbSrc}
+          thumbRef={hoverThumbRef}
+          x={hoverPosRef.current.x}
+          y={hoverPosRef.current.y}
+        />
       )}
     </div>
   );

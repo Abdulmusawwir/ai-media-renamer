@@ -5,6 +5,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "check_versions.py"
+# The repo's own version: reading it keeps these tests valid across releases.
+CURRENT = "v" + (ROOT / "VERSION").read_text(encoding="utf-8").strip()
 
 
 def run(tag, latest_json=None, cwd=None):
@@ -15,8 +17,8 @@ def run(tag, latest_json=None, cwd=None):
 
 
 def test_versions_match():
-    # Current repo is at 2.2.6 after the bump.
-    result = run("v2.2.6")
+    # Every version-bearing file agrees with VERSION.
+    result = run(CURRENT)
     assert result.returncode == 0, result.stdout + result.stderr
 
 
@@ -29,14 +31,14 @@ def test_version_mismatch_reported():
 def test_latest_json_validates():
     tmp = ROOT / "tests" / "_lj.json"
     data = {
-        "version": "2.2.6",
+        "version": CURRENT.lstrip("v"),
         "url": "https://example.com/x.nsis.zip",
         "signature": "abc",
         "platforms": {"windows-x86_64": {"url": "u", "signature": "s"}},
     }
     tmp.write_text(json.dumps(data), encoding="utf-8")
     try:
-        result = run("v2.2.6", latest_json=tmp)
+        result = run(CURRENT, latest_json=tmp)
         assert result.returncode == 0, result.stdout + result.stderr
     finally:
         tmp.unlink(missing_ok=True)
