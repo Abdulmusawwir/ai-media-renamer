@@ -24,6 +24,18 @@
 - **Honest speed hint:** the per-asset estimate is a calibrated range from real runs ("~1.5-2 min per asset" for the 35B) instead of an optimistic single number.
 - **Maintenance:** the bundled `config.default.json` prompts were mirrored from `config.json`, so a fresh install or config recovery gets the same prompt text.
 
+### Analysis, scale and wider machines (2026-12-19)
+- **Two frames per video:** the clip is split into windows and the most detailed frame of each is sent as its own image (default 2, `preview.video_frames`), with a one-frame fallback for servers that accept a single image. Motion overlays are no longer described from a single possibly-blank frame.
+- **Resume an interrupted batch:** a run journal records the inputs and progress; after a crash the Analysis page offers Resume (remaining files, changed files counted) or Discard.
+- **Exact duplicates are analyzed once:** identical files share one AI call, the copies are staged with a `_dupN` suffix and a review reason.
+- **Review reasons:** an amber Review badge flags a colour that disagrees with the frame, an almost empty frame, or a duplicate.
+- **Bounded memory:** retained previews are capped (measured: 5000 rows x 200 KB went from 1.0 GB to 40 MB) and the Analysis result list keeps the newest 1000 cards.
+- **Better replies:** a malformed answer is repaired once with the parse error, and each request has a configurable timeout (`model.llamacpp.request_timeout_s`, default 900 s) reported readably.
+- **Model picker:** GGUF architecture, experts and trained context are shown, with a warning when a launcher asks for more context than the model was trained for; external and remote servers are labelled and never restarted; the page's duplicated provider/context/model blocks are gone.
+- **Vision pre-check:** a batch containing images is blocked up front, with a link to Models, when the active model cannot read images.
+- **Wider machines:** model discovery covers macOS/Linux locations, launcher scripts are read whatever their encoding (UTF-16 BOM, cp1252), and HEIC/RAW/TIFF extraction failures say what to convert instead of a bare "extraction failed".
+- **`scripts/model_matrix.py`:** the model-comparison harness (profile match, per-asset timings, JSON report, `--dry-run`) is now a documented repo tool.
+
 ### Modernization
 - **React 19:** `react`/`react-dom` upgraded to 19.3 (with the React 19 type packages). One `Tooltip` `cloneElement` typing fix and two fake-timer tests wrapped in `act`; all 59 frontend tests, the type check, the production build and the browser journey pass.
 - **Committed browser E2E check:** the repeated throwaway Playwright journeys are now `tests/test_e2e_browser.py` (opt-in with `AMR_E2E=1`): fresh temp data dir, staging grid accessibility tree, keyboard selection, edit/Escape round-trip, and the 960px overflow check.
