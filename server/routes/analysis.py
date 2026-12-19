@@ -42,6 +42,23 @@ _NON_RETRYABLE_AI_ERRORS = frozenset({"vision_not_supported", "api_key_missing"}
 # without making a genuinely dead server feel slower than it already does.
 _AI_RETRY_PAUSE_SECONDS = 0.5
 
+# The model's raw reply is kept only for failed or review-worthy assets, and
+# only in the progress event - never on the staged row, whose draft autosaves
+# would grow with every long answer. 800 chars is enough to see the bad JSON or
+# unsupported noun while keeping the event stream bounded.
+_RAW_REPLY_LIMIT = 800
+
+
+def _raw_reply_snippet(ai_result: dict, limit: int = _RAW_REPLY_LIMIT) -> str:
+    """One bounded log line of the model's raw reply, or '' when absent."""
+    raw = ai_result.get("raw_response") if isinstance(ai_result, dict) else None
+    if not raw:
+        return ""
+    text = " ".join(str(raw).split())
+    if len(text) <= limit:
+        return text
+    return text[: limit - 3].rstrip() + "..."
+
 
 def _resolve_input_path(raw: str) -> Path:
     """Best-effort repair of a client-supplied asset path.
@@ -410,6 +427,7 @@ def run_analysis(
             # Text assets (documents/spreadsheets/audio) are analyzed with their own
             # profile when auto-routing is on; visual assets keep the run's profile.
             asset_profile = engine.resolve_profile_for_path(path, profile)
+            raw_reply = ""
             try:
                 with engine.profile_scope(asset_profile):
                     analyze = (
@@ -452,6 +470,9 @@ def run_analysis(
                         ai = _attempt()
                     if not ai.get("ok"):
                         detail = ai.get("detail") or ai.get("error") or "analysis failed"
+                        snippet = _raw_reply_snippet(ai)
+                        if snippet:
+                            detail = f"{detail} | model reply: {snippet}"
                         emit(make_event(
                             "asset_error", name=path.name, path=str(path), error=str(detail), index=idx, total=total,
                         ))
@@ -459,6 +480,7 @@ def run_analysis(
                         continue
                     # Build inside the scope so category validation uses this profile.
                     asset = _build_asset(path, ai.get("data", {}), is_text, kind, preview)
+                    raw_reply = _raw_reply_snippet(ai) if asset.get("review_reasons") else ""
             except Exception as exc:
                 emit(make_event("asset_error", name=path.name, path=str(path), error=str(exc), index=idx, total=total))
                 note_error(path.name, str(exc), idx)
@@ -486,7 +508,12 @@ def run_analysis(
             # partial staging by run_id probe (disconnect no longer cancels).
             deps.set_active_staging(staging)
             deps.update_run_state(processed=idx)
-            emit(make_event("asset_analyzed", asset=asset, index=idx, total=total))
+            analyzed_event = make_event("asset_analyzed", asset=asset, index=idx, total=total)
+            if raw_reply:
+                # Top-level, not on the asset: the UI log can show it while the
+                # staged row (and its autosaved draft) stays lean.
+                analyzed_event["raw_reply"] = raw_reply
+            emit(analyzed_event)
 
         deps.set_active_staging(staging)
         if staging:
