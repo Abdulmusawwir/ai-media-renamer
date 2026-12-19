@@ -35,6 +35,9 @@
 - **Vision pre-check:** a batch containing images is blocked up front, with a link to Models, when the active model cannot read images.
 - **Wider machines:** model discovery covers macOS/Linux locations, launcher scripts are read whatever their encoding (UTF-16 BOM, cp1252), HEIC/RAW/TIFF extraction failures say what to convert instead of a bare "extraction failed" (and the HEIC wording now distinguishes a missing decoder from a bad file), long-path moves work on Windows even with LongPathsEnabled off, macOS NFD filenames compare correctly, and a disconnected mapped drive no longer crashes model discovery.
 - **`scripts/model_matrix.py`:** the model-comparison harness (profile match, per-asset timings, JSON report, `--dry-run`) is now a documented repo tool.
+- **Prompt quality pass:** one shared style block covers multi-frame wording, filename alphabet and length, tag rules, topic/description roles and a self-check; real bad-to-good examples and one-line definitions for the confusable categories; the category list is sent once; the false "no humans or animals" premise became describe-without-identifying; the JSON repair prompt names the expected keys.
+- **Rules enforced in code, not just asked:** tags are normalised (lowercase, unique, max 8, no category words or filler) and staged names are de-collided per run (`_2`, `_3` with a review reason).
+- **Traceability and evaluation:** every run logs a prompt fingerprint, `scripts/prompt_eval.py` scores outputs against deterministic invariants, and failed or flagged assets log the model's raw reply.
 
 ### Modernization
 - **React 19:** `react`/`react-dom` upgraded to 19.3 (with the React 19 type packages). One `Tooltip` `cloneElement` typing fix and two fake-timer tests wrapped in `act`; all 59 frontend tests, the type check, the production build and the browser journey pass.

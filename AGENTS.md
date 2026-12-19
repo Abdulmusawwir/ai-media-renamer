@@ -131,7 +131,8 @@ pwsh scripts/cargo-test-gnu.ps1                # Rust tests on the local MinGW t
 
 ### Staging categories
 - `ALLOWED_CATEGORIES` (config `allowed_categories`, 54 entries) is the canonical set; `validate_category()` normalizes a name and falls back to `uncategorized` (flagging it invalid) when it is not in the active profile's list. Custom categories applied in bulk stay selectable because the UI unions them with the categories already present in the staged rows.
-- Shared prompt rules live in ONE place: `FILENAME_STYLE_BLOCK` and `CATEGORY_HINT_BLOCK` in engine.py are appended by `get_active_prompt()` for media profiles only (`TEXT_ONLY_PROFILES` = document/spreadsheet/audio naming). Never copy such rules into the 9 profile prompts in config.json.
+- Shared prompt rules live in ONE place: `FILENAME_STYLE_BLOCK` and `CATEGORY_HINT_BLOCK` in engine.py are appended by `get_active_prompt()` for media profiles only (`TEXT_ONLY_PROFILES` = document/spreadsheet/audio naming). Never copy such rules into the 9 profile prompts in config.json, and never embed an allowed-category list in profile text: the dynamic per-profile list is appended once (the old static list named only 40 of 54).
+- Prompt rules are advisory; deterministic rules are enforced in code: `normalize_tags()` (lowercase, unique, max 8, no category words or filler) and the per-run staged-name de-collision (`_2`, `_3` with a review reason). `prompt_fingerprint()` is logged at run start so an output can be traced to the prompt that produced it.
 
 ### Windows constraints
 - `str(fp).startswith()` for path checks (not `Path.startswith()` — positional on Windows).
