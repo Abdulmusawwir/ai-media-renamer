@@ -3583,7 +3583,12 @@ def _llamacpp_install_dirs() -> list[Path]:
         ]
         for letter in "CDEFG":
             root = Path(f"{letter}:/")
-            if not root.exists():
+            try:
+                if not root.exists():
+                    continue
+            except OSError:
+                # A disconnected mapped drive or removed device raises instead
+                # of returning False (Windows, e.g. WinError 55); skip it.
                 continue
             dirs += [
                 root / "llama-cpp", root / "llama-cpp" / "models",

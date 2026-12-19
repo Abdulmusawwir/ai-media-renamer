@@ -699,6 +699,25 @@ def test_parse_launcher_accepts_inline_flag_values(tmp_path):
     assert profile["extra_args"] == "--temp=0.6"
 
 
+def test_install_dirs_survive_a_dead_drive(monkeypatch):
+    """A disconnected mapped drive raises OSError from exists(); discovery skips it."""
+    monkeypatch.setattr(engine, "_is_windows", lambda: True)
+    monkeypatch.setattr(engine, "config", {"model": {"llamacpp": {}}})
+    real_exists = engine.Path.exists
+
+    def fake_exists(self):  # noqa: ANN001 - mirrors Path.exists
+        if str(self) == "E:\\":
+            raise OSError(55, "The specified network resource or device is no longer available")
+        return real_exists(self)
+
+    monkeypatch.setattr(engine.Path, "exists", fake_exists)
+
+    dirs = engine._llamacpp_install_dirs()
+
+    assert dirs  # the healthy drives are still scanned
+    assert all(not str(d).startswith("E:") for d in dirs)
+
+
 def test_find_llamacpp_server_prefers_configured_then_detected(monkeypatch, tmp_path):
     exe = _file(tmp_path / "install" / "llama-server.exe")
     monkeypatch.setattr(engine, "LLAMACPP_SERVER_EXE", "llama-server.exe")
