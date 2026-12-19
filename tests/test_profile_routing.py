@@ -212,6 +212,49 @@ class TestCategoryHintBlock:
             assert word in block, word
 
 
+class TestPromptConsistency:
+    """One category list, shared tag/role rules, and live/default parity."""
+
+    def _profiles(self):
+        return tuple(engine.config["prompt_profiles"]["profiles"])
+
+    def test_allowed_categories_header_appears_exactly_once(self):
+        for name in self._profiles():
+            with engine.profile_scope(name):
+                prompt = engine.get_active_prompt()
+            assert prompt.count("ALLOWED CATEGORIES") == 1, name
+
+    def test_every_allowed_category_is_present(self):
+        for name in self._profiles():
+            with engine.profile_scope(name):
+                prompt = engine.get_active_prompt()
+                allowed = engine.get_active_categories()
+            for category in allowed:
+                assert f'"{category}"' in prompt, (name, category)
+
+    def test_tag_rules_present(self):
+        block = engine.FILENAME_STYLE_BLOCK
+        assert "At most 8 tags, lowercase, no duplicates" in block
+        assert '"abstract", "background", "video", "clip", "image"' in block
+        assert "Prefer concrete words" in block
+        assert "complement the filename instead of repeating it" in block
+
+    def test_topic_and_description_roles_present(self):
+        block = engine.FILENAME_STYLE_BLOCK
+        assert "topic is the single most salient subject" in block
+        assert "never repeat the same words in topic, description and new_filename" in block
+
+    def test_config_and_default_agree_on_every_profile_prompt(self):
+        root = Path(__file__).resolve().parent.parent
+        live = json.loads((root / "config.json").read_text(encoding="utf-8"))
+        default = json.loads((root / "config.default.json").read_text(encoding="utf-8"))
+        live_profiles = live["prompt_profiles"]["profiles"]
+        default_profiles = default["prompt_profiles"]["profiles"]
+        assert set(live_profiles) == set(default_profiles)
+        for name, profile in live_profiles.items():
+            assert profile["prompt"] == default_profiles[name]["prompt"], name
+
+
 class TestRunAnalysisRouting:
     def test_mixed_batch_uses_routed_profiles(self, tmp_path, monkeypatch):
         img = tmp_path / "clip.jpg"

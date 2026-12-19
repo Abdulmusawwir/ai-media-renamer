@@ -319,11 +319,9 @@ def get_profile_prompt(profile_name: str) -> str:
     cats = get_profile_categories(profile_name)
     cat_str = "\n".join(f'   - "{c}"' for c in cats)
 
-    for needle in ("the allowed categories list", "the allowed list"):
-        if needle in raw:
-            raw = raw.replace(needle, f"this list:\n{cat_str}")
-            break
-
+    # The category list is expanded in exactly one place: the constraint below.
+    # Keeping it dynamic means the full per-profile list is always sent, and a
+    # profile prompt can never drift into a stale, incomplete static copy.
     constraint = (
         f"\n\nIMPORTANT — ALLOWED CATEGORIES (use ONLY these, never invent new ones):\n{cat_str}"
     )
@@ -359,7 +357,17 @@ FILENAME STYLE (applies to new_filename):
 - Use lowercase ASCII letters, digits and underscores only: no spaces, no #, :, ?, /, \\,
   quotes, and no non-ASCII characters.
 - Keep new_filename at most 60 characters. If it is longer, drop the least important
-  word or shorten one - never cut a word in half."""
+  word or shorten one - never cut a word in half.
+
+TOPIC AND DESCRIPTION (applies to topic, description and new_filename):
+- topic is the single most salient subject; description adds context the topic does not
+  already say; never repeat the same words in topic, description and new_filename.
+
+TAGS (applies to tags):
+- At most 8 tags, lowercase, no duplicates, never the chosen category's words.
+- No generic filler ("abstract", "background", "video", "clip", "image").
+- Prefer concrete words (subject, colour, motion, mood, material), and let tags
+  complement the filename instead of repeating it."""
 
 # Common overlay subjects mapped to the existing taxonomy, so a model picks the
 # closest category instead of stretching one (wings are not "geometric").
