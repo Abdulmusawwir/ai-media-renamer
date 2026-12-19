@@ -1369,3 +1369,60 @@ def test_installed_models_drops_local_hints_for_a_remote_server(monkeypatch):
     assert result.hardware.gpus == []
     assert result.models[0].fit is None
     assert result.profiles[0].fit is None
+
+
+# ---------------------------------------------------------------------------
+# Path helpers: Windows long paths and macOS Unicode normalisation
+# ---------------------------------------------------------------------------
+
+
+def test_extended_path_prefixes_a_long_windows_path(monkeypatch):
+    monkeypatch.setattr(engine, "_is_windows", lambda: True)
+    long_path = "C:\\media\\" + "a" * 300
+
+    assert engine.extended_path(long_path) == "\\\\?\\" + long_path
+
+
+def test_extended_path_leaves_short_and_prefixed_windows_paths(monkeypatch):
+    monkeypatch.setattr(engine, "_is_windows", lambda: True)
+    short = "C:\\media\\clip.mp4"
+    already = "\\\\?\\C:\\media\\" + "a" * 300
+
+    assert engine.extended_path(short) == short
+    assert engine.extended_path(already) == already
+
+
+def test_extended_path_maps_unc_shares(monkeypatch):
+    monkeypatch.setattr(engine, "_is_windows", lambda: True)
+    unc = "\\\\server\\share\\" + "a" * 300
+
+    assert engine.extended_path(unc) == "\\\\?\\UNC\\server\\share\\" + "a" * 300
+
+
+def test_extended_path_resolves_a_relative_path_first(monkeypatch, tmp_path):
+    import os
+
+    monkeypatch.setattr(engine, "_is_windows", lambda: True)
+    monkeypatch.chdir(tmp_path)
+    relative = "a" * 300
+
+    assert engine.extended_path(relative) == "\\\\?\\" + os.path.abspath(relative)
+
+
+def test_extended_path_is_a_no_op_off_windows(monkeypatch):
+    monkeypatch.setattr(engine, "_is_windows", lambda: False)
+    long_path = "C:\\media\\" + "a" * 300
+
+    assert engine.extended_path(long_path) == long_path
+
+
+def test_path_key_normalises_nfd_on_macos(monkeypatch):
+    monkeypatch.setattr(engine, "_is_macos", lambda: True)
+
+    assert engine._path_key("cafe\u0301.gguf") == engine._path_key("caf\u00e9.gguf")
+
+
+def test_path_key_keeps_nfd_distinct_elsewhere(monkeypatch):
+    monkeypatch.setattr(engine, "_is_macos", lambda: False)
+
+    assert engine._path_key("cafe\u0301.gguf") != engine._path_key("caf\u00e9.gguf")

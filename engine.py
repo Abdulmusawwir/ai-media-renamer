@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 from collections.abc import Callable
 from contextlib import contextmanager
 from logging.handlers import RotatingFileHandler
@@ -1524,6 +1525,34 @@ _IMAGE_FORMAT_HINTS = {
     ".tiff": "some TIFF variants are unsupported; convert it to PNG or JPEG first",
 }
 
+# One probe per process: None = not checked yet. A build listing a decoder is
+# not a promise that a given file decodes, so this only chooses the wording.
+_HEIC_DECODER_CACHE: bool | None = None
+
+
+def _heic_decoder_available() -> bool:
+    """Return whether this FFmpeg build lists a HEIC/HEIF decoder.
+
+    Cached for the process and never raises: a missing or broken FFmpeg just
+    means the conservative "needs HEIF support" wording is used.
+    """
+    global _HEIC_DECODER_CACHE
+    if _HEIC_DECODER_CACHE is not None:
+        return _HEIC_DECODER_CACHE
+    available = False
+    try:
+        result = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-decoders"],
+            capture_output=True, text=True, timeout=10,
+            creationflags=_NO_WINDOW,
+        )
+        listing = f"{result.stdout or ''}\n{result.stderr or ''}".lower()
+        available = bool(re.search(r"\b(heic|heif)\b", listing))
+    except Exception:
+        available = False
+    _HEIC_DECODER_CACHE = available
+    return available
+
 
 def describe_extraction_failure(path: str | Path, kind: str) -> str:
     """Explain a failed extraction without claiming an unreadable format works.
@@ -1540,6 +1569,13 @@ def describe_extraction_failure(path: str | Path, kind: str) -> str:
     if kind != 'image':
         return "extraction failed"
     label = suffix or "image"
+    if suffix in (".heic", ".heif"):
+        if _heic_decoder_available():
+            return (
+                f"could not decode {label}: this file may be corrupt or use an "
+                "unsupported variant; convert it to JPEG or PNG if it keeps failing"
+            )
+        return f"could not decode {label}: {_IMAGE_FORMAT_HINTS[suffix]}"
     hint = _IMAGE_FORMAT_HINTS.get(suffix)
     if hint:
         return f"could not decode {label}: {hint}"
@@ -1861,9 +1897,22 @@ _write_document_metadata = _engine_commit._write_document_metadata
 _sanitize_metadata_value = _engine_commit._sanitize_metadata_value
 _safe_stem = _engine_commit._safe_stem
 _remove_partial_copy = _engine_commit._remove_partial_copy
-_commit_move = _engine_commit._commit_move
 _commit_result = _engine_commit._commit_result
 _exiftool_output_has_error = _engine_commit._exiftool_output_has_error
+
+
+def _commit_move(
+    old_path: Path,
+    final_folder: Path,
+    base_stem: str,
+    suffix: str,
+    skip_rename: bool,
+) -> Path:
+    """Facade wrapper: the actual move/copy gets the long-path adapter."""
+    return _engine_commit._commit_move(
+        old_path, final_folder, base_stem, suffix, skip_rename,
+        fs_path=extended_path,
+    )
 
 
 def _build_commit_args(asset: dict[str, Any], target_file: Path) -> list[str]:
@@ -1896,6 +1945,7 @@ def _execute_commit_structured(
         document_extensions=DOCUMENT_EXTENSIONS,
         audio_extensions=AUDIO_EXTENSIONS,
         video_extensions=VIDEO_EXTENSIONS,
+        fs_path=extended_path,
     )
 
 
@@ -1914,6 +1964,7 @@ def execute_commit(
         document_extensions=DOCUMENT_EXTENSIONS,
         audio_extensions=AUDIO_EXTENSIONS,
         video_extensions=VIDEO_EXTENSIONS,
+        fs_path=extended_path,
     )
 
 
@@ -1932,6 +1983,7 @@ def _execute_commit_batch_structured(
         document_extensions=DOCUMENT_EXTENSIONS,
         audio_extensions=AUDIO_EXTENSIONS,
         video_extensions=VIDEO_EXTENSIONS,
+        fs_path=extended_path,
     )
 
 
@@ -1950,6 +2002,7 @@ def execute_commit_batch(
         document_extensions=DOCUMENT_EXTENSIONS,
         audio_extensions=AUDIO_EXTENSIONS,
         video_extensions=VIDEO_EXTENSIONS,
+        fs_path=extended_path,
     )
 
 
@@ -2076,6 +2129,7 @@ def rollback_last_batch(batch_id: str | None = None) -> dict[str, Any]:
         undo_dir=UNDO_DIR,
         undo_log_file=UNDO_LOG_FILE,
         exif_factory=ExifToolSession,
+        fs_path=extended_path,
     )
 
 
@@ -2992,12 +3046,26 @@ def stop_llamacpp_server() -> bool:
         return _stop_owned_process_locked()
 
 
+def _normalise_path_text(text: str) -> str:
+    """Return ``text`` in NFC on macOS, unchanged everywhere else.
+
+    macOS stores filenames decomposed (NFD) while user input is usually
+    precomposed (NFC), so two spellings of the same name must compare equal
+    there. Windows and Linux preserve whatever bytes they were given, so their
+    behaviour must not change.
+    """
+    if _is_macos():
+        return unicodedata.normalize("NFC", text)
+    return text
+
+
 def _path_key(path: str | Path) -> str:
     """Return a case-insensitive identity for a path (Windows-aware)."""
     try:
-        return str(Path(path).resolve()).lower()
+        resolved = str(Path(path).resolve())
     except OSError:
-        return str(path).lower()
+        resolved = str(path)
+    return _normalise_path_text(resolved).lower()
 
 
 def _pair_mmproj(model_path: Path, projectors: list[Path],
@@ -3546,6 +3614,40 @@ def parse_llamacpp_launcher(path: str | Path) -> list[dict[str, Any]]:
 def _is_windows() -> bool:
     """Return whether the app runs on Windows (tests monkeypatch this)."""
     return os.name == "nt"
+
+
+def _is_macos() -> bool:
+    """Return whether the app runs on macOS (tests monkeypatch this)."""
+    return sys.platform == "darwin"
+
+
+# Windows caps most paths at 260 characters unless LongPathsEnabled is set.
+# Prefixing with the extended-length marker opts a single call out of the cap;
+# 240 leaves room for the suffixes the OS appends (e.g. ``.mp4`` or ``_1``).
+_LONG_PATH_THRESHOLD = 240
+
+
+def extended_path(path: str | Path) -> str:
+    """Return ``path`` ready for a filesystem call that may exceed MAX_PATH.
+
+    On Windows a long, absolute path is prefixed with ``\\\\?\\`` (UNC paths
+    become ``\\\\?\\UNC\\server\\share\\...``); short paths, already-prefixed
+    paths and every non-Windows platform are returned unchanged. Use this only
+    for the file operation itself - never for display, logging, metadata or
+    comparisons, which must keep the ordinary path.
+    """
+    raw = str(path)
+    if not _is_windows() or raw.startswith("\\\\?\\"):
+        return raw
+    try:
+        absolute = os.path.abspath(raw)
+    except (OSError, ValueError):
+        return raw
+    if len(absolute) < _LONG_PATH_THRESHOLD:
+        return raw
+    if absolute.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + absolute[2:]
+    return "\\\\?\\" + absolute
 
 
 def _llamacpp_install_dirs() -> list[Path]:

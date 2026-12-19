@@ -179,6 +179,32 @@ class TestExtractionFailureMessages:
         assert ".heic" in message
         assert "convert" in message.lower()
 
+    def test_heic_failure_with_a_decoder_blames_the_file(self, monkeypatch):
+        monkeypatch.setattr("engine._heic_decoder_available", lambda: True)
+        message = describe_extraction_failure("photo.heic", "image")
+        assert ".heic" in message
+        assert "corrupt" in message and "unsupported variant" in message
+        assert "HEIF support" not in message
+        assert "convert" in message.lower()
+
+    def test_heic_failure_without_a_decoder_asks_for_heif_support(self, monkeypatch):
+        monkeypatch.setattr("engine._heic_decoder_available", lambda: False)
+        message = describe_extraction_failure("photo.heic", "image")
+        assert ".heic" in message
+        assert "HEIF support" in message
+
+    def test_heic_decoder_probe_never_raises(self, monkeypatch):
+        import engine
+
+        def boom(*_args, **_kwargs):
+            raise OSError("ffmpeg is gone")
+
+        monkeypatch.setattr(engine, "_HEIC_DECODER_CACHE", None)
+        monkeypatch.setattr(engine.subprocess, "run", boom)
+        assert engine._heic_decoder_available() is False
+        assert engine._HEIC_DECODER_CACHE is False
+        monkeypatch.setattr(engine, "_HEIC_DECODER_CACHE", None)
+
     def test_video_failure_keeps_the_generic_message(self, tmp_path: Path):
         clip = tmp_path / "clip.mp4"
         clip.write_bytes(b"not really mp4")
