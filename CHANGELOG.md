@@ -33,7 +33,7 @@
 - **Better replies:** a malformed answer is repaired once with the parse error, and each request has a configurable timeout (`model.llamacpp.request_timeout_s`, default 900 s) reported readably.
 - **Model picker:** GGUF architecture, experts and trained context are shown, with a warning when a launcher asks for more context than the model was trained for; external and remote servers are labelled and never restarted; the page's duplicated provider/context/model blocks are gone.
 - **Vision pre-check:** a batch containing images is blocked up front, with a link to Models, when the active model cannot read images.
-- **Wider machines:** model discovery covers macOS/Linux locations, launcher scripts are read whatever their encoding (UTF-16 BOM, cp1252), and HEIC/RAW/TIFF extraction failures say what to convert instead of a bare "extraction failed".
+- **Wider machines:** model discovery covers macOS/Linux locations, launcher scripts are read whatever their encoding (UTF-16 BOM, cp1252), HEIC/RAW/TIFF extraction failures say what to convert instead of a bare "extraction failed" (and the HEIC wording now distinguishes a missing decoder from a bad file), long-path moves work on Windows even with LongPathsEnabled off, macOS NFD filenames compare correctly, and a disconnected mapped drive no longer crashes model discovery.
 - **`scripts/model_matrix.py`:** the model-comparison harness (profile match, per-asset timings, JSON report, `--dry-run`) is now a documented repo tool.
 
 ### Modernization

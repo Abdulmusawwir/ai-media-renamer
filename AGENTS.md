@@ -136,6 +136,9 @@ pwsh scripts/cargo-test-gnu.ps1                # Rust tests on the local MinGW t
 ### Windows constraints
 - `str(fp).startswith()` for path checks (not `Path.startswith()` — positional on Windows).
 - `Path.rename()` fails cross-drive — use `shutil.move()`.
+- Long paths: pass `extended_path()` (the `\\?\` prefix, UNC-aware, idempotent, no-op below 240 chars) ONLY to the real move/copy/unlink calls in `engine_commit`/`engine_undo`; never to paths that are displayed, logged, compared or stored in staging rows/undo records.
+- Probing arbitrary drives/folders must tolerate `OSError`: a disconnected mapped drive raises (e.g. WinError 55) instead of returning False, and `Path.exists()` propagates it on Python 3.12.
+- macOS returns NFD filenames: `_path_key()` normalises to NFC on darwin only (`_is_macos()`), so do not normalise elsewhere.
 
 ---
 
