@@ -45,6 +45,7 @@ apply_naming_template = _engine_naming.apply_naming_template
 colour_conflict = _engine_naming.colour_conflict
 detect_dominant_colour = _engine_naming.detect_dominant_colour
 normalize_category = _engine_naming.normalize_category
+normalize_tags = _engine_naming.normalize_tags
 preview_is_flat = _engine_naming.preview_is_flat
 sanitize_name = _engine_naming.sanitize_name
 truncate_filename = _engine_naming.truncate_filename
@@ -425,6 +426,16 @@ def get_active_prompt() -> str:
         prompt += FILENAME_STYLE_BLOCK
         prompt += CATEGORY_HINT_BLOCK
     return prompt
+
+
+def prompt_fingerprint() -> str:
+    """Short stable hash of the active prompt, logged once at run start.
+
+    Two runs that share a fingerprint used the same prompt text; changing a
+    profile prompt or a shared block changes it, so a bad name can be traced
+    back to the prompt that produced it.
+    """
+    return hashlib.sha1(get_active_prompt().encode("utf-8")).hexdigest()[:8]
 
 
 def set_active_profile(name: str) -> None:

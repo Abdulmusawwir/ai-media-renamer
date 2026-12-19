@@ -163,3 +163,72 @@ def test_a_duplicate_row_can_be_analyzed_again_on_its_own(tmp_path, monkeypatch)
     assert len(out) == 1
     assert out[0]["original_name"] == "second.jpg"
     assert "_dup" not in out[0]["staged_name"]
+
+
+def test_distinct_files_with_the_same_ai_name_get_suffixes(tmp_path, monkeypatch):
+    paths = []
+    for index, name in enumerate(("a.jpg", "b.jpg", "c.jpg")):
+        path = tmp_path / name
+        path.write_bytes(f"distinct-{index}".encode())
+        paths.append(path)
+
+    out, calls, _extracts, _events = _run(tmp_path, monkeypatch, paths)
+
+    assert len(calls) == 3  # different content: one AI call each
+    assert [row["staged_name"] for row in out] == [
+        "cat_photo_closeup",
+        "cat_photo_closeup_2",
+        "cat_photo_closeup_3",
+    ]
+    assert "name collision: also used by a.jpg" in out[1]["review_reasons"]
+    assert "name collision: also used by a.jpg" in out[2]["review_reasons"]
+    assert "name collision" not in " ".join(out[0]["review_reasons"])
+
+
+def test_duplicate_rows_keep_their_own_dup_suffix(tmp_path, monkeypatch):
+    first, second = _pair(tmp_path)
+    third = tmp_path / "third.jpg"
+    third.write_bytes(b"different bytes")
+
+    out, calls, _extracts, _events = _run(
+        tmp_path, monkeypatch, [first, second, third]
+    )
+
+    assert len(calls) == 2  # the identical copy reuses first.jpg's result
+    assert [row["staged_name"] for row in out] == [
+        "cat_photo_closeup",
+        "cat_photo_closeup_dup2",
+        "cat_photo_closeup_2",
+    ]
+    assert "duplicate: identical to first.jpg" in out[1]["review_reasons"]
+    assert "name collision: also used by first.jpg" in out[2]["review_reasons"]
+
+
+def test_staged_tags_are_normalised(tmp_path, monkeypatch):
+    def analyze(_call_number):
+        return {
+            "ok": True,
+            "data": {
+                **_OK["data"],
+                "tags": ["Glow", "glow", "clip", "", "abstract", "Spark"],
+            },
+        }
+
+    path = tmp_path / "a.jpg"
+    path.write_bytes(b"bytes")
+
+    out, _calls, _extracts, _events = _run(tmp_path, monkeypatch, [path], analyze=analyze)
+
+    assert out[0]["tags"] == ["glow", "spark"]
+
+
+def test_run_log_records_the_prompt_fingerprint(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(engine, "get_active_prompt", lambda: "a fixed prompt")
+    expected = engine.prompt_fingerprint()
+    path = tmp_path / "a.jpg"
+    path.write_bytes(b"bytes")
+
+    with caplog.at_level("INFO", logger="server.routes.analysis"):
+        _run(tmp_path, monkeypatch, [path])
+
+    assert f"prompt {expected}" in caplog.text

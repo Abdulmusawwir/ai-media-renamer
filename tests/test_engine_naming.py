@@ -35,9 +35,66 @@ def test_facade_reexports_leaf_functions():
     """engine re-exports the leaf functions by assignment, keeping identity."""
     assert engine.sanitize_name is engine_naming.sanitize_name
     assert engine.normalize_category is engine_naming.normalize_category
+    assert engine.normalize_tags is engine_naming.normalize_tags
     assert engine.detect_dominant_colour is engine_naming.detect_dominant_colour
     assert engine.colour_conflict is engine_naming.colour_conflict
     assert engine.preview_is_flat is engine_naming.preview_is_flat
+
+
+def test_normalize_tags_lowercases_strips_and_keeps_order():
+    assert engine_naming.normalize_tags(["  Glow ", "SPARK", "soft Light"]) == [
+        "glow",
+        "spark",
+        "soft light",
+    ]
+
+
+def test_normalize_tags_drops_duplicates_case_insensitively():
+    """First occurrence wins: its position and (lowercased) text are kept."""
+    assert engine_naming.normalize_tags(["Glow", "spark", "glow", "SPARK"]) == [
+        "glow",
+        "spark",
+    ]
+
+
+def test_normalize_tags_drops_empty_values():
+    assert engine_naming.normalize_tags(["", "   ", None, "spark"]) == ["spark"]
+
+
+def test_normalize_tags_drops_category_words():
+    assert engine_naming.normalize_tags(
+        ["particles", "dust_motes", "spark", "red"], category="particles_dust"
+    ) == ["spark", "red"]
+
+
+def test_normalize_tags_drops_generic_filler():
+    assert engine_naming.normalize_tags(
+        ["abstract", "background", "video", "clip", "image", "dark_background", "spark"]
+    ) == ["spark"]
+
+
+def test_normalize_tags_caps_at_eight():
+    tags = [f"tag{i}" for i in range(10)]
+    assert engine_naming.normalize_tags(tags) == tags[:8]
+
+
+def test_normalize_tags_accepts_a_single_string():
+    assert engine_naming.normalize_tags("Glow") == ["glow"]
+
+
+def test_normalize_tags_empty_list():
+    assert engine_naming.normalize_tags([]) == []
+
+
+def test_prompt_fingerprint_is_stable_and_reacts_to_a_changed_block(monkeypatch):
+    monkeypatch.setattr(engine, "get_active_prompt", lambda: "prompt with block A")
+    first = engine.prompt_fingerprint()
+
+    assert first == engine.prompt_fingerprint()
+    assert len(first) == 8
+
+    monkeypatch.setattr(engine, "get_active_prompt", lambda: "prompt with block B")
+    assert engine.prompt_fingerprint() != first
 
 
 def _png_b64(

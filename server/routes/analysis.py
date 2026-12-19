@@ -146,7 +146,7 @@ def _build_asset(path: Path, ai_data: dict, is_text: bool, kind: str, preview: s
     safe_name = engine.sanitize_name(ai_data.get("new_filename") or path.stem)
     category, _fallback = engine.validate_category(ai_data.get("suggested_category"))
     staged_name = safe_name
-    tags = ai_data.get("tags", []) or []
+    tags = engine.normalize_tags(ai_data.get("tags", []) or [], category)
     try:
         source_mtime = path.stat().st_mtime
     except OSError:
@@ -221,6 +221,33 @@ def _duplicate_asset(leader: dict, path: Path, ordinal: int) -> dict:
     return asset
 
 
+def _register_staged_name(name: str, original_name: str, used: dict[str, str]) -> None:
+    """Remember a staged name without changing it (duplicate rows keep _dupN)."""
+    used.setdefault(name.casefold(), original_name)
+
+
+def _dedupe_staged_name(
+    name: str, original_name: str, used: dict[str, str]
+) -> tuple[str, str | None]:
+    """Make ``name`` unique within one run, suffixing _2, _3 ... in input order.
+
+    ``used`` maps a casefolded staged name to the original name that first
+    claimed it (Windows paths are case-insensitive). Returns the possibly
+    suffixed name and, on a collision, a review reason naming the first owner.
+    """
+    key = name.casefold()
+    if key not in used:
+        used[key] = original_name
+        return name, None
+    owner = used[key]
+    ordinal = 2
+    while f"{name}_{ordinal}".casefold() in used:
+        ordinal += 1
+    unique = f"{name}_{ordinal}"
+    used[unique.casefold()] = original_name
+    return unique, f"name collision: also used by {owner}"
+
+
 def _strip_base64_data(value):
     """Copy an event without thumbnail payloads (asset / complete staged)."""
     if isinstance(value, dict):
@@ -259,6 +286,9 @@ def run_analysis(
         staging: list[dict] = []
         total = len(files)
         cancelled = False
+        # Staged names already claimed in this run (casefolded -> first original
+        # name), so two distinct assets with the same AI name never collide.
+        used_names: dict[str, str] = {}
         deps.set_run_state(
             {"id": run_id, "status": "running", "processed": 0, "total": total, "errors": []}
         )
@@ -311,9 +341,10 @@ def run_analysis(
 
         emit(make_event("run_started", total=total))
         logger.info(
-            "analysis start [run %s]: %d file(s); first=%r",
+            "analysis start [run %s]: %d file(s); prompt %s; first=%r",
             run_id,
             total,
+            engine.prompt_fingerprint(),
             files[0] if files else None,
         )
 
@@ -387,6 +418,11 @@ def run_analysis(
                     ordinal = duplicate_ordinals.get(str(leader), 1) + 1
                     duplicate_ordinals[str(leader)] = ordinal
                     asset = _duplicate_asset(leader_asset, path, ordinal)
+                    # The _dupN name is registered, not rewritten: the
+                    # duplicate-row convention stays exactly as it was.
+                    _register_staged_name(
+                        asset["staged_name"], asset["original_name"], used_names
+                    )
                     staging.append(asset)
                     deps.set_active_staging(staging)
                     deps.update_run_state(processed=idx)
@@ -501,6 +537,17 @@ def run_analysis(
                 rendered = engine.apply_case_style(rendered, case_style)
                 rendered = engine.truncate_filename(rendered, max_chars)
                 asset["staged_name"] = rendered
+
+            # Distinct assets can still get the same AI name; suffix the later
+            # ones (_2, _3 ...) in input order and flag them for review.
+            unique_name, collision = _dedupe_staged_name(
+                asset["staged_name"], asset["original_name"], used_names
+            )
+            asset["staged_name"] = unique_name
+            if collision:
+                reasons = list(asset.get("review_reasons") or [])
+                reasons.append(collision)
+                asset["review_reasons"] = reasons
 
             staging.append(asset)
             leader_results[str(path)] = asset

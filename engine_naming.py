@@ -71,6 +71,51 @@ def sanitize_name(raw_name: str) -> str:
     return safe
 
 
+# Words that describe the medium rather than the subject: a tag made only of
+# these adds nothing a search would use.
+GENERIC_TAG_WORDS = frozenset({"abstract", "background", "video", "clip", "image"})
+MAX_TAGS = 8
+
+
+def _tag_words(text: str) -> list[str]:
+    """Lowercase alphanumeric words of a tag (underscores/spaces separate)."""
+    return [word for word in re.split(r"[^a-z0-9]+", str(text).lower()) if word]
+
+
+def normalize_tags(tags: Any, category: str = "", limit: int = MAX_TAGS) -> list[str]:
+    """Clean an AI tag list: lowercase, de-duplicated, capped, no noise words.
+
+    The prompt *asks* for this shape, but a model still returns "Particles",
+    repeats a word, or tags the category/medium, so the same rules are enforced
+    here. A tag is dropped when any of its words is a chosen-category word or a
+    generic filler word. First occurrence wins and order is preserved.
+
+    Args:
+        tags: Raw tag values from the AI reply (a single string counts as one tag).
+        category: The chosen category; its words are never valid tags.
+        limit: Maximum number of tags kept.
+    """
+    if isinstance(tags, str):
+        tags = [tags]
+    category_words = set(_tag_words(category))
+    kept: list[str] = []
+    seen: set[str] = set()
+    for raw in tags or []:
+        if raw is None:
+            continue
+        tag = str(raw).strip().lower()
+        if not tag or tag in seen:
+            continue
+        words = set(_tag_words(tag))
+        if words & category_words or words & GENERIC_TAG_WORDS:
+            continue
+        seen.add(tag)
+        kept.append(tag)
+        if len(kept) >= limit:
+            break
+    return kept
+
+
 def apply_case_style(name: str, style: str) -> str:
     """Transform a name string to the specified case style.
 
