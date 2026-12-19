@@ -339,6 +339,9 @@ def get_active_categories() -> tuple[str, ...]:
 # instead of being repeated (and drifting) across every profile prompt.
 FILENAME_STYLE_BLOCK = """
 
+When several images are given, they are frames from the SAME short clip at different
+moments: describe what happens across them instead of treating each as a separate subject.
+
 FILENAME STYLE (applies to new_filename):
 - Never repeat the chosen category's words (no "abstract_art_", "particles_", "fire_smoke_" prefixes).
 - No generic suffixes or filler ("fx", "vfx", "effect", "animation", "background")
@@ -352,7 +355,11 @@ FILENAME STYLE (applies to new_filename):
   orange is not yellow.
 - Keep the same colour fidelity in overall_visual_summary.
 - Keep 3-6 keywords in snake_case with no spaces; these rules refine the style above,
-  never override a profile's own instructions."""
+  never override a profile's own instructions.
+- Use lowercase ASCII letters, digits and underscores only: no spaces, no #, :, ?, /, \\,
+  quotes, and no non-ASCII characters.
+- Keep new_filename at most 60 characters. If it is longer, drop the least important
+  word or shorten one - never cut a word in half."""
 
 # Common overlay subjects mapped to the existing taxonomy, so a model picks the
 # closest category instead of stretching one (wings are not "geometric").

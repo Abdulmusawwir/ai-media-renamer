@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import engine
 from server.routes import analysis as analysis_route
 
@@ -143,6 +146,50 @@ class TestFilenameStyleBlock:
             prompt = engine.get_active_prompt()
             own = engine.get_profile_prompt("motion_overlays")
         assert prompt.startswith(own)
+
+    MULTI_FRAME_HINT = "frames from the SAME short clip"
+
+    def test_media_profiles_get_multi_frame_hint_exactly_once(self):
+        for name in self.MEDIA_PROFILES:
+            with engine.profile_scope(name):
+                prompt = engine.get_active_prompt()
+            assert prompt.count(self.MULTI_FRAME_HINT) == 1, name
+
+    def test_text_profiles_get_no_multi_frame_hint(self):
+        for name in ("document_naming", "spreadsheet_naming", "audio_naming"):
+            with engine.profile_scope(name):
+                prompt = engine.get_active_prompt()
+            assert self.MULTI_FRAME_HINT not in prompt, name
+
+    def test_alphabet_and_length_rule_present(self):
+        block = engine.FILENAME_STYLE_BLOCK
+        assert "lowercase ASCII letters, digits and underscores only" in block
+        assert "60 characters" in block
+        assert "never cut a word in half" in block
+
+
+class TestPromptContent:
+    """The media prompts tell the truth about people and keep the defaults in sync."""
+
+    CHANGED_PROFILES = TestFilenameStyleBlock.MEDIA_PROFILES
+
+    def test_no_profile_claims_no_humans(self):
+        for name in engine.config["prompt_profiles"]["profiles"]:
+            assert "NO humans" not in engine.get_profile_prompt(name), name
+
+    def test_privacy_guidance_replaces_the_false_premise(self):
+        for name in self.CHANGED_PROFILES:
+            prompt = engine.get_profile_prompt(name)
+            assert "never name or identify anyone" in prompt, name
+
+    def test_config_and_default_carry_the_same_prompts(self):
+        root = Path(__file__).resolve().parent.parent
+        live = json.loads((root / "config.json").read_text(encoding="utf-8"))
+        default = json.loads((root / "config.default.json").read_text(encoding="utf-8"))
+        live_profiles = live["prompt_profiles"]["profiles"]
+        default_profiles = default["prompt_profiles"]["profiles"]
+        for name in self.CHANGED_PROFILES:
+            assert live_profiles[name]["prompt"] == default_profiles[name]["prompt"], name
 
 
 class TestCategoryHintBlock:
