@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -29,6 +29,11 @@ const statusData = vi.hoisted(() => ({
     duration_ms: number | null;
   },
 }));
+// Per-test overrides for the installed models/profile lists (null = default).
+const installedState = vi.hoisted(() => ({
+  models: null as null | Record<string, unknown>[],
+  profiles: null as null | Record<string, unknown>[],
+}));
 
 vi.mock("../hooks/api", () => ({
   useEnvironment: () => ({
@@ -50,7 +55,7 @@ vi.mock("../hooks/api", () => ({
   useInstalledModels: () => ({
     data: {
       model_dir: "C:\\models",
-      models: [
+      models: installedState.models ?? [
         {
           name: "qwen.gguf",
           path: "C:\\models\\qwen.gguf",
@@ -77,7 +82,7 @@ vi.mock("../hooks/api", () => ({
           },
         },
       ],
-      profiles: [
+      profiles: installedState.profiles ?? [
         {
           id: "p1",
           name: "Qwen launcher",
@@ -178,7 +183,7 @@ vi.mock("../store", () => ({
 }));
 
 import Models from "./Models";
-import { ApiError } from "../api/client";
+import { ApiError, type ModelFitLevel } from "../api/client";
 
 const renderPage = () =>
   render(
@@ -187,11 +192,49 @@ const renderPage = () =>
     </MemoryRouter>
   );
 
+const profile = (id: string, label: string, level: ModelFitLevel) => ({
+  id,
+  name: label,
+  alias: label,
+  source: `C:\\scripts\\${id}.bat`,
+  source_name: `${id}.bat`,
+  model_path: `C:\\models\\${id}.gguf`,
+  mmproj_path: null,
+  ctx: 4096,
+  extra_args: "",
+  server_exe: "C:\\llama\\llama-server.exe",
+  vision: false,
+  available: true,
+  warnings: [],
+  fit: { level, message: `fit ${level}`, speed: "" },
+});
+
+const model = (name: string, level: ModelFitLevel) => ({
+  name,
+  path: `C:\\models\\${name}.gguf`,
+  size_bytes: 1024 ** 3,
+  vision: false,
+  mmproj: null,
+  active: false,
+  fit: { level, message: `fit ${level}`, speed: "" },
+  metadata: null,
+});
+
+/** Assert that the given texts appear in the document in this order. */
+const textOrder = (...needles: string[]) => {
+  const text = document.body.textContent ?? "";
+  const positions = needles.map((needle) => text.indexOf(needle));
+  expect(positions.every((position) => position >= 0)).toBe(true);
+  expect(positions).toEqual([...positions].sort((a, b) => a - b));
+};
+
 describe("Models local AI", () => {
   afterEach(() => {
     cleanup();
     activateMutate.mockReset();
     statusData.current = null;
+    installedState.models = null;
+    installedState.profiles = null;
     serverState.current = {
       running: true,
       owned: false,
@@ -382,5 +425,97 @@ describe("Models local AI", () => {
     });
     expect(screen.getByText("llama-server log tail")).toBeTruthy();
     expect(screen.getByText(/failed to load model/)).toBeTruthy();
+  });
+
+  it("sorts launcher profiles and discovered models by fit quality", () => {
+    installedState.profiles = [
+      profile("p-cpu", "Launcher cpu", "cpu"),
+      profile("p-gpu", "Launcher gpu", "gpu"),
+      profile("p-mixed", "Launcher mixed", "mixed"),
+    ];
+    installedState.models = [
+      model("Model too-large", "too_large"),
+      model("Model mixed", "mixed"),
+      model("Model gpu", "gpu"),
+      model("Model cpu", "cpu"),
+      model("Model unknown", "unknown"),
+    ];
+    renderPage();
+    textOrder(
+      "Launcher gpu",
+      "Launcher mixed",
+      "Launcher cpu",
+      "Model gpu",
+      "Model mixed",
+      "Model cpu",
+      "Model too-large",
+      "Model unknown"
+    );
+  });
+
+  it("recommends only the best gpu/mixed entry in each list", () => {
+    installedState.profiles = [
+      profile("p-cpu", "Launcher cpu", "cpu"),
+      profile("p-gpu", "Launcher gpu", "gpu"),
+      profile("p-gpu-second", "Launcher gpu second", "gpu"),
+      profile("p-mixed", "Launcher mixed", "mixed"),
+    ];
+    installedState.models = [
+      model("Model mixed", "mixed"),
+      model("Model gpu", "gpu"),
+      model("Model gpu second", "gpu"),
+      model("Model cpu", "cpu"),
+    ];
+    renderPage();
+
+    // One badge per list, never one per well-fitting entry.
+    expect(screen.getAllByText("Recommended for your PC")).toHaveLength(2);
+
+    const groupCard = screen.getByText("Launcher gpu").closest(".rounded-md");
+    expect(groupCard).not.toBeNull();
+    expect(
+      within(groupCard as HTMLElement).getByText("Recommended for your PC")
+    ).toBeTruthy();
+    expect(
+      within(
+        screen.getByText("Launcher mixed").closest(".rounded-md") as HTMLElement
+      ).queryByText("Recommended for your PC")
+    ).toBeNull();
+
+    const gpuRow = screen.getByText("Model gpu").closest("tr") as HTMLElement;
+    expect(
+      within(gpuRow).getByText("Recommended for your PC")
+    ).toBeTruthy();
+    expect(
+      within(
+        screen.getByText("Model mixed").closest("tr") as HTMLElement
+      ).queryByText("Recommended for your PC")
+    ).toBeNull();
+  });
+
+  it("shows no recommendation when the best fit is cpu or too large", () => {
+    installedState.profiles = [
+      profile("p-too", "Launcher too large", "too_large"),
+      profile("p-cpu", "Launcher cpu", "cpu"),
+    ];
+    installedState.models = [
+      model("Model too-large", "too_large"),
+      model("Model cpu", "cpu"),
+    ];
+    renderPage();
+    expect(screen.queryByText("Recommended for your PC")).toBeNull();
+  });
+
+  it("keeps the existing order inside one fit level", () => {
+    installedState.profiles = [
+      profile("p-gpu-b", "Launcher gpu B", "gpu"),
+      profile("p-gpu-a", "Launcher gpu A", "gpu"),
+    ];
+    installedState.models = [
+      model("Model gpu B", "gpu"),
+      model("Model gpu A", "gpu"),
+    ];
+    renderPage();
+    textOrder("Launcher gpu B", "Launcher gpu A", "Model gpu B", "Model gpu A");
   });
 });

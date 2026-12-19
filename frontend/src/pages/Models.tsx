@@ -22,6 +22,7 @@ import {
   type LocalModelServer,
   type ModelDownloadStatus,
   type ModelFit,
+  type ModelFitLevel,
   type ModelMetadata,
   type TestModelResponse,
 } from "../api/client";
@@ -66,6 +67,14 @@ function ActiveBadge() {
   return (
     <span className={`${BADGE_CLASS} border-ok/30 bg-ok/10 text-ok`}>
       Active
+    </span>
+  );
+}
+
+function RecommendedBadge() {
+  return (
+    <span className={`${BADGE_CLASS} border-ok/30 bg-ok/10 text-ok`}>
+      Recommended for your PC
     </span>
   );
 }
@@ -204,6 +213,43 @@ function groupLauncherProfiles(profiles: LauncherProfile[]): LauncherProfileGrou
   return groups;
 }
 
+/** Best hardware fit first: gpu, mixed, cpu, too_large, unknown. */
+const FIT_ORDER: ModelFitLevel[] = ["gpu", "mixed", "cpu", "too_large", "unknown"];
+
+function fitRank(level: ModelFitLevel | null | undefined): number {
+  const index = level ? FIT_ORDER.indexOf(level) : -1;
+  return index === -1 ? FIT_ORDER.length - 1 : index;
+}
+
+/** Stable sort by fit: entries of the same level keep their input order. */
+function sortByFit<T>(
+  items: T[],
+  level: (item: T) => ModelFitLevel | null | undefined
+): T[] {
+  return items
+    .map((item, index) => ({ item, index, rank: fitRank(level(item)) }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map(({ item }) => item);
+}
+
+/**
+ * A group is as good as its best variant: the same GGUF at a smaller context
+ * may fit while a larger one does not.
+ */
+function groupFitLevel(group: LauncherProfileGroup): ModelFitLevel {
+  let best: ModelFitLevel = "unknown";
+  for (const profile of group.profiles) {
+    const level = profile.fit?.level;
+    if (level && fitRank(level) < fitRank(best)) best = level;
+  }
+  return best;
+}
+
+/** Only a model expected to run well on this machine is worth recommending. */
+function isRecommended(level: ModelFitLevel | null | undefined): boolean {
+  return fitRank(level) <= fitRank("mixed");
+}
+
 /** Label a variant by what actually differs: context, vision, source script. */
 function variantLabel(profile: LauncherProfile): string {
   const parts = [
@@ -248,7 +294,11 @@ function LocalAISection() {
   const running = status.data?.state === "running";
   const busy = activate.isPending || running;
   const availableProfiles = (data?.profiles ?? []).filter((p) => p.available);
-  const profileGroups = groupLauncherProfiles(availableProfiles);
+  const profileGroups = sortByFit(
+    groupLauncherProfiles(availableProfiles),
+    groupFitLevel
+  );
+  const sortedModels = sortByFit(data?.models ?? [], (m) => m.fit?.level);
   const hasChoices =
     availableProfiles.length > 0 || (data?.models.length ?? 0) > 0;
   // A server this app did not start cannot be restarted or unloaded by it;
@@ -527,7 +577,7 @@ function LocalAISection() {
               </div>
             </div>
 
-            {profileGroups.map((group) => {
+            {profileGroups.map((group, index) => {
               const selected =
                 group.profiles.find((p) => p.id === variantChoice[group.key]) ??
                 group.profiles[0];
@@ -554,6 +604,9 @@ function LocalAISection() {
                         {group.label}
                       </span>
                       {selected.vision && <VisionBadge />}
+                      {index === 0 && isRecommended(groupFitLevel(group)) && (
+                        <RecommendedBadge />
+                      )}
                     </div>
                     {modelMetadataLine(selected.metadata) && (
                       <div className="text-[10px] text-text-dim">
@@ -634,7 +687,7 @@ function LocalAISection() {
               );
             })}
 
-            {data.models.length > 0 && (
+            {sortedModels.length > 0 && (
               <div>
                 <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2">
                   <span className="text-xs font-medium text-text-dim">
@@ -659,7 +712,7 @@ function LocalAISection() {
                       </tr>
                     </thead>
                     <tbody>
-                      {data.models.map((m) => (
+                      {sortedModels.map((m, index) => (
                         <tr key={m.path} className="border-b border-border/60">
                           <td className="px-3 py-1.5">
                             <div className="flex flex-wrap items-center gap-1.5">
@@ -667,6 +720,9 @@ function LocalAISection() {
                                 {m.name}
                               </span>
                               {m.active && <ActiveBadge />}
+                              {index === 0 && isRecommended(m.fit?.level) && (
+                                <RecommendedBadge />
+                              )}
                             </div>
                             <div
                               className="text-[10px] text-text-dim"
