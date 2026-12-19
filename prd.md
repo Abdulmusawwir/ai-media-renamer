@@ -46,7 +46,7 @@ Processes bulk deliveries from multiple shooters. Needs to enforce consistent na
 ### AI Analysis Pipeline
 - [x] Phase 1 — Parallel FFmpeg frame extraction with hardware acceleration detection (NVIDIA, Intel QSV, AMF, CPU fallback)
 - [x] High-resolution image downscaling in memory (1024px max edge, no temp files)
-- [x] Single frame extraction (midpoint, fast-seeking via ffmpeg)
+- [x] Video frame extraction (fast-seeking via ffmpeg; the most informative sampled frame, and two frames per video for analysis)
 - [x] Phase 2 — Sequential AI analysis via the local llama.cpp runtime (`llama-server`, OpenAI-compatible API); one result streamed per asset over the WebSocket
 - [x] In-app setup for first-time users (Qwen2.5-VL 7B/2B + Qwen2.5 3B text model for documents/audio), backed by the shared `bootstrap.run_setup_flow` engine
 - [x] Structured AI response parsing with typed error handling
@@ -80,7 +80,7 @@ Processes bulk deliveries from multiple shooters. Needs to enforce consistent na
 - [x] Native click-to-sort column headers
 - [x] CSV export (`GET /api/staging/export`) + CSV import (`POST /api/staging/import`) — exports carry `original_path`; imports keep same-named files in different folders distinct (full-path identity, with a per-row identity for path-less legacy CSVs)
 - [x] Huge folders stay usable in the folder picker: capped first page with real totals, server-side name search beyond it, and long names shown end-preserving with the full name on hover
-- [x] Preview thumbnails (single midpoint frame per video)
+- [x] Preview thumbnails (one representative frame per video)
 - [x] "Sort into categorized subfolders" toggle (`naming.sort_folders`, on by default)
 - [x] "Commit Selected" — only checked rows are processed
 - [x] Collision-safe renaming (appends `_1`, `_2` etc. if target filename exists)

@@ -55,7 +55,7 @@ Facts on disk, not conversation history. Read this before making changes.
 |---|---|---|
 | Python lint | `python -m ruff check .` | passed |
 | Python tests | `python -m pytest -q` | 467 passed, 1 skipped |
-| Version validator | `python scripts/check_versions.py --tag v2.2.6 --latest-json dist/latest.json` | all versions match |
+| Version validator | `python scripts/check_versions.py --tag v2.2.7 --latest-json dist/latest.json` | all versions match |
 | TypeScript | `npx tsc --noEmit -p tsconfig.json` | exit 0 |
 | Frontend tests | `npm test` | 11 files, 51 tests passed |
 | Frontend build | `npm run build` | passed |
