@@ -65,9 +65,13 @@ This is the tool that fixes it.
 
 *AI reviews every file and proposes a filename, category, and searchable tags — all in one editable table.*
 
-<img src="assets/screenshot-setup.png" alt="In-app AI setup asks what you organize and downloads what you need" width="640">
+<img src="assets/screenshot-setup.png" alt="In-app AI setup asks what you organize and reuses your own llama.cpp models when it finds them" width="640">
 
-*One-click in-app setup asks what you organize (videos, photos, docs, audio…) and downloads exactly what you need — in a minimal window styled like the app.*
+*One-click in-app setup asks what you organize (videos, photos, docs, audio…) and downloads exactly what you need — or reuses a llama.cpp model you already have, in a minimal window styled like the app.*
+
+<img src="assets/screenshot-models.png" alt="Models page: your llama.cpp launcher scripts grouped per model with a hardware-fit estimate and a rough time per file" width="760">
+
+*Your own models, one click: launcher scripts are grouped per model, with what the GGUF metadata says, a fit estimate for your hardware, and a rough time per file.*
 
 </div>
 
