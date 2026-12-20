@@ -31,9 +31,9 @@ interface HardwareHint {
 }
 
 /**
- * Advisory frame count for this machine: more frames cost more time, so a
- * small GPU gets fewer. It is a hint only - the shipped default stays 2 so
- * the same file gets the same name on every machine.
+ * Advisory frame count for this machine, mirroring
+ * engine.suggested_video_frames(): more frames cost more time, so a small GPU
+ * gets fewer. Auto follows this; an explicit choice in Settings overrides it.
  */
 export function suggestedFrameCount(hardware?: HardwareHint | null): number | null {
   if (!hardware) return null;
@@ -284,11 +284,17 @@ export default function Settings() {
       ) / 10
     : null;
   const suggestedFrames = suggestedFrameCount(hardware);
-  // Mirror the engine clamp (1-5) so a hand-edited config never empties the select.
-  const configuredFrames = Number((config?.preview as Json | undefined)?.video_frames ?? 2);
-  const videoFrames = Number.isFinite(configuredFrames)
-    ? Math.max(1, Math.min(5, Math.round(configuredFrames)))
-    : 2;
+  // Auto is the absence of a choice - or the 0 sentinel Settings saves when
+  // the user picks Auto again. An explicit 1-5 is the user's own choice,
+  // clamped like the engine so a hand-edited config never empties the select.
+  const rawFrames = (config?.preview as Json | undefined)?.video_frames;
+  const parsedFrames = rawFrames === undefined || rawFrames === null ? NaN : Number(rawFrames);
+  const explicitFrames =
+    Number.isFinite(parsedFrames) && parsedFrames > 0
+      ? Math.max(1, Math.min(5, Math.round(parsedFrames)))
+      : null;
+  const effectiveFrames = explicitFrames ?? suggestedFrames ?? 2;
+  const selectFrames = explicitFrames === null ? "auto" : String(explicitFrames);
 
   const llamacpp = ((config?.model as Json | undefined)?.llamacpp as Json | undefined) ?? {};
   const modelDir = String(llamacpp.model_dir ?? "").trim();
@@ -338,12 +344,14 @@ export default function Settings() {
     }
   };
 
-  const saveVideoFrames = async (value: number) => {
+  const saveVideoFrames = async (value: number | null) => {
     setFramesError("");
     try {
-      const res = await put.mutateAsync({ preview: { video_frames: value } });
+      // 0 is the Auto sentinel: the engine treats absent and 0 the same, and
+      // a deep-merged patch cannot delete the key outright.
+      const res = await put.mutateAsync({ preview: { video_frames: value ?? 0 } });
       setConfig(res);
-      toast.success("Video frames saved.");
+      toast.success(value === null ? "Video frames set to Auto." : "Video frames saved.");
     } catch (err) {
       setFramesError(err instanceof Error ? err.message : String(err));
       toast.error("Could not save video frames.");
@@ -629,10 +637,15 @@ export default function Settings() {
           <select
             id="video-frames"
             className="rounded-md border border-border bg-bg px-2 py-1 text-sm"
-            value={videoFrames}
+            value={selectFrames}
             disabled={put.isPending}
-            onChange={(e) => void saveVideoFrames(Number(e.target.value))}
+            onChange={(e) =>
+              void saveVideoFrames(e.target.value === "auto" ? null : Number(e.target.value))
+            }
           >
+            <option value="auto">
+              Auto{suggestedFrames !== null ? ` (${suggestedFrames} for your PC)` : ""}
+            </option>
             {[1, 2, 3, 4, 5].map((n) => (
               <option key={n} value={n}>
                 {n}
@@ -640,7 +653,8 @@ export default function Settings() {
             ))}
           </select>
           <span className="text-xs text-text-dim">
-            {videoFrames === 1 ? "frame" : "frames"} sent to the model per video
+            {effectiveFrames === 1 ? "frame" : "frames"} sent to the model per video
+            {explicitFrames === null ? " (auto)" : ""}
           </span>
         </div>
         {suggestedFrames !== null && hardwareGb !== null && (
@@ -649,8 +663,9 @@ export default function Settings() {
               ? `Your GPU has ${hardwareGb.toFixed(1)} GB`
               : `Your machine has ${hardwareGb.toFixed(1)} GB RAM (no GPU detected)`}{" "}
             - {suggestedFrames} {suggestedFrames === 1 ? "frame" : "frames"} balances detail and
-            speed; more frames cost more time. The default stays 2 so the same file gets the same
-            name on every machine.
+            speed; more frames cost more time. Auto follows this suggestion, and picking a number
+            overrides it. More frames help when the content changes quickly (effects, short
+            clips); they rarely change the name of ordinary footage.
           </p>
         )}
         {framesError && <InlineError message={framesError} />}

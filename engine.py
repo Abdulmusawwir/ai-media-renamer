@@ -294,7 +294,6 @@ def _minimal_config() -> dict[str, Any]:
             "image_max_edge": 384,
             "video_grid_scale": 300,
             "extraction_workers": 0,
-            "video_frames": 2,
         },
         "naming": {"case_style": "snake_case", "max_filename_chars": 0, "sort_folders": True},
         "naming_templates": {"default": "{topic}_{description}"},
@@ -512,12 +511,10 @@ MODEL_NUM_CTX = config['model']['num_ctx']
 IMAGE_PREVIEW_MAX_EDGE = config['preview']['image_max_edge']
 VIDEO_GRID_SCALE = config['preview']['video_grid_scale']
 EXTRACTION_WORKERS = _resolve_workers(config['preview'].get('extraction_workers', 0))
-# Frames sent to the vision model per video (1-5). One frame cannot cover
-# motion: an overlay visible for 0.2 s is blank in most frames.
-try:
-    VIDEO_FRAME_COUNT = max(1, min(5, int(config['preview'].get('video_frames', 2))))
-except (TypeError, ValueError):
-    VIDEO_FRAME_COUNT = 2
+# Frames sent to the vision model per video (1-5) are resolved lazily:
+# ``preview.video_frames`` absent or 0 means "auto" (hardware-derived, see
+# ``suggested_video_frames``), an explicit 1-5 is the user's choice. One frame
+# cannot cover motion: an overlay visible for 0.2 s is blank in most frames.
 
 DEFAULT_CASE_STYLE = config.get('naming', {}).get('case_style', 'title_case')
 DEFAULT_MAX_FILENAME_CHARS = config.get('naming', {}).get('max_filename_chars', 0)
@@ -576,7 +573,7 @@ def reload_config() -> None:
     global EXTRACTION_WORKERS, DEFAULT_CASE_STYLE, DEFAULT_MAX_FILENAME_CHARS
     global DEFAULT_SORT_FOLDERS
     global NAMED_TEMPLATES, DEFAULT_TEMPLATE_STRING, PROMPT_PROFILES, CURRENT_PROVIDER
-    global IMAGE_PREVIEW_MAX_EDGE, VIDEO_GRID_SCALE, VIDEO_FRAME_COUNT, DOCUMENT_EXTENSIONS, CONFIG_LOAD_ERROR
+    global IMAGE_PREVIEW_MAX_EDGE, VIDEO_GRID_SCALE, DOCUMENT_EXTENSIONS, CONFIG_LOAD_ERROR
     global LOG_DIR
     try:
         config = load_config(quiet=True)
@@ -599,10 +596,6 @@ def reload_config() -> None:
     MODEL_NUM_CTX = config['model']['num_ctx']
     IMAGE_PREVIEW_MAX_EDGE = config['preview']['image_max_edge']
     VIDEO_GRID_SCALE = config['preview']['video_grid_scale']
-    try:
-        VIDEO_FRAME_COUNT = max(1, min(5, int(config['preview'].get('video_frames', 2))))
-    except (TypeError, ValueError):
-        VIDEO_FRAME_COUNT = 2
     EXTRACTION_WORKERS = _resolve_workers(config['preview'].get('extraction_workers', 0))
     DEFAULT_CASE_STYLE = config.get('naming', {}).get('case_style', 'title_case')
     DEFAULT_MAX_FILENAME_CHARS = config.get('naming', {}).get('max_filename_chars', 0)
@@ -1264,12 +1257,34 @@ def _extract_frame_to_base64(video_path: str | Path, hw_accel: str | None) -> st
     return _extract_frame_at_offset_to_base64(video_path, offset, hw_accel)
 
 
+def effective_video_frame_count() -> int:
+    """Frames per video: the user's explicit 1-5 choice, else the hardware suggestion.
+
+    ``preview.video_frames`` absent (never chosen) or 0 (the "Auto" sentinel
+    saved by Settings) means auto; any other number is the user's choice and
+    is clamped to the supported 1-5 range.
+    """
+    try:
+        raw = config.get('preview', {}).get('video_frames')
+    except AttributeError:  # a malformed config entry must not break a run
+        raw = None
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        value = 0
+    if value <= 0:
+        return suggested_video_frames()
+    return max(1, min(5, value))
+
+
 def _clamp_video_frame_count(frame_count: int | None) -> int:
     """Clamp a requested per-video frame count to the supported 1-5 range."""
+    if frame_count is None:
+        return effective_video_frame_count()
     try:
         count = int(frame_count)
     except (TypeError, ValueError):
-        count = VIDEO_FRAME_COUNT
+        return effective_video_frame_count()
     return max(1, min(5, count))
 
 
@@ -4067,6 +4082,48 @@ def hardware_info(refresh: bool = False) -> dict[str, Any]:
     _HARDWARE_CACHE = info
     _HARDWARE_CACHE_AT = now
     return info
+
+
+def suggested_video_frames() -> int:
+    """Hardware-derived frame count for video analysis (1-5, never 0).
+
+    More frames help a fast-changing clip, but each one costs a vision call,
+    so a small machine gets fewer. The mapping is deliberately coarse:
+
+    - With a GPU, by total VRAM: under 8 GB -> 1, 8-15 GB -> 2,
+      16-31 GB -> 3, 32 GB and up -> 4.
+    - Without a GPU, by system RAM: under 32 GB -> 1, 32-63 GB -> 2,
+      64 GB and up -> 3 (a CPU-only setup is slower, so it tops out lower).
+
+    Unknown hardware (0 MB) falls into the smallest bucket, so a failed probe
+    never inflates a run.
+    """
+    hardware = hardware_info()
+    try:
+        vram_mb = int(hardware.get("vram_total_mb") or 0)
+    except (TypeError, ValueError):
+        vram_mb = 0
+    if vram_mb > 0:
+        if vram_mb < 8 * 1024:
+            frames = 1
+        elif vram_mb < 16 * 1024:
+            frames = 2
+        elif vram_mb < 32 * 1024:
+            frames = 3
+        else:
+            frames = 4
+    else:
+        try:
+            ram_mb = int(hardware.get("ram_mb") or 0)
+        except (TypeError, ValueError):
+            ram_mb = 0
+        if ram_mb < 32 * 1024:
+            frames = 1
+        elif ram_mb < 64 * 1024:
+            frames = 2
+        else:
+            frames = 3
+    return max(1, min(5, frames))
 
 
 def _gigabytes(megabytes: float) -> str:

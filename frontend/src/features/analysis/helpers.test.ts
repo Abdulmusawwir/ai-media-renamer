@@ -4,6 +4,7 @@ import {
   VISION_MODEL_REQUIRED,
   estimateRemainingMsFromDurations,
   formatRawReplyLine,
+  formatRunEstimate,
   median,
   visionBlockReason,
 } from "./helpers";
@@ -70,6 +71,39 @@ describe("formatRawReplyLine", () => {
     expect(formatRawReplyLine("   \n ")).toBeNull();
     expect(formatRawReplyLine(undefined)).toBeNull();
     expect(formatRawReplyLine(null)).toBeNull();
+  });
+});
+
+describe("formatRunEstimate", () => {
+  it("multiplies the mean and the low-high spread by the file count", () => {
+    expect(formatRunEstimate(12, "~2.5 min per asset (1-6.5 min)")).toBe(
+      "12 files - roughly 30 min (12-78 min) with this model",
+    );
+  });
+
+  it("keeps seconds for a short run and switches to minutes past 90 s", () => {
+    expect(formatRunEstimate(4, "~15 s per asset")).toBe(
+      "4 files - roughly 60 s with this model",
+    );
+    expect(formatRunEstimate(10, "~15 s per asset")).toBe(
+      "10 files - roughly 2.5 min with this model",
+    );
+  });
+
+  it("uses the singular for one file", () => {
+    expect(formatRunEstimate(1, "~2 min per asset")).toBe(
+      "1 file - roughly 2 min with this model",
+    );
+  });
+
+  it("hides an unknown or empty hint", () => {
+    expect(formatRunEstimate(5, "")).toBeNull();
+    expect(formatRunEstimate(5, undefined)).toBeNull();
+    expect(formatRunEstimate(5, "estimated per asset")).toBeNull();
+  });
+
+  it("hides the line when nothing is queued", () => {
+    expect(formatRunEstimate(0, "~2.5 min per asset (1-6.5 min)")).toBeNull();
   });
 });
 

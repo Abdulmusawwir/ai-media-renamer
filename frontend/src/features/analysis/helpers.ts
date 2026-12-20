@@ -123,6 +123,56 @@ export function visionBlockReason(
 export const RAW_REPLY_LOG_LIMIT = 160;
 
 /**
+ * A short "what this run will cost" line from the active model's speed hint.
+ *
+ * `speedHint` is the models endpoint's `fit.speed`, e.g.
+ * "~2.5 min per asset (1-6.5 min)" or "~15 s per asset": the first number is
+ * the measured mean and the parenthetical, when present, is the low-high
+ * spread. Both are multiplied by the queued file count; nothing new is
+ * estimated here. Null when there is nothing honest to show (no files, or an
+ * unknown/empty hint).
+ */
+export function formatRunEstimate(
+  fileCount: number,
+  speedHint: string | null | undefined,
+): string | null {
+  if (!Number.isFinite(fileCount) || fileCount <= 0) return null;
+  const hint = (speedHint ?? "").trim();
+  const meanMatch = hint.match(/~?\s*([\d.]+)\s*(s|min)\b/i);
+  if (!meanMatch) return null;
+  const mean = Number(meanMatch[1]);
+  if (!Number.isFinite(mean) || mean <= 0) return null;
+  const meanUnit = meanMatch[2].toLowerCase() === "s" ? "s" : "min";
+
+  const rangeMatch = hint.match(/\(\s*([\d.]+)\s*-\s*([\d.]+)\s*(s|min)\s*\)/i);
+  const range =
+    rangeMatch && Number(rangeMatch[1]) > 0 && Number(rangeMatch[2]) > 0
+      ? {
+          low: Number(rangeMatch[1]),
+          high: Number(rangeMatch[2]),
+          unit: rangeMatch[3].toLowerCase() === "s" ? "s" : "min",
+        }
+      : null;
+
+  const files = `${fileCount} ${fileCount === 1 ? "file" : "files"}`;
+  let rangeText = "";
+  if (range) {
+    const lowText = formatDuration(range.low * fileCount, range.unit);
+    const highText = formatDuration(range.high * fileCount, range.unit);
+    // Same unit on both ends reads better as "12-78 min" than "12 min-78 min".
+    const lowShort = range.unit === meanUnit ? lowText.replace(/ (s|min)$/, "") : lowText;
+    rangeText = ` (${lowShort}-${highText})`;
+  }
+  return `${files} - roughly ${formatDuration(mean * fileCount, meanUnit)}${rangeText} with this model`;
+}
+
+function formatDuration(value: number, unit: string): string {
+  if (unit === "min") return `${Math.round(value * 10) / 10} min`;
+  if (value < 90) return `${Math.round(value)} s`;
+  return `${Math.round((value / 60) * 10) / 10} min`;
+}
+
+/**
  * One log line for the model's raw reply, or null when there is none.
  *
  * Review-worthy rows carry the raw reply so a bad name can be understood; it
