@@ -167,6 +167,30 @@ class TestFilenameStyleBlock:
         assert "60 characters" in block
         assert "never cut a word in half" in block
 
+    # One phrase per naming-discipline rule added to the shared block: places are
+    # never invented, near-empty frames name what is there, the subject leads,
+    # and stray numbers are dropped.
+    NAMING_RULES = (
+        "Name a place only when it is clearly identifiable",
+        "When almost nothing is visible, name the one thing that is there",
+        "Put the main subject first, then qualifiers",
+        "Drop index numbers and timestamps unless the number is the subject",
+    )
+
+    def test_naming_rules_appear_exactly_once(self):
+        for name in self.MEDIA_PROFILES:
+            with engine.profile_scope(name):
+                prompt = engine.get_active_prompt()
+            for rule in self.NAMING_RULES:
+                assert prompt.count(rule) == 1, (name, rule)
+
+    def test_text_profiles_get_no_naming_rules(self):
+        for name in ("document_naming", "spreadsheet_naming", "audio_naming"):
+            with engine.profile_scope(name):
+                prompt = engine.get_active_prompt()
+            for rule in self.NAMING_RULES:
+                assert rule not in prompt, (name, rule)
+
     EXAMPLE_PAIRS = (
         "abstract_art_neon_concentric_rings -> neon_pink_ring",
         "smoke_explosion_fireball -> white_smoke_ring",

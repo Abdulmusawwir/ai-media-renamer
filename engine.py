@@ -360,6 +360,10 @@ FILENAME STYLE (applies to new_filename):
   quotes, and no non-ASCII characters.
 - Keep new_filename at most 60 characters. If it is longer, drop the least important
   word or shorten one - never cut a word in half.
+- Name a place only when it is clearly identifiable; otherwise describe it neutrally.
+- When almost nothing is visible, name the one thing that is there, never an invented object.
+- Put the main subject first, then qualifiers (subject_qualifier_qualifier).
+- Drop index numbers and timestamps unless the number is the subject ("24", "2024").
 
 TOPIC AND DESCRIPTION (applies to topic, description and new_filename):
 - topic is the single most salient subject; description adds context the topic does not
