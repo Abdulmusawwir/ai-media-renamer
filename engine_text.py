@@ -34,6 +34,66 @@ def extract_text_pdf(path: Path) -> str | None:
         return None
 
 
+def render_pdf_pages_to_base64(
+    path: Path, max_pages: int = 2, max_edge: int = 1024
+) -> list[str]:
+    """Render the first pages of a PDF to base64 JPEG images.
+
+    A scanned PDF has no text layer, so text extraction returns nothing useful
+    and the model would have to name the file from an almost empty string.
+    Rendering the pages lets the caller send them to a vision model instead.
+    Any failure (unreadable file, missing pdfium, a broken page) yields an empty
+    list so the caller keeps its text-only behaviour.
+
+    Args:
+        path: Path to the PDF file.
+        max_pages: Upper bound on the number of pages rendered.
+        max_edge: Maximum pixel dimension of the longest edge.
+
+    Returns:
+        Base64-encoded JPEG strings, one per rendered page; [] on failure.
+    """
+    try:
+        # Bounded even if a caller asks for many pages: this runs per asset
+        # inside the analysis loop.
+        limit = max(0, min(int(max_pages), 10))
+        if limit == 0:
+            return []
+        import base64
+        import io
+
+        import pypdfium2 as pdfium
+
+        pages: list[str] = []
+        pdf = pdfium.PdfDocument(str(path))
+        try:
+            for index in range(min(len(pdf), limit)):
+                page = pdf[index]
+                try:
+                    width, height = page.get_size()
+                    longest = max(float(width), float(height), 1.0)
+                    scale = max_edge / longest
+                    bitmap = page.render(scale=scale)
+                    try:
+                        # Copy so the image survives closing the bitmap's buffer.
+                        image = bitmap.to_pil().copy()
+                    finally:
+                        bitmap.close()
+                finally:
+                    page.close()
+                if image.mode != "RGB":
+                    image = image.convert("RGB")
+                image.thumbnail((max_edge, max_edge))
+                buffer = io.BytesIO()
+                image.save(buffer, format="JPEG", quality=90)
+                pages.append(base64.b64encode(buffer.getvalue()).decode("utf-8"))
+        finally:
+            pdf.close()
+        return pages
+    except Exception:
+        return []
+
+
 def extract_text_docx(path: Path) -> str | None:
     """Extract text from a DOCX file using python-docx.
 

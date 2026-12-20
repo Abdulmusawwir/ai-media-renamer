@@ -48,6 +48,11 @@ _AI_RETRY_PAUSE_SECONDS = 0.5
 # unsupported noun while keeping the event stream bounded.
 _RAW_REPLY_LIMIT = 800
 
+# A scanned PDF has no text layer, so its extraction is empty or a handful of
+# page-number words. Below this word count the rendered pages are worth a
+# vision pass when the active model can read images.
+_PDF_VISION_MIN_WORDS = 20
+
 
 def _raw_reply_snippet(ai_result: dict, limit: int = _RAW_REPLY_LIMIT) -> str:
     """One bounded log line of the model's raw reply, or '' when absent."""
@@ -457,7 +462,27 @@ def run_analysis(
                 frames = extracted
                 preview = extracted
 
-            if not preview:
+            # A scanned PDF carries no usable text layer, so the model would
+            # name it from an almost empty string. When the active model reads
+            # images, render the first pages and analyze them through the image
+            # path. The asset stays a document for staging and category.
+            vision_pages: list[str] = []
+            if (
+                is_text
+                and path.suffix.lower() == ".pdf"
+                and len(str(preview).split()) < _PDF_VISION_MIN_WORDS
+                and engine.active_model_reads_images()
+            ):
+                vision_pages = engine.render_pdf_pages_to_base64(path)
+                if vision_pages:
+                    logger.info(
+                        "analysis: pdf had little text - analysed %d rendered pages "
+                        "with the vision model (%s)",
+                        len(vision_pages),
+                        path.name,
+                    )
+
+            if not preview and not vision_pages:
                 error = engine.describe_extraction_failure(path, kind)
                 emit(make_event(
                     "asset_error", name=path.name, path=str(path),
@@ -472,14 +497,21 @@ def run_analysis(
             raw_reply = ""
             try:
                 with engine.profile_scope(asset_profile):
+                    # A scanned PDF was re-extracted as page images: it keeps
+                    # its document kind but is analyzed through the image path.
+                    use_vision_pages = bool(vision_pages)
                     analyze = (
-                        engine.analyze_document_with_ai
-                        if is_text
-                        else engine.analyze_asset_with_ai
+                        engine.analyze_asset_with_ai
+                        if use_vision_pages or not is_text
+                        else engine.analyze_document_with_ai
                     )
                     # Text assets carry one string; visual assets may carry
                     # several frames (one image for non-video kinds).
-                    analyze_input: str | list[str] = preview if is_text else frames
+                    analyze_input: str | list[str] = (
+                        vision_pages
+                        if use_vision_pages
+                        else preview if is_text else frames
+                    )
 
                     def _attempt() -> dict:
                         # A provider that raises (reset connection, timeout) is

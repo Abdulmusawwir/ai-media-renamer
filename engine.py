@@ -1457,6 +1457,24 @@ def process_image_to_base64(image_path: str | Path, max_edge: int = IMAGE_PREVIE
         return _pil_image_to_base64(image_path, max_edge)
 
 
+def render_pdf_pages_to_base64(file_path: str | Path, max_pages: int = 2) -> list[str]:
+    """Render the first pages of a PDF to base64 JPEGs.
+
+    Used when a PDF has no usable text layer (a scan): the pages can then be
+    read by a vision model instead of the almost empty extracted string.
+
+    Args:
+        file_path: Path to the PDF file.
+        max_pages: Upper bound on the number of pages rendered.
+
+    Returns:
+        Base64-encoded JPEG strings, one per rendered page; [] on failure.
+    """
+    return _engine_text.render_pdf_pages_to_base64(
+        Path(file_path), max_pages=max_pages, max_edge=IMAGE_PREVIEW_MAX_EDGE
+    )
+
+
 def process_asset_to_base64(file_path: Path, hw_accel: str | None,
                             fallback_log: dict[str, bool] | None = None) -> str | None:
     """Route a media file to the appropriate base64 encoder.
@@ -1921,6 +1939,18 @@ def _llamacpp_vision_known() -> bool | None:
         return True
     mmproj = str(llamacpp.get("mmproj_path") or "")
     return bool(mmproj) and Path(mmproj).exists()
+
+
+def active_model_reads_images() -> bool:
+    """Return whether the active local model can read images.
+
+    The same signal as :func:`check_environment`'s ``active_vision``: a
+    configured projector that exists on disk, or an explicit vision flag.
+    ``False`` when nothing is configured, so callers keep their text-only path.
+    """
+    llamacpp = config.get("model", {}).get("llamacpp", {}) or {}
+    mmproj = str(llamacpp.get("mmproj_path") or "")
+    return bool((mmproj and Path(mmproj).exists()) or llamacpp.get("vision") is True)
 
 
 def analyze_asset_with_ai(
@@ -2417,11 +2447,10 @@ def check_environment(profile: list[str] | None = None) -> dict[str, Any]:
     active_vision: bool | None = None
     if llamacpp_running:
         llamacpp_cfg = config.get("model", {}).get("llamacpp", {}) or {}
-        mmproj = str(llamacpp_cfg.get("mmproj_path") or "")
         configured = str(
             llamacpp_cfg.get("gguf_name") or llamacpp_cfg.get("gguf_path") or ""
         )
-        if (mmproj and Path(mmproj).exists()) or llamacpp_cfg.get("vision") is True:
+        if active_model_reads_images():
             active_vision = True
         elif configured:
             active_vision = False
