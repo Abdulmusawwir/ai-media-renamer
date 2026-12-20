@@ -23,7 +23,7 @@ import {
   type BrowseEntry,
 } from "../api/client";
 import { asEvent } from "../api/wsEventNarrow";
-import { useAnalysisResume, useEnvironment, useSessions } from "../hooks/api";
+import { useAnalysisResume, useEnvironment, useInstalledModels, useSessions } from "../hooks/api";
 import { openSetup } from "../utils/openSetup";
 import { SmallButton } from "../ui/SmallButton";
 import { ProgressBar } from "../ui/ProgressBar";
@@ -59,6 +59,7 @@ import {
   estimateRemainingMsFromDurations,
   formatElapsed,
   formatRawReplyLine,
+  formatRunEstimate,
   profileOptions,
   stepIndexFor,
   visionBlockReason,
@@ -203,6 +204,7 @@ export default function Analysis() {
       });
   }, [setStaged]);
   const envQuery = useEnvironment();
+  const installedModels = useInstalledModels();
   const configRecord = config as Record<string, unknown> | null;
   const [profile, setProfile] = useState<string>(() => {
     try {
@@ -800,6 +802,11 @@ export default function Analysis() {
   };
 
   const runBlockReason = getRunBlockReason(files);
+  // The active model's own speed hint (already in /api/models/installed) is
+  // the only estimate shown: no second formula, no new endpoint.
+  const activeModelFit =
+    installedModels.data?.models.find((model) => model.active)?.fit ?? null;
+  const runEstimate = formatRunEstimate(files.length, activeModelFit?.speed);
   const aiBlocked =
     runBlockReason !== null &&
     runBlockReason !== "Add files to run analysis." &&
@@ -1277,6 +1284,9 @@ export default function Analysis() {
             <Square size={16} />
             {cancelRequested ? "Stopping after this file finishes…" : "Cancel"}
           </button>
+        )}
+        {!progress.running && runEstimate && (
+          <span className="text-xs text-text-dim">{runEstimate}</span>
         )}
       </div>
       {!progress.running && !runBlockReason && (
