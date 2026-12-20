@@ -957,20 +957,25 @@ def test_estimate_model_fit_too_large(monkeypatch, tmp_path):
 
 def test_fit_speed_hint_tracks_level_and_size():
     assert engine._speed_hint("gpu", 6 * 1024) == "~15 s per asset"
-    assert engine._speed_hint("mixed", 22 * 1024) == "~1.5-2 min per asset"
+    assert engine._speed_hint("mixed", 22 * 1024) == "~2.5 min per asset (1-6.5 min)"
     assert engine._speed_hint("cpu", 4 * 1024) == "~30 s per asset"
     # Very large models round to minutes rather than a huge seconds number.
-    assert engine._speed_hint("mixed", 90 * 1024) == "~6-8 min per asset"
+    assert engine._speed_hint("mixed", 90 * 1024) == "~10.5 min per asset (3.5-26.5 min)"
     assert engine._speed_hint("too_large", 22 * 1024) == ""
     assert engine._speed_hint("unknown", 0) == ""
 
 
 def test_fit_speed_hint_pins_measured_35b_profile():
-    # qwen3.6-35b-a3b vision, 21.7 GB at "mixed": measured 84-114 s per asset.
+    # qwen3.6-35b-a3b vision, 21.7 GB at "mixed": 24-file batch from
+    # D:\TestFootages, mean 152 s per asset, spread 51.3-383.7 s.
     hint = engine._speed_hint("mixed", 21.7 * 1024)
-    low, high = hint.removeprefix("~").removesuffix(" min per asset").split("-")
-    assert float(low) * 60 >= 84
-    assert float(high) * 60 >= 114
+    assert hint == "~2.5 min per asset (1-6.5 min)"
+    typical, spread = hint.removeprefix("~").split(" min per asset (")
+    low, high = spread.removesuffix(" min)").split("-")
+    # 152 s rounds to 2.5 min: the typical value is the mean, not the low end.
+    assert abs(float(typical) * 60 - 152) <= 30
+    assert float(low) * 60 <= 51.3 + 10  # covers the shortest asset
+    assert float(high) * 60 >= 383.7  # covers the longest asset
 
 
 # ---------------------------------------------------------------------------

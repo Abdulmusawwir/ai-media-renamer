@@ -175,7 +175,12 @@ function FitBadge({ fit }: { fit: ModelFit | null }) {
     <div title={fit.message}>
       <span className={`${BADGE_CLASS} ${badge.tone}`}>{badge.label}</span>
       {fit.speed && (
-        <div className="mt-0.5 text-[10px] font-medium text-text">{fit.speed}</div>
+        <div
+          className="mt-0.5 text-[10px] font-medium text-text"
+          title="Rough estimate for this machine - a faster GPU finishes sooner, a CPU-only setup takes longer."
+        >
+          Estimated {fit.speed}
+        </div>
       )}
       <div className="mt-0.5 text-[10px] text-text-dim">{fit.message}</div>
     </div>
