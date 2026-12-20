@@ -205,7 +205,38 @@ describe("Settings video frames", () => {
     });
   });
 
-  it("suggests frames from the GPU memory and keeps the default explicit", () => {
+  it("renders Auto when no frame count has been chosen", () => {
+    configRef.current = { ...BASE_CONFIG, preview: {} };
+    render(<Settings />);
+
+    const select = screen.getByLabelText("Video frames per video") as HTMLSelectElement;
+    expect(select.value).toBe("auto");
+    expect(screen.getByRole("option", { name: "Auto" })).toBeTruthy();
+  });
+
+  it("labels Auto with the hardware suggestion", () => {
+    installedRef.current = {
+      hardware: { vram_total_mb: 8 * 1024, ram_mb: 32768, gpus: [{ name: "GPU", vram_mb: 8 * 1024 }] },
+    };
+    configRef.current = { ...BASE_CONFIG, preview: {} };
+    render(<Settings />);
+
+    expect(screen.getByRole("option", { name: "Auto (2 for your PC)" })).toBeTruthy();
+  });
+
+  it("saves the Auto sentinel when Auto is selected", async () => {
+    render(<Settings />);
+
+    fireEvent.change(screen.getByLabelText("Video frames per video"), {
+      target: { value: "auto" },
+    });
+
+    await waitFor(() => {
+      expect(putConfig).toHaveBeenCalledWith({ preview: { video_frames: 0 } });
+    });
+  });
+
+  it("suggests frames from the GPU memory and explains Auto", () => {
     installedRef.current = {
       hardware: { vram_total_mb: 8 * 1024, ram_mb: 32768, gpus: [{ name: "GPU", vram_mb: 8 * 1024 }] },
     };
@@ -213,7 +244,8 @@ describe("Settings video frames", () => {
 
     expect(screen.getByText(/Your GPU has 8.0 GB/)).toBeTruthy();
     expect(screen.getByText(/2 frames balances detail and speed/)).toBeTruthy();
-    expect(screen.getByText(/default stays 2/)).toBeTruthy();
+    expect(screen.getByText(/Auto follows this suggestion/)).toBeTruthy();
+    expect(screen.getByText(/rarely change the name of ordinary footage/)).toBeTruthy();
   });
 
   it("suggests more frames for a larger GPU", () => {

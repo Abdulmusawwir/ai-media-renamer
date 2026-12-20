@@ -108,12 +108,17 @@ class TestMultiFrameSelection:
     def test_frame_count_is_clamped_to_one_through_five(self, monkeypatch):
         monkeypatch.setattr(engine, "get_video_duration", lambda path: 10.0)
         monkeypatch.setattr(engine, "_frame_detail_score", lambda *a, **k: 0.0)
+        monkeypatch.setattr(
+            engine, "hardware_info",
+            lambda refresh=False: {"vram_total_mb": 8 * 1024, "ram_mb": 32768, "gpus": []},
+        )
+        monkeypatch.setitem(engine.config, "preview", {})
 
         assert len(engine._video_frame_offsets("v.mp4", frame_count=0)) == 1
         assert len(engine._video_frame_offsets("v.mp4", frame_count=-2)) == 1
         assert len(engine._video_frame_offsets("v.mp4", frame_count=6)) == 5
         assert len(engine._video_frame_offsets("v.mp4", frame_count=9)) == 5
-        assert len(engine._video_frame_offsets("v.mp4", frame_count=None)) == engine.VIDEO_FRAME_COUNT
+        assert len(engine._video_frame_offsets("v.mp4", frame_count=None)) == 2
 
     def test_clamp_video_frame_count_bounds(self):
         assert engine._clamp_video_frame_count(0) == 1
@@ -148,3 +153,63 @@ class TestMultiFrameSelection:
 
         assert isinstance(result, str)
         assert result.startswith("frame@")
+
+
+class TestHardwareSuggestedFrames:
+    """The default frame count follows the machine, explicit choices win."""
+
+    @pytest.mark.parametrize(
+        ("vram_mb", "expected"),
+        [
+            (4 * 1024, 1),
+            (8 * 1024, 2),
+            (15 * 1024, 2),
+            (16 * 1024, 3),
+            (31 * 1024, 3),
+            (32 * 1024, 4),
+            (64 * 1024, 4),
+        ],
+    )
+    def test_vram_mapping(self, monkeypatch, vram_mb, expected):
+        monkeypatch.setattr(
+            engine, "hardware_info",
+            lambda refresh=False: {"vram_total_mb": vram_mb, "ram_mb": 64 * 1024, "gpus": []},
+        )
+        assert engine.suggested_video_frames() == expected
+
+    @pytest.mark.parametrize(
+        ("ram_mb", "expected"),
+        [(16 * 1024, 1), (32 * 1024, 2), (64 * 1024, 3), (128 * 1024, 3)],
+    )
+    def test_ram_fallback_without_a_gpu(self, monkeypatch, ram_mb, expected):
+        monkeypatch.setattr(
+            engine, "hardware_info",
+            lambda refresh=False: {"vram_total_mb": 0, "ram_mb": ram_mb, "gpus": []},
+        )
+        assert engine.suggested_video_frames() == expected
+
+    def test_unknown_hardware_stays_at_one_frame(self, monkeypatch):
+        monkeypatch.setattr(
+            engine, "hardware_info",
+            lambda refresh=False: {"vram_total_mb": 0, "ram_mb": 0, "gpus": []},
+        )
+        assert engine.suggested_video_frames() == 1
+
+    def test_effective_count_auto_vs_explicit(self, monkeypatch):
+        monkeypatch.setattr(
+            engine, "hardware_info",
+            lambda refresh=False: {"vram_total_mb": 16 * 1024, "ram_mb": 32768, "gpus": []},
+        )
+
+        monkeypatch.setitem(engine.config, "preview", {})
+        assert engine.effective_video_frame_count() == 3  # no key -> auto
+
+        monkeypatch.setitem(engine.config, "preview", {"video_frames": 0})
+        assert engine.effective_video_frame_count() == 3  # 0 -> auto sentinel
+
+        monkeypatch.setitem(engine.config, "preview", {"video_frames": 5})
+        assert engine.effective_video_frame_count() == 5  # explicit wins
+
+        monkeypatch.setitem(engine.config, "preview", {"video_frames": 9})
+        assert engine.effective_video_frame_count() == 5  # clamped
+
