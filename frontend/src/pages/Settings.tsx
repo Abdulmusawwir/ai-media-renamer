@@ -1,8 +1,8 @@
 import { PageHeader } from "../components/PageHeader";
 import { useEffect, useRef, useState } from "react";
 import { useInRouterContext, useNavigate } from "react-router-dom";
-import { Save, RefreshCw, Cpu, Sparkles, FolderOpen, FileText, Download, ExternalLink } from "lucide-react";
-import { useConfig, usePutConfig } from "../hooks/api";
+import { Save, RefreshCw, Cpu, Sparkles, FolderOpen, FileText, Download, ExternalLink, Film } from "lucide-react";
+import { useConfig, useInstalledModels, usePutConfig } from "../hooks/api";
 import { useStore, useToast } from "../store";
 import { Skeleton } from "../components/Skeleton";
 import { getDiagnostics, type Json } from "../api/client";
@@ -21,6 +21,28 @@ function folderList(value: unknown): string[] {
       ? value.split(";")
       : [];
   return parts.map((part) => String(part).trim()).filter(Boolean);
+}
+
+/** Hardware shape the frame suggestion needs (a subset of HardwareInfo). */
+interface HardwareHint {
+  vram_total_mb: number;
+  ram_mb: number;
+  gpus?: unknown[];
+}
+
+/**
+ * Advisory frame count for this machine: more frames cost more time, so a
+ * small GPU gets fewer. It is a hint only - the shipped default stays 2 so
+ * the same file gets the same name on every machine.
+ */
+export function suggestedFrameCount(hardware?: HardwareHint | null): number | null {
+  if (!hardware) return null;
+  const mb = hardware.vram_total_mb > 0 ? hardware.vram_total_mb : hardware.ram_mb;
+  const gb = mb / 1024;
+  if (gb < 8) return 1;
+  if (gb < 16) return 2;
+  if (gb < 32) return 3;
+  return 4;
 }
 
 /**
@@ -62,6 +84,8 @@ export default function Settings() {
   const [foldersDirty, setFoldersDirty] = useState(false);
   const [foldersError, setFoldersError] = useState("");
   const [seededDirsKey, setSeededDirsKey] = useState("");
+  const [framesError, setFramesError] = useState("");
+  const installedModels = useInstalledModels();
   const pendingUpdateCheck = useStore((s) => s.pendingUpdateCheck);
   const setPendingUpdateCheck = useStore((s) => s.setPendingUpdateCheck);
 
@@ -253,6 +277,19 @@ export default function Settings() {
       )
     : [];
 
+  const hardware = installedModels.data?.hardware;
+  const hardwareGb = hardware
+    ? Math.round(
+        ((hardware.vram_total_mb > 0 ? hardware.vram_total_mb : hardware.ram_mb) / 1024) * 10
+      ) / 10
+    : null;
+  const suggestedFrames = suggestedFrameCount(hardware);
+  // Mirror the engine clamp (1-5) so a hand-edited config never empties the select.
+  const configuredFrames = Number((config?.preview as Json | undefined)?.video_frames ?? 2);
+  const videoFrames = Number.isFinite(configuredFrames)
+    ? Math.max(1, Math.min(5, Math.round(configuredFrames)))
+    : 2;
+
   const llamacpp = ((config?.model as Json | undefined)?.llamacpp as Json | undefined) ?? {};
   const modelDir = String(llamacpp.model_dir ?? "").trim();
   const configuredDirs = folderList(llamacpp.scan_dirs);
@@ -298,6 +335,18 @@ export default function Settings() {
     } catch (err) {
       setFoldersError(err instanceof Error ? err.message : String(err));
       toast.error("Could not save model folders.");
+    }
+  };
+
+  const saveVideoFrames = async (value: number) => {
+    setFramesError("");
+    try {
+      const res = await put.mutateAsync({ preview: { video_frames: value } });
+      setConfig(res);
+      toast.success("Video frames saved.");
+    } catch (err) {
+      setFramesError(err instanceof Error ? err.message : String(err));
+      toast.error("Could not save video frames.");
     }
   };
 
@@ -567,6 +616,44 @@ export default function Settings() {
           </div>
           {foldersError && <InlineError message={foldersError} />}
         </div>
+      </div>
+
+      <div className="ui-surface">
+        <div className="mb-3 flex items-center gap-2 text-xs font-medium text-text-dim">
+          <Film size={14} /> Video analysis
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor="video-frames" className="text-sm">
+            Video frames per video
+          </label>
+          <select
+            id="video-frames"
+            className="rounded-md border border-border bg-bg px-2 py-1 text-sm"
+            value={videoFrames}
+            disabled={put.isPending}
+            onChange={(e) => void saveVideoFrames(Number(e.target.value))}
+          >
+            {[1, 2, 3, 4, 5].map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
+          <span className="text-xs text-text-dim">
+            {videoFrames === 1 ? "frame" : "frames"} sent to the model per video
+          </span>
+        </div>
+        {suggestedFrames !== null && hardwareGb !== null && (
+          <p className="mt-2 text-[11px] text-text-dim">
+            {hardware?.gpus?.length
+              ? `Your GPU has ${hardwareGb.toFixed(1)} GB`
+              : `Your machine has ${hardwareGb.toFixed(1)} GB RAM (no GPU detected)`}{" "}
+            - {suggestedFrames} {suggestedFrames === 1 ? "frame" : "frames"} balances detail and
+            speed; more frames cost more time. The default stays 2 so the same file gets the same
+            name on every machine.
+          </p>
+        )}
+        {framesError && <InlineError message={framesError} />}
       </div>
 
       <details className="ui-surface">
