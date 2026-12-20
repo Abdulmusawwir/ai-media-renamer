@@ -36,9 +36,42 @@ def test_facade_reexports_leaf_functions():
     assert engine.sanitize_name is engine_naming.sanitize_name
     assert engine.normalize_category is engine_naming.normalize_category
     assert engine.normalize_tags is engine_naming.normalize_tags
+    assert engine.strip_category_words is engine_naming.strip_category_words
     assert engine.detect_dominant_colour is engine_naming.detect_dominant_colour
     assert engine.colour_conflict is engine_naming.colour_conflict
     assert engine.preview_is_flat is engine_naming.preview_is_flat
+
+
+@pytest.mark.parametrize(
+    ("name", "category", "expected"),
+    [
+        # The five real category-repeating names from the 24-file eval run.
+        ("purple_light_particles", "particles_dust", "purple_light"),
+        ("cyan_falling_particles", "particles_dust", "cyan_falling"),
+        (
+            "geometric_star_lime_green_radial",
+            "geometric_elements",
+            "star_lime_green_radial",
+        ),
+        ("sunset_aerial_coastline", "aerial_drone", "sunset_coastline"),
+        ("closeup_climbing_carabiner", "macro_closeup", "climbing_carabiner"),
+        # Singular/plural tolerance: "particle" matches "particles".
+        ("red_particle_glow", "particles_dust", "red_glow"),
+        # A name that IS only the category word is kept, never emptied.
+        ("particles_dust", "particles_dust", "particles_dust"),
+        # Fewer than two words would remain -> the original (and its first,
+        # subject word) is kept.
+        ("particles_glow", "particles_dust", "particles_glow"),
+        # Meaningful use: every token is category vocabulary, so nothing is
+        # stripped and the descriptive name survives.
+        ("water_splash", "water_liquid_splashes", "water_splash"),
+        # No category -> nothing to strip.
+        ("red_heart_glow", "uncategorized", "red_heart_glow"),
+        ("red_heart_glow", "", "red_heart_glow"),
+    ],
+)
+def test_strip_category_words(name, category, expected):
+    assert engine_naming.strip_category_words(name, category) == expected
 
 
 def test_normalize_tags_lowercases_strips_and_keeps_order():
@@ -115,9 +148,40 @@ def _png_b64(
     return base64.b64encode(buffer.getvalue()).decode()
 
 
+def _png_b64_regions(size, regions) -> str:
+    """A small PNG preview painted from ``(box, colour)`` regions."""
+    image_module = pytest.importorskip("PIL.Image")
+    image = image_module.new("RGB", size, (0, 0, 0))
+    for box, colour in regions:
+        for x in range(box[0], box[2]):
+            for y in range(box[1], box[3]):
+                image.putpixel((x, y), colour)
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return base64.b64encode(buffer.getvalue()).decode()
+
+
 def test_detect_dominant_colour_reads_the_blob():
     assert engine_naming.detect_dominant_colour(_png_b64((255, 105, 180))) == "pink"
     assert engine_naming.detect_dominant_colour(_png_b64((0, 255, 255))) == "cyan"
+
+
+def test_detect_dominant_colour_keeps_red_with_warm_highlights():
+    """A red subject plus a little orange must not average into pink."""
+    preview = _png_b64_regions(
+        (20, 20),
+        [((0, 0, 20, 18), (255, 0, 0)), ((0, 18, 20, 20), (255, 165, 0))],
+    )
+    assert engine_naming.detect_dominant_colour(preview) == "red"
+
+
+def test_detect_dominant_colour_balanced_frame_is_none():
+    """No hue owns more than half -> no confident colour."""
+    preview = _png_b64_regions(
+        (40, 20),
+        [((0, 0, 20, 20), (255, 0, 0)), ((20, 0, 40, 20), (0, 0, 255))],
+    )
+    assert engine_naming.detect_dominant_colour(preview) is None
 
 
 def test_detect_dominant_colour_black_frame_is_none():
@@ -151,6 +215,10 @@ def test_detect_dominant_colour_rejects_garbage():
         # never produce a reason.
         ("pink_heart", "pink", None),
         ("red_heart", "pink red", None),
+        # A multi-colour name is not wrong when any of its colours matches.
+        ("red_pink_heart", "pink", None),
+        ("red_pink_heart", "red", None),
+        ("red_blue_heart", "pink", "colour: name says red, frame looks pink"),
         ("black_frame", "pink", None),
         ("red_heart", "white", None),
         ("green_field", "blue", None),

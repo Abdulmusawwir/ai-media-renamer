@@ -10,7 +10,6 @@ import base64
 import colorsys
 import datetime
 import io
-import math
 import re
 from collections.abc import Collection
 from typing import Any
@@ -114,6 +113,71 @@ def normalize_tags(tags: Any, category: str = "", limit: int = MAX_TAGS) -> list
         if len(kept) >= limit:
             break
     return kept
+
+
+def _singular_word(word: str) -> str:
+    """Cheap singular of a lowercase word, only for category matching.
+
+    Category words are compared loosely so "particle" in a name still matches
+    a "particles_dust" category. The rules are deliberately conservative (no
+    stemmer): the common English plural endings are folded, everything else
+    is left alone.
+    """
+    if len(word) > 3 and word.endswith("ies"):
+        return word[:-3] + "y"
+    if len(word) > 4 and word.endswith(("sses", "shes", "ches", "xes", "zes")):
+        return word[:-2]
+    if len(word) > 2 and word.endswith("s") and not word.endswith("ss"):
+        return word[:-1]
+    return word
+
+
+def _matches_category_word(token: str, category_word: str) -> bool:
+    """True when a name token is a category word, tolerating singular/plural."""
+    if token == category_word:
+        return True
+    return _singular_word(token) == _singular_word(category_word)
+
+
+def strip_category_words(name: str, category: str) -> str:
+    """Drop the chosen category's words from a staged name.
+
+    The vision model tends to repeat the category inside the filename
+    ("sunset_aerial_coastline" in ``aerial_drone``); the category is already
+    stored on the row, so the repetition only wastes characters. Tokens are
+    compared with the same word split ``normalize_tags`` uses, tolerating a
+    singular/plural difference ("particle" vs "particles").
+
+    Guards keep this conservative: an empty or ``uncategorized`` category
+    strips nothing, and a name that would drop below two words (or keep only
+    filler such as the ``_media_asset`` padding) is returned unchanged - the
+    result is never empty, and the first/subject word always survives because
+    the whole original is kept.
+
+    Args:
+        name: Staged name (snake_case, no file extension).
+        category: The validated category for the asset.
+
+    Returns:
+        The name without category words, or the original when stripping
+        would leave it too thin.
+    """
+    words = [word for word in str(name).split("_") if word]
+    category_words = set(_tag_words(category)) - {"uncategorized"}
+    if not words or not category_words:
+        return name
+    kept = [
+        word
+        for word in words
+        if not any(_matches_category_word(word, cw) for cw in category_words)
+    ]
+    # Never thin the name out: a one-word stem (or only filler left, such as
+    # sanitize_name's "_media_asset" padding) keeps the original, so the first
+    # subject word always survives.
+    non_subject = GENERIC_TAG_WORDS | {"media", "asset"}
+    if len(kept) < 2 or all(word in non_subject for word in kept):
+        return name
+    return "_".join(kept)
 
 
 def apply_case_style(name: str, style: str) -> str:
@@ -240,6 +304,13 @@ _VISIBLE_CHANNEL_MIN = 40
 _MIN_VISIBLE_PIXELS = 16
 _MIN_VISIBLE_FRACTION = 0.02
 
+# Hue histogram: 12 buckets of 30 degrees, each pixel weighted by
+# saturation x brightness. A frame whose winning bucket holds no more than
+# half of that weight is genuinely multi-coloured and gets no colour name.
+_HUE_BUCKET_COUNT = 12
+_HUE_BUCKET_DEGREES = 360.0 / _HUE_BUCKET_COUNT
+_DOMINANT_SHARE_MIN = 0.5
+
 # Luminance variance under which a frame counts as flat/empty (no detail).
 _FLAT_VARIANCE_THRESHOLD = 20.0
 
@@ -318,39 +389,55 @@ def _classify_colour(hue: float, saturation: float, value: float) -> str:
 
 
 def detect_dominant_colour(preview_b64: str) -> str | None:
-    """Return the dominant colour name of a preview, or None when nothing is visible.
+    """Return the dominant colour name of a preview, or None when uncertain.
 
-    Near-black pixels are ignored (overlays are mostly black), the remaining
-    pixels' hues are averaged circularly with colorsys, and the result is
-    mapped to COLOUR_VOCABULARY. A black frame therefore never claims "black".
+    Near-black pixels are ignored (overlays are mostly black). The remaining
+    pixels are bucketed into ``_HUE_BUCKET_COUNT`` hue buckets weighted by
+    saturation x brightness and the heaviest bucket wins. Averaging hues
+    instead would blend a red subject with warm highlights into pink (and the
+    reverse), so a histogram keeps each hue family separate. The winner must
+    also own more than half of the weighted pixels: a balanced two-colour
+    frame is not confidently one colour, and returns None. A black frame
+    never claims "black" because nothing is visible.
     """
     pixels = _preview_pixels(preview_b64)
     if not pixels:
         return None
-    sin_sum = cos_sum = weight_sum = 0.0
-    sat_sum = val_sum = 0.0
+    weights = [0.0] * _HUE_BUCKET_COUNT
+    hue_sums = [0.0] * _HUE_BUCKET_COUNT
+    sat_sums = [0.0] * _HUE_BUCKET_COUNT
+    val_sums = [0.0] * _HUE_BUCKET_COUNT
     visible = 0
+    sat_total = val_total = 0.0
     for r, g, b in pixels:
         if max(r, g, b) < _VISIBLE_CHANNEL_MIN:
             continue
         hue, saturation, value = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+        hue_deg = hue * 360.0
         weight = saturation * value
-        angle = hue * 2.0 * math.pi
-        sin_sum += math.sin(angle) * weight
-        cos_sum += math.cos(angle) * weight
-        weight_sum += weight
-        sat_sum += saturation
-        val_sum += value
+        bucket = min(int(hue_deg / _HUE_BUCKET_DEGREES), _HUE_BUCKET_COUNT - 1)
+        weights[bucket] += weight
+        hue_sums[bucket] += hue_deg * weight
+        sat_sums[bucket] += saturation * weight
+        val_sums[bucket] += value * weight
+        sat_total += saturation
+        val_total += value
         visible += 1
     if visible < _MIN_VISIBLE_PIXELS or visible / len(pixels) < _MIN_VISIBLE_FRACTION:
         return None
-    mean_sat = sat_sum / visible
-    mean_val = val_sum / visible
-    if weight_sum <= 0.0:
-        hue_deg = 0.0
-    else:
-        hue_deg = math.degrees(math.atan2(sin_sum, cos_sum)) % 360.0
-    return _classify_colour(hue_deg, mean_sat, mean_val)
+    weight_total = sum(weights)
+    if weight_total <= 0.0:
+        # Achromatic frame (grey/white): no hue carries weight, so classify
+        # by brightness alone.
+        return _classify_colour(0.0, 0.0, val_total / visible)
+    best = max(range(_HUE_BUCKET_COUNT), key=lambda index: weights[index])
+    if weights[best] / weight_total <= _DOMINANT_SHARE_MIN:
+        return None
+    return _classify_colour(
+        hue_sums[best] / weights[best],
+        sat_sums[best] / weights[best],
+        val_sums[best] / weights[best],
+    )
 
 
 def _colour_words_in(text: str) -> set[str]:
@@ -365,8 +452,11 @@ def _colour_words_in(text: str) -> set[str]:
 def colour_conflict(name_text: str, detected: str | None) -> str | None:
     """Flag a confident colour mismatch between generated text and the frame.
 
-    Only the pairs in _CONFUSABLE_COLOUR_PAIRS are reported, both directions,
-    and never for black/white/grey or when detection returned None. Returns a
+    A name may list several colours ("red_pink"): as long as one of them is
+    the detected colour the name is not wrong, so only a name whose colour
+    words all disagree with the frame can be flagged. Only the pairs in
+    _CONFUSABLE_COLOUR_PAIRS are reported, both directions, and never for
+    black/white/grey or when detection returned None. Returns a
     human-readable reason, or None when the name agrees (or is not specific).
     """
     if not detected or detected in _NEUTRAL_COLOUR_WORDS:
@@ -374,9 +464,7 @@ def colour_conflict(name_text: str, detected: str | None) -> str | None:
     named = _colour_words_in(name_text)
     if not named or detected in named:
         return None
-    for word in sorted(named):
-        if word in _NEUTRAL_COLOUR_WORDS:
-            continue
+    for word in sorted(named - _NEUTRAL_COLOUR_WORDS):
         if frozenset({word, detected}) in _CONFUSABLE_COLOUR_PAIRS:
             return f"colour: name says {word}, frame looks {detected}"
     return None

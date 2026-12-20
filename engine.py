@@ -48,6 +48,7 @@ normalize_category = _engine_naming.normalize_category
 normalize_tags = _engine_naming.normalize_tags
 preview_is_flat = _engine_naming.preview_is_flat
 sanitize_name = _engine_naming.sanitize_name
+strip_category_words = _engine_naming.strip_category_words
 truncate_filename = _engine_naming.truncate_filename
 _TEXT_EXTRACTORS = _engine_text._TEXT_EXTRACTORS
 _decode_text_bytes = _engine_text._decode_text_bytes

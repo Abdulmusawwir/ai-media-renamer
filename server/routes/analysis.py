@@ -145,8 +145,14 @@ def _build_asset(path: Path, ai_data: dict, is_text: bool, kind: str, preview: s
     """Coerce an AI result into the engine staging-asset schema."""
     safe_name = engine.sanitize_name(ai_data.get("new_filename") or path.stem)
     category, _fallback = engine.validate_category(ai_data.get("suggested_category"))
-    staged_name = safe_name
+    # The category is already on the row; drop it from the name before the
+    # per-run de-collision decides suffixes. The helper keeps the name when
+    # stripping would leave it too thin.
+    staged_name = engine.strip_category_words(safe_name, category)
     tags = engine.normalize_tags(ai_data.get("tags", []) or [], category)
+    review_reasons = _review_reasons(ai_data, is_text, kind, preview)
+    if staged_name != safe_name:
+        review_reasons.append("name cleaned: removed category word(s)")
     try:
         source_mtime = path.stat().st_mtime
     except OSError:
@@ -164,7 +170,7 @@ def _build_asset(path: Path, ai_data: dict, is_text: bool, kind: str, preview: s
         "base64_data": "" if is_text else (preview or ""),
         "audio_transcription": preview if (is_text and kind == "audio") else "",
         "commit_status": "pending",
-        "review_reasons": _review_reasons(ai_data, is_text, kind, preview),
+        "review_reasons": review_reasons,
     }
 
 
