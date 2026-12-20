@@ -254,8 +254,11 @@ describe("Models local AI", () => {
     expect(screen.getByText("Active")).toBeTruthy();
     expect(screen.getByText(/NVIDIA RTX 4070/)).toBeTruthy();
     // The rough per-asset time sits next to the fit explanation, before a
-    // big model is picked for a big folder.
-    expect(screen.getByText("~15 s per asset")).toBeTruthy();
+    // big model is picked for a big folder. It reads as an estimate, with
+    // the caveat on hover.
+    const speed = screen.getByText("Estimated ~15 s per asset");
+    expect(speed).toBeTruthy();
+    expect(speed.getAttribute("title")).toMatch(/Rough estimate for this machine/);
   });
 
   it("says hardware is unknown for a server on another machine", () => {

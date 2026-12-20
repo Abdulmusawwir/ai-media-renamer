@@ -48,6 +48,7 @@ normalize_category = _engine_naming.normalize_category
 normalize_tags = _engine_naming.normalize_tags
 preview_is_flat = _engine_naming.preview_is_flat
 sanitize_name = _engine_naming.sanitize_name
+strip_category_words = _engine_naming.strip_category_words
 truncate_filename = _engine_naming.truncate_filename
 _TEXT_EXTRACTORS = _engine_text._TEXT_EXTRACTORS
 _decode_text_bytes = _engine_text._decode_text_bytes
@@ -359,6 +360,10 @@ FILENAME STYLE (applies to new_filename):
   quotes, and no non-ASCII characters.
 - Keep new_filename at most 60 characters. If it is longer, drop the least important
   word or shorten one - never cut a word in half.
+- Name a place only when it is clearly identifiable; otherwise describe it neutrally.
+- When almost nothing is visible, name the one thing that is there, never an invented object.
+- Put the main subject first, then qualifiers (subject_qualifier_qualifier).
+- Drop index numbers and timestamps unless the number is the subject ("24", "2024").
 
 TOPIC AND DESCRIPTION (applies to topic, description and new_filename):
 - topic is the single most salient subject; description adds context the topic does not
@@ -4025,58 +4030,70 @@ def _gigabytes(megabytes: float) -> str:
     return f"{megabytes / 1024:.1f} GB"
 
 
+def _round_seconds(seconds: float, step: int) -> int:
+    """Round a duration to the nearest ``step`` seconds."""
+    return int(round(seconds / step) * step)
+
+
+def _half_minutes(seconds: float) -> float:
+    """Round a duration to the nearest half minute."""
+    return round(seconds / 30) / 2
+
+
 def _speed_hint(level: str, weights_mb: float) -> str:
     """Rough per-asset time for a model of this size at this fit level.
 
     Calibrated against real runs on the reference laptop (RTX 5060 Laptop
-    8 GB VRAM, 32 GB RAM, measured 2026-12-18): a 21.7 GB 35B MoE vision
-    model at ``mixed`` took 84-114 s per asset (26-file overlay batch:
-    2732 s for 24 assets; earlier single runs 85, 112 and 84 s), and a
-    5.7 GB 9B at ``gpu`` analysed a document in 22.5 s. It exists to stop
-    someone picking a 20 GB model for a 500-file folder, so it only has to
-    be the right order of magnitude.
+    8 GB VRAM, 32 GB RAM):
+
+    - 2026-12-20, 35B MoE vision (21.7 GB) at ``mixed``, 24 real files from
+      ``D:\\TestFootages``: 51.3-383.7 s per asset, mean 152 s (61 min
+      total). That is 2.4-17.7 s/GB, mean 7.0 s/GB - the ``mixed`` anchor.
+    - 2026-12-18, same model, 26-file overlay batch: 84-114 s per asset.
+    - 2026-12-18, 9B dense (5.7 GB) at ``gpu``, one document: 22.5 s.
+
+    The batch is why ``mixed`` shows a mean with a spread instead of a single
+    number: long videos reach 6+ minutes while short overlays stay near one,
+    so a point estimate alone would be optimistic. It exists to stop someone
+    picking a 20 GB model for a 500-file folder, so it only has to be the
+    right order of magnitude.
 
     Args:
         level: Fit level from :func:`estimate_model_fit`.
         weights_mb: Model + projector size in MiB.
 
     Returns:
-        A short hint such as ``"~90 s per asset"`` or a range such as
-        ``"~1.5-2 min per asset"``, or ``""`` when unknown.
+        A short hint such as ``"~15 s per asset"`` or
+        ``"~2.5 min per asset (1-6.5 min)"``, or ``""`` when unknown.
     """
-    # Seconds per GB of weights. ``mixed`` is a (low, high) range because the
-    # 35B measurements spanned 84-114 s at 21.7 GB: 21.7 * 4.0 = 87 s and
-    # 21.7 * 5.25 = 114 s. ``gpu`` stays at 2.5: the only GPU run (9B, 22.5 s
-    # for a document) was prompt-bound, not weights-bound, and no image run
-    # exists, so a higher factor would overfit one text measurement. It stays
-    # clearly faster than ``mixed``. ``cpu`` is UNCALIBRATED - no measurement
-    # exists - so its old factor is kept untouched.
-    per_gb = {"gpu": 2.5, "mixed": (4.0, 5.25), "cpu": 8.0}.get(level)
-    if per_gb is None:
+    if level not in ("gpu", "mixed", "cpu"):
         return ""
     gb = max(weights_mb, 1.0) / 1024.0
-    if level == "gpu":
-        seconds = max(3.0, gb * per_gb)
-        low = high = seconds
-    else:
-        floor = 20.0
-        if level == "mixed":
-            low = max(floor, gb * per_gb[0])
-            high = max(floor, gb * per_gb[1])
-        else:
-            low = high = max(floor, gb * per_gb)
-    if high < 90:
-        step = 5 if high < 30 else 10
-        low_s = int(round(low / step) * step)
-        high_s = int(round(high / step) * step)
-        if low_s == high_s:
-            return f"~{low_s} s per asset"
-        return f"~{low_s}-{high_s} s per asset"
-    low_m = round(low / 30) / 2  # nearest half minute
-    high_m = round(high / 30) / 2
-    if low_m == high_m:
-        return f"~{low_m:g} min per asset"
-    return f"~{low_m:g}-{high_m:g} min per asset"
+    if level == "mixed":
+        # Seconds per GB of weights: measured mean, then the shortest and
+        # longest asset of the 24-file batch (152, 51.3 and 383.7 s at
+        # 21.7 GB). The floor keeps a tiny model from claiming sub-20 s.
+        mean_s, low_s, high_s = (max(20.0, gb * f) for f in (7.0, 2.4, 17.7))
+        if mean_s < 90:
+            step = 5 if mean_s < 30 else 10
+            return (
+                f"~{_round_seconds(mean_s, step)} s per asset "
+                f"({_round_seconds(low_s, step)}-{_round_seconds(high_s, step)} s)"
+            )
+        return (
+            f"~{_half_minutes(mean_s):g} min per asset "
+            f"({_half_minutes(low_s):g}-{_half_minutes(high_s):g} min)"
+        )
+    # ``gpu`` stays at 2.5 s/GB: the only GPU run (9B, 22.5 s for a document)
+    # was prompt-bound, not weights-bound, and no image run exists, so a
+    # higher factor would overfit one text measurement. It stays clearly
+    # faster than ``mixed``. ``cpu`` is UNCALIBRATED - no measurement exists -
+    # so its old factor is kept untouched.
+    seconds = max(3.0, gb * 2.5) if level == "gpu" else max(20.0, gb * 8.0)
+    if seconds < 90:
+        step = 5 if seconds < 30 else 10
+        return f"~{_round_seconds(seconds, step)} s per asset"
+    return f"~{_half_minutes(seconds):g} min per asset"
 
 
 # Bytes per KV-cache element for the cache types llama.cpp accepts.

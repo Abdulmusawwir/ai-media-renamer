@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Analysis quality follow-ups
+- **Names lose their category words:** a staged name that repeats its category (`purple_light_particles` in particles_dust) is cleaned in code (`purple_light`) with a review reason; guarded so a name never drops below two words.
+- **The colour check is confident:** the dominant colour comes from a weighted hue histogram and is only reported when one hue family clearly wins, so mixed frames no longer produce a false flag, and a name listing several colours (`red_pink`) is not flagged when any of them matches.
+- **Prompt rules:** no invented place names, no invented objects in near-empty frames, subject-first word order, and no meaningless numbers in names.
+- **Time estimate from real footage:** the per-asset hint is now a measured mean with its spread ("~2.5 min per asset (1-6.5 min)" for the 35B on this laptop), shown as "Estimated" with a note that a faster GPU finishes sooner.
+
 ## [2.2.7] - 2026-12-19
 
 > Note: the entries under Modernization, Security triage and UX reliability pipeline accumulated while the version number stayed at 2.2.6 across asset replacements; 2.2.7 is the first release that carries all of them.

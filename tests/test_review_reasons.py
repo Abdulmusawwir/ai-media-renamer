@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+import engine
 from server.routes.analysis import _build_asset
 
 
@@ -92,3 +93,42 @@ def test_text_asset_has_no_review_reasons(asset_path):
 def test_no_preview_has_no_review_reasons(asset_path):
     asset = _build_asset(asset_path, _ai(), False, "image", "")
     assert asset["review_reasons"] == []
+
+
+def test_category_words_are_stripped_and_flagged(asset_path, monkeypatch):
+    """A name repeating its category loses those words and says so."""
+    monkeypatch.setattr(
+        engine, "get_active_categories", lambda: ("particles_dust", "uncategorized")
+    )
+    asset = _build_asset(
+        asset_path,
+        _ai(new_filename="purple_light_particles", suggested_category="particles_dust"),
+        False,
+        "image",
+        "",
+    )
+    assert asset["category"] == "particles_dust"
+    assert asset["staged_name"] == "purple_light"
+    assert asset["review_reasons"] == ["name cleaned: removed category word(s)"]
+
+
+def test_category_only_name_is_left_alone(asset_path, monkeypatch):
+    """Stripping must never leave an empty or filler-only name."""
+    monkeypatch.setattr(
+        engine, "get_active_categories", lambda: ("particles_dust", "uncategorized")
+    )
+    asset = _build_asset(
+        asset_path,
+        _ai(new_filename="particles_dust", suggested_category="particles_dust"),
+        False,
+        "image",
+        "",
+    )
+    assert asset["staged_name"] == "particles_dust_media_asset"
+    assert "name cleaned: removed category word(s)" not in asset["review_reasons"]
+
+
+def test_uncategorized_name_is_not_cleaned(asset_path):
+    asset = _build_asset(asset_path, _ai(new_filename="red_heart_glow"), False, "image", "")
+    assert asset["staged_name"] == "red_heart_glow"
+    assert "name cleaned: removed category word(s)" not in asset["review_reasons"]
