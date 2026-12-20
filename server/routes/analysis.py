@@ -130,7 +130,7 @@ def _review_reasons(ai_data: dict, is_text: bool, kind: str, preview: str) -> li
     name_text = " ".join(
         [str(ai_data.get("new_filename") or ""), *(str(t) for t in (ai_data.get("tags") or []))]
     )
-    detected = engine.detect_dominant_colour(preview)
+    detected = engine.dominant_colours(preview)
     conflict = engine.colour_conflict(name_text, detected)
     if conflict:
         reasons.append(conflict)

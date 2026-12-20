@@ -65,6 +65,45 @@ def test_colour_conflict_becomes_a_review_reason(asset_path):
     assert asset["review_reasons"] == ["colour: name says red, frame looks pink"]
 
 
+def _png_regions(size, regions) -> str:
+    """A small PNG preview painted from ``(box, colour)`` regions."""
+    image_module = pytest.importorskip("PIL.Image")
+    image = image_module.new("RGB", size, (0, 0, 0))
+    for box, colour in regions:
+        for x in range(box[0], box[2]):
+            for y in range(box[1], box[3]):
+                image.putpixel((x, y), colour)
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return base64.b64encode(buffer.getvalue()).decode()
+
+
+def test_two_cluster_frame_names_both_colours(asset_path):
+    """A pink/cyan gradient is reviewed against both wings, not one average."""
+    preview = _png_regions(
+        (40, 20),
+        [((0, 0, 30, 20), (255, 105, 180)), ((30, 0, 40, 20), (0, 255, 255))],
+    )
+    asset = _build_asset(
+        asset_path, _ai(new_filename="red_heart_glow", tags=["red"]), False, "image", preview
+    )
+    assert asset["review_reasons"] == [
+        "colour: name says red, frame looks pink and cyan"
+    ]
+
+
+def test_two_cluster_frame_agrees_with_one_family(asset_path):
+    """Naming either wing is enough - the name is not wrong."""
+    preview = _png_regions(
+        (40, 20),
+        [((0, 0, 30, 20), (255, 105, 180)), ((30, 0, 40, 20), (0, 255, 255))],
+    )
+    asset = _build_asset(
+        asset_path, _ai(new_filename="cyan_glow", tags=["cyan"]), False, "image", preview
+    )
+    assert asset["review_reasons"] == []
+
+
 def test_agreeing_name_keeps_reasons_empty(asset_path):
     asset = _build_asset(
         asset_path, _ai(), False, "image", _png_b64((255, 105, 180))

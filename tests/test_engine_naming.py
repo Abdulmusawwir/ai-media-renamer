@@ -38,6 +38,7 @@ def test_facade_reexports_leaf_functions():
     assert engine.normalize_tags is engine_naming.normalize_tags
     assert engine.strip_category_words is engine_naming.strip_category_words
     assert engine.detect_dominant_colour is engine_naming.detect_dominant_colour
+    assert engine.dominant_colours is engine_naming.dominant_colours
     assert engine.colour_conflict is engine_naming.colour_conflict
     assert engine.preview_is_flat is engine_naming.preview_is_flat
 
@@ -200,6 +201,49 @@ def test_detect_dominant_colour_rejects_garbage():
     assert engine_naming.detect_dominant_colour(base64.b64encode(b"nope").decode()) is None
 
 
+def test_dominant_colours_names_both_wings_in_share_order():
+    """A gradient splits the frame: both families, the stronger share first."""
+    mostly_pink = _png_b64_regions(
+        (40, 20),
+        [((0, 0, 30, 20), (255, 105, 180)), ((30, 0, 40, 20), (0, 255, 255))],
+    )
+    assert engine_naming.dominant_colours(mostly_pink) == ["pink", "cyan"]
+
+    mostly_cyan = _png_b64_regions(
+        (40, 20),
+        [((0, 0, 20, 20), (255, 105, 180)), ((20, 0, 40, 20), (0, 255, 255))],
+    )
+    assert engine_naming.dominant_colours(mostly_cyan) == ["cyan", "pink"]
+
+
+def test_dominant_colours_single_colour_frame_yields_one():
+    assert engine_naming.dominant_colours(_png_b64((255, 105, 180))) == ["pink"]
+
+
+def test_dominant_colours_respects_the_limit():
+    preview = _png_b64_regions(
+        (40, 20),
+        [((0, 0, 30, 20), (255, 105, 180)), ((30, 0, 40, 20), (0, 255, 255))],
+    )
+    assert engine_naming.dominant_colours(preview, limit=1) == ["pink"]
+
+
+def test_dominant_colours_balanced_grey_is_empty():
+    """A grey frame has no hue family - neutrals are not a colour cluster."""
+    grey = _png_b64((128, 128, 128), background=(128, 128, 128), box=(0, 0, 32, 32))
+    assert engine_naming.dominant_colours(grey) == []
+
+
+def test_dominant_colours_black_frame_is_empty():
+    black = _png_b64((0, 0, 0), background=(0, 0, 0), box=(0, 0, 0, 0))
+    assert engine_naming.dominant_colours(black) == []
+
+
+def test_dominant_colours_rejects_garbage():
+    assert engine_naming.dominant_colours("") == []
+    assert engine_naming.dominant_colours("not-base64!!") == []
+
+
 @pytest.mark.parametrize(
     ("name", "detected", "expected"),
     [
@@ -227,6 +271,15 @@ def test_detect_dominant_colour_rejects_garbage():
 )
 def test_colour_conflict_only_flags_confident_pairs(name, detected, expected):
     assert engine_naming.colour_conflict(name, detected) == expected
+
+
+def test_colour_conflict_accepts_several_detected_families():
+    """Any matching family clears the name; the reason names every family."""
+    assert engine_naming.colour_conflict("red_heart", ["pink", "cyan"]) == (
+        "colour: name says red, frame looks pink and cyan"
+    )
+    assert engine_naming.colour_conflict("cyan_glow", ["pink", "cyan"]) is None
+    assert engine_naming.colour_conflict("red_heart", []) is None
 
 
 def test_preview_is_flat_distinguishes_blank_from_detailed():

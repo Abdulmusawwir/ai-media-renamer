@@ -310,6 +310,10 @@ _MIN_VISIBLE_FRACTION = 0.02
 _HUE_BUCKET_COUNT = 12
 _HUE_BUCKET_DEGREES = 360.0 / _HUE_BUCKET_COUNT
 _DOMINANT_SHARE_MIN = 0.5
+# A hue family counts as "present" for the multi-colour detector from a
+# quarter of the weighted pixels: a two-colour gradient splits roughly in half,
+# while noise on a single-colour frame stays far below this.
+_HUE_FAMILY_SHARE_MIN = 0.25
 
 # Luminance variance under which a frame counts as flat/empty (no detail).
 _FLAT_VARIANCE_THRESHOLD = 20.0
@@ -388,6 +392,42 @@ def _classify_colour(hue: float, saturation: float, value: float) -> str:
     return "pink"
 
 
+def _hue_histogram(
+    pixels: list[tuple[int, int, int]],
+) -> tuple[list[float], list[float], list[float], list[float], int, float] | None:
+    """Weighted hue-bucket histogram shared by the colour detectors.
+
+    Near-black pixels are skipped (overlays sit on black) and every remaining
+    pixel adds saturation x brightness to its 30-degree hue bucket, with the
+    hue/saturation/value sums kept for a per-bucket mean.
+
+    Returns ``(weights, hue_sums, sat_sums, val_sums, visible, val_total)`` or
+    None when too few visible pixels exist to judge the frame.
+    """
+    weights = [0.0] * _HUE_BUCKET_COUNT
+    hue_sums = [0.0] * _HUE_BUCKET_COUNT
+    sat_sums = [0.0] * _HUE_BUCKET_COUNT
+    val_sums = [0.0] * _HUE_BUCKET_COUNT
+    visible = 0
+    val_total = 0.0
+    for r, g, b in pixels:
+        if max(r, g, b) < _VISIBLE_CHANNEL_MIN:
+            continue
+        hue, saturation, value = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+        hue_deg = hue * 360.0
+        weight = saturation * value
+        bucket = min(int(hue_deg / _HUE_BUCKET_DEGREES), _HUE_BUCKET_COUNT - 1)
+        weights[bucket] += weight
+        hue_sums[bucket] += hue_deg * weight
+        sat_sums[bucket] += saturation * weight
+        val_sums[bucket] += value * weight
+        val_total += value
+        visible += 1
+    if visible < _MIN_VISIBLE_PIXELS or visible / len(pixels) < _MIN_VISIBLE_FRACTION:
+        return None
+    return weights, hue_sums, sat_sums, val_sums, visible, val_total
+
+
 def detect_dominant_colour(preview_b64: str) -> str | None:
     """Return the dominant colour name of a preview, or None when uncertain.
 
@@ -403,28 +443,10 @@ def detect_dominant_colour(preview_b64: str) -> str | None:
     pixels = _preview_pixels(preview_b64)
     if not pixels:
         return None
-    weights = [0.0] * _HUE_BUCKET_COUNT
-    hue_sums = [0.0] * _HUE_BUCKET_COUNT
-    sat_sums = [0.0] * _HUE_BUCKET_COUNT
-    val_sums = [0.0] * _HUE_BUCKET_COUNT
-    visible = 0
-    sat_total = val_total = 0.0
-    for r, g, b in pixels:
-        if max(r, g, b) < _VISIBLE_CHANNEL_MIN:
-            continue
-        hue, saturation, value = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
-        hue_deg = hue * 360.0
-        weight = saturation * value
-        bucket = min(int(hue_deg / _HUE_BUCKET_DEGREES), _HUE_BUCKET_COUNT - 1)
-        weights[bucket] += weight
-        hue_sums[bucket] += hue_deg * weight
-        sat_sums[bucket] += saturation * weight
-        val_sums[bucket] += value * weight
-        sat_total += saturation
-        val_total += value
-        visible += 1
-    if visible < _MIN_VISIBLE_PIXELS or visible / len(pixels) < _MIN_VISIBLE_FRACTION:
+    histogram = _hue_histogram(pixels)
+    if histogram is None:
         return None
+    weights, hue_sums, sat_sums, val_sums, visible, val_total = histogram
     weight_total = sum(weights)
     if weight_total <= 0.0:
         # Achromatic frame (grey/white): no hue carries weight, so classify
@@ -440,6 +462,46 @@ def detect_dominant_colour(preview_b64: str) -> str | None:
     )
 
 
+def dominant_colours(preview_b64: str, limit: int = 2) -> list[str]:
+    """Return the strongest colour families of a preview, strongest first.
+
+    A gradient overlay (a pink-to-cyan wing) has no majority hue, so the
+    single-colour detector stays silent while both wings are obvious to a
+    human. Every hue bucket holding at least ``_HUE_FAMILY_SHARE_MIN`` of the
+    weighted visible pixels is classified with the same vocabulary and
+    de-duplicated by name, capped at ``limit``. The share ordering makes the
+    first entry the primary family whenever :func:`detect_dominant_colour`
+    has one.
+
+    Achromatic frames (grey/white) and black or unreadable previews return
+    ``[]``: there is no hue family to name.
+    """
+    pixels = _preview_pixels(preview_b64)
+    if not pixels or limit <= 0:
+        return []
+    histogram = _hue_histogram(pixels)
+    if histogram is None:
+        return []
+    weights, hue_sums, sat_sums, val_sums, _visible, _val_total = histogram
+    weight_total = sum(weights)
+    if weight_total <= 0.0:
+        return []
+    families: list[str] = []
+    for index in sorted(range(_HUE_BUCKET_COUNT), key=lambda i: weights[i], reverse=True):
+        if weights[index] / weight_total < _HUE_FAMILY_SHARE_MIN:
+            break
+        name = _classify_colour(
+            hue_sums[index] / weights[index],
+            sat_sums[index] / weights[index],
+            val_sums[index] / weights[index],
+        )
+        if name not in families:
+            families.append(name)
+        if len(families) >= limit:
+            break
+    return families
+
+
 def _colour_words_in(text: str) -> set[str]:
     """Colour names mentioned in free text (filename/tags), gray normalised."""
     words = set(re.findall(r"[a-z]+", str(text).lower()))
@@ -449,24 +511,48 @@ def _colour_words_in(text: str) -> set[str]:
     return found
 
 
-def colour_conflict(name_text: str, detected: str | None) -> str | None:
+def _detected_families(detected: str | list[str] | None) -> list[str]:
+    """Normalise a detector result (one name or several) into a clean list."""
+    if detected is None:
+        return []
+    values = [detected] if isinstance(detected, str) else list(detected)
+    families: list[str] = []
+    for value in values:
+        name = str(value or "").strip().lower()
+        if name and name not in families:
+            families.append(name)
+    return families
+
+
+def colour_conflict(name_text: str, detected: str | list[str] | None) -> str | None:
     """Flag a confident colour mismatch between generated text and the frame.
 
-    A name may list several colours ("red_pink"): as long as one of them is
-    the detected colour the name is not wrong, so only a name whose colour
-    words all disagree with the frame can be flagged. Only the pairs in
-    _CONFUSABLE_COLOUR_PAIRS are reported, both directions, and never for
-    black/white/grey or when detection returned None. Returns a
-    human-readable reason, or None when the name agrees (or is not specific).
+    ``detected`` is one colour name or the list from
+    :func:`dominant_colours`. A name may list several colours
+    ("red_pink"): as long as one of them matches ANY detected family the name
+    is not wrong, so only a name whose colour words all disagree can be
+    flagged. Only the pairs in _CONFUSABLE_COLOUR_PAIRS are reported, both
+    directions, and never for black/white/grey or when detection returned
+    nothing. Returns a human-readable reason, or None when the name agrees
+    (or is not specific).
     """
-    if not detected or detected in _NEUTRAL_COLOUR_WORDS:
+    families = [
+        family
+        for family in _detected_families(detected)
+        if family not in _NEUTRAL_COLOUR_WORDS
+    ]
+    if not families:
         return None
     named = _colour_words_in(name_text)
-    if not named or detected in named:
+    if not named or named.intersection(families):
         return None
+    looks = " and ".join(families)
     for word in sorted(named - _NEUTRAL_COLOUR_WORDS):
-        if frozenset({word, detected}) in _CONFUSABLE_COLOUR_PAIRS:
-            return f"colour: name says {word}, frame looks {detected}"
+        if any(
+            frozenset({word, family}) in _CONFUSABLE_COLOUR_PAIRS
+            for family in families
+        ):
+            return f"colour: name says {word}, frame looks {looks}"
     return None
 
 

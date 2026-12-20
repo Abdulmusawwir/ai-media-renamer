@@ -44,6 +44,7 @@ apply_case_style = _engine_naming.apply_case_style
 apply_naming_template = _engine_naming.apply_naming_template
 colour_conflict = _engine_naming.colour_conflict
 detect_dominant_colour = _engine_naming.detect_dominant_colour
+dominant_colours = _engine_naming.dominant_colours
 normalize_category = _engine_naming.normalize_category
 normalize_tags = _engine_naming.normalize_tags
 preview_is_flat = _engine_naming.preview_is_flat

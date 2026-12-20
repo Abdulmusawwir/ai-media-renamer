@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   VISION_MODEL_REQUIRED,
   estimateRemainingMsFromDurations,
+  formatRawReplyLine,
   median,
   visionBlockReason,
 } from "./helpers";
@@ -51,6 +52,24 @@ describe("estimateRemainingMsFromDurations", () => {
     expect(estimateRemainingMsFromDurations([], 0, 4, 0)).toBeNull();
     // An all-unusable sample list degrades to the average fallback.
     expect(estimateRemainingMsFromDurations([0, Number.NaN], 0, 4, 1000)).toBeNull();
+  });
+});
+
+describe("formatRawReplyLine", () => {
+  it("keeps a short reply on one line", () => {
+    expect(formatRawReplyLine('  {"ok": true}\n')).toBe('raw reply: {"ok": true}');
+  });
+
+  it("truncates a long reply with an ellipsis marker", () => {
+    const line = formatRawReplyLine("x".repeat(500));
+    expect(line).toBe(`raw reply: ${"x".repeat(160)}...`);
+  });
+
+  it("returns null for empty or missing replies", () => {
+    expect(formatRawReplyLine("")).toBeNull();
+    expect(formatRawReplyLine("   \n ")).toBeNull();
+    expect(formatRawReplyLine(undefined)).toBeNull();
+    expect(formatRawReplyLine(null)).toBeNull();
   });
 });
 
