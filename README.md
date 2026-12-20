@@ -53,9 +53,9 @@ This is the tool that fixes it.
 
 <div align="center">
 
-<img src="assets/demo.gif" alt="Demo: in the Analysis page, picking a folder, adding a video file, running the AI, and seeing the file marked Done and ready for review" width="760">
+<img src="assets/demo.gif" alt="Demo: adding media from a folder, picking the local model that fits this PC, and reviewing the staging table" width="760">
 
-*Watch it work: pick a folder → add a file → Run AI Analysis → Done, ready to review.*
+*A quick tour: add media, pick the model that fits your PC, review the staging table.*
 
 ![Guided Analysis page: add media from Files, Folder, or Recent, then run the AI](assets/screenshot-analysis.png)
 
