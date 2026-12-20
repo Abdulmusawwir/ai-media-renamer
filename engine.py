@@ -512,10 +512,10 @@ MODEL_NUM_CTX = config['model']['num_ctx']
 IMAGE_PREVIEW_MAX_EDGE = config['preview']['image_max_edge']
 VIDEO_GRID_SCALE = config['preview']['video_grid_scale']
 EXTRACTION_WORKERS = _resolve_workers(config['preview'].get('extraction_workers', 0))
-# Frames sent to the vision model per video (1-3). One frame cannot cover
+# Frames sent to the vision model per video (1-5). One frame cannot cover
 # motion: an overlay visible for 0.2 s is blank in most frames.
 try:
-    VIDEO_FRAME_COUNT = max(1, min(3, int(config['preview'].get('video_frames', 2))))
+    VIDEO_FRAME_COUNT = max(1, min(5, int(config['preview'].get('video_frames', 2))))
 except (TypeError, ValueError):
     VIDEO_FRAME_COUNT = 2
 
@@ -600,7 +600,7 @@ def reload_config() -> None:
     IMAGE_PREVIEW_MAX_EDGE = config['preview']['image_max_edge']
     VIDEO_GRID_SCALE = config['preview']['video_grid_scale']
     try:
-        VIDEO_FRAME_COUNT = max(1, min(3, int(config['preview'].get('video_frames', 2))))
+        VIDEO_FRAME_COUNT = max(1, min(5, int(config['preview'].get('video_frames', 2))))
     except (TypeError, ValueError):
         VIDEO_FRAME_COUNT = 2
     EXTRACTION_WORKERS = _resolve_workers(config['preview'].get('extraction_workers', 0))
@@ -1265,12 +1265,12 @@ def _extract_frame_to_base64(video_path: str | Path, hw_accel: str | None) -> st
 
 
 def _clamp_video_frame_count(frame_count: int | None) -> int:
-    """Clamp a requested per-video frame count to the supported 1-3 range."""
+    """Clamp a requested per-video frame count to the supported 1-5 range."""
     try:
         count = int(frame_count)
     except (TypeError, ValueError):
         count = VIDEO_FRAME_COUNT
-    return max(1, min(3, count))
+    return max(1, min(5, count))
 
 
 def _video_frame_offsets(video_path: str | Path, hw_accel: str | None = None,
@@ -1287,7 +1287,7 @@ def _video_frame_offsets(video_path: str | Path, hw_accel: str | None = None,
         video_path: Path to the video file.
         hw_accel: Hardware accelerator name or None for software decoding.
         frame_count: Frames to pick; the configured value when omitted and
-            always clamped to 1-3.
+            always clamped to 1-5.
 
     Returns:
         One offset per requested frame, in playback order.
@@ -1330,7 +1330,7 @@ def process_video_to_base64_frames(video_path: str | Path, hw_accel: str | None,
     Same CPU fallback contract as :func:`process_video_to_base64`, applied to
     the whole window-selected set: if any hardware-decoded frame fails, the
     missing frames are retried with software decoding and the file is recorded
-    in ``fallback_log``. The count is capped at 3 (``preview.video_frames``),
+    in ``fallback_log``. The count is capped at 5 (``preview.video_frames``),
     so a batch never holds an unbounded number of full frames.
 
     Args:

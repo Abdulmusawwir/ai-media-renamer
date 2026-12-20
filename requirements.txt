@@ -7,6 +7,8 @@ pyinstaller>=6.0
 cryptography>=50.0.0
 rich>=13.0.0
 imagehash>=4.3.0
+# HEIC/HEIF stills through Pillow (FFmpeg builds often lack a HEIC decoder)
+pillow-heif>=1.9.0
 pytest-cov>=4.0
 mypy>=1.0
 pdfplumber>=0.11.0

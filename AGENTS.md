@@ -101,7 +101,7 @@ pwsh scripts/cargo-test-gnu.ps1                # Rust tests on the local MinGW t
 - Re-analysis: filters `base64_cache` to selected file names and restarts the same Phase 2 loop.
 
 ### Single-frame extraction (engine.py)
-- `process_video_to_base64()` returns ONE frame (the most detailed sample, `_best_frame_offset()`), while analysis sends `preview.video_frames` frames (default 2, clamped 1-3) from `_video_frame_offsets()`: the duration is split into N windows and each window's most detailed frame goes as its own image part. The provider falls back to frame 0 when the server rejects multiple images; images, documents and audio are unchanged.
+- `process_video_to_base64()` returns ONE frame (the most detailed sample, `_best_frame_offset()`), while analysis sends `preview.video_frames` frames (default 2, clamped 1-5, set in Settings) from `_video_frame_offsets()`: the duration is split into N windows and each window's most detailed frame goes as its own image part. The provider falls back to frame 0 when the server rejects multiple images; images, documents and audio are unchanged.
 - AI receives two representative frames per video by default (separate image parts, never a grid) - grid descriptions in summaries were the reason the storyboard was removed, so never send a composed grid.
 - `-ss` before `-i` (input seeking) for speed; `-vframes 1`; scale via `VIDEO_GRID_SCALE`.
 - Images: downscaled via FFmpeg to `IMAGE_PREVIEW_MAX_EDGE` (1024px) in memory.

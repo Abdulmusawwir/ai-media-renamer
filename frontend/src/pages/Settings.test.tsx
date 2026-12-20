@@ -2,7 +2,7 @@
 import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { checkForUpdate, putConfig, configRef } = vi.hoisted(() => ({
+const { checkForUpdate, putConfig, configRef, installedRef } = vi.hoisted(() => ({
   checkForUpdate: vi.fn(),
   putConfig: vi.fn(async (v: unknown) => v),
   configRef: {
@@ -10,6 +10,17 @@ const { checkForUpdate, putConfig, configRef } = vi.hoisted(() => ({
       model: {},
       prompt_profiles: { profiles: {} },
     } as Record<string, unknown>,
+  },
+  installedRef: {
+    current: undefined as
+      | undefined
+      | {
+          hardware: {
+            vram_total_mb: number;
+            ram_mb: number;
+            gpus: { name: string; vram_mb: number }[];
+          };
+        },
   },
 }));
 
@@ -35,6 +46,7 @@ vi.mock("../hooks/api", () => ({
     refetch: vi.fn(),
   }),
   usePutConfig: () => ({ mutateAsync: putConfig, isPending: false }),
+  useInstalledModels: () => ({ data: installedRef.current }),
 }));
 
 vi.mock("../store", () => ({
@@ -160,5 +172,56 @@ describe("Settings local model folders", () => {
         model: { llamacpp: { scan_dirs: ["F:\\GGUF"] } },
       });
     });
+  });
+});
+
+describe("Settings video frames", () => {
+  beforeEach(() => {
+    installedRef.current = undefined;
+    configRef.current = { ...BASE_CONFIG, preview: { video_frames: 3 } };
+    putConfig.mockClear();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("renders the configured frame count", () => {
+    render(<Settings />);
+
+    const select = screen.getByLabelText("Video frames per video") as HTMLSelectElement;
+    expect(select.value).toBe("3");
+  });
+
+  it("saves the selected value through the config patch", async () => {
+    render(<Settings />);
+
+    fireEvent.change(screen.getByLabelText("Video frames per video"), {
+      target: { value: "5" },
+    });
+
+    await waitFor(() => {
+      expect(putConfig).toHaveBeenCalledWith({ preview: { video_frames: 5 } });
+    });
+  });
+
+  it("suggests frames from the GPU memory and keeps the default explicit", () => {
+    installedRef.current = {
+      hardware: { vram_total_mb: 8 * 1024, ram_mb: 32768, gpus: [{ name: "GPU", vram_mb: 8 * 1024 }] },
+    };
+    render(<Settings />);
+
+    expect(screen.getByText(/Your GPU has 8.0 GB/)).toBeTruthy();
+    expect(screen.getByText(/2 frames balances detail and speed/)).toBeTruthy();
+    expect(screen.getByText(/default stays 2/)).toBeTruthy();
+  });
+
+  it("suggests more frames for a larger GPU", () => {
+    installedRef.current = {
+      hardware: { vram_total_mb: 40 * 1024, ram_mb: 65536, gpus: [{ name: "GPU", vram_mb: 40 * 1024 }] },
+    };
+    render(<Settings />);
+
+    expect(screen.getByText(/4 frames balances detail and speed/)).toBeTruthy();
   });
 });

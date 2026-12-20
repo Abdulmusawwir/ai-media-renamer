@@ -105,14 +105,23 @@ class TestMultiFrameSelection:
         assert len(offsets) == 3
         assert len(set(offsets)) == 3
 
-    def test_frame_count_is_clamped_to_one_through_three(self, monkeypatch):
+    def test_frame_count_is_clamped_to_one_through_five(self, monkeypatch):
         monkeypatch.setattr(engine, "get_video_duration", lambda path: 10.0)
         monkeypatch.setattr(engine, "_frame_detail_score", lambda *a, **k: 0.0)
 
         assert len(engine._video_frame_offsets("v.mp4", frame_count=0)) == 1
         assert len(engine._video_frame_offsets("v.mp4", frame_count=-2)) == 1
-        assert len(engine._video_frame_offsets("v.mp4", frame_count=5)) == 3
+        assert len(engine._video_frame_offsets("v.mp4", frame_count=6)) == 5
+        assert len(engine._video_frame_offsets("v.mp4", frame_count=9)) == 5
         assert len(engine._video_frame_offsets("v.mp4", frame_count=None)) == engine.VIDEO_FRAME_COUNT
+
+    def test_clamp_video_frame_count_bounds(self):
+        assert engine._clamp_video_frame_count(0) == 1
+        assert engine._clamp_video_frame_count(-3) == 1
+        assert engine._clamp_video_frame_count(3) == 3
+        assert engine._clamp_video_frame_count(5) == 5
+        assert engine._clamp_video_frame_count(6) == 5
+        assert engine._clamp_video_frame_count(9) == 5
 
     def test_process_video_frames_extracts_each_offset(self, monkeypatch):
         monkeypatch.setattr(engine, "get_video_duration", lambda path: 10.0)
