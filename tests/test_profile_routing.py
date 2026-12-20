@@ -129,11 +129,15 @@ class TestFilenameStyleBlock:
                 prompt = engine.get_active_prompt()
             assert prompt.count(engine.FILENAME_STYLE_BLOCK) == 1, name
 
-    def test_text_profiles_keep_their_prompt_unchanged(self):
+    def test_text_profiles_get_no_media_blocks(self):
         for name in ("document_naming", "spreadsheet_naming", "audio_naming"):
             with engine.profile_scope(name):
-                assert engine.get_active_prompt() == engine.get_profile_prompt(name), name
-                assert engine.FILENAME_STYLE_BLOCK not in engine.get_active_prompt(), name
+                prompt = engine.get_active_prompt()
+                own = engine.get_profile_prompt(name)
+            assert prompt.startswith(own), name
+            assert prompt == own + engine.TEXT_STYLE_BLOCK, name
+            assert engine.FILENAME_STYLE_BLOCK not in prompt, name
+            assert engine.CATEGORY_HINT_BLOCK not in prompt, name
 
     def test_block_comes_after_category_constraint(self):
         with engine.profile_scope("motion_overlays"):
@@ -211,6 +215,39 @@ class TestFilenameStyleBlock:
                 prompt = engine.get_active_prompt()
             for pair in self.EXAMPLE_PAIRS:
                 assert pair not in prompt, (name, pair)
+
+
+class TestTextStyleBlock:
+    TEXT_PROFILES = ("document_naming", "spreadsheet_naming", "audio_naming")
+    MEDIA_PROFILES = TestFilenameStyleBlock.MEDIA_PROFILES
+
+    def test_text_profiles_get_block_exactly_once(self):
+        for name in self.TEXT_PROFILES:
+            with engine.profile_scope(name):
+                prompt = engine.get_active_prompt()
+            assert prompt.count(engine.TEXT_STYLE_BLOCK) == 1, name
+
+    def test_media_profiles_never_get_block(self):
+        for name in self.MEDIA_PROFILES:
+            with engine.profile_scope(name):
+                prompt = engine.get_active_prompt()
+            assert engine.TEXT_STYLE_BLOCK not in prompt, name
+
+    def test_media_block_is_unchanged(self):
+        for name in self.MEDIA_PROFILES:
+            with engine.profile_scope(name):
+                prompt = engine.get_active_prompt()
+                own = engine.get_profile_prompt(name)
+            expected = own + engine.FILENAME_STYLE_BLOCK + engine.CATEGORY_HINT_BLOCK
+            assert prompt == expected, name
+
+    def test_block_wording(self):
+        block = engine.TEXT_STYLE_BLOCK
+        assert "Write the filename and the summary in English" in block
+        assert "another language" in block
+        assert "Keep proper nouns (people, places, book titles)" in block
+        lines = [ln for ln in block.strip().splitlines() if ln.strip()]
+        assert len(lines) <= 2, lines
 
 
 class TestPromptContent:

@@ -5,10 +5,13 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
+import types
 from pathlib import Path
 
 import pytest
 
+import engine
 from engine import (
     _NO_WINDOW,
     _has_audio_track,
@@ -283,6 +286,53 @@ class TestExtractionFailureMessages:
         message = describe_extraction_failure(png, "image")
         assert ".png" in message
         assert "convert" not in message.lower()
+
+
+class TestWhisperModelSize:
+    """The configured Whisper size reaches WhisperModel, always from the allow-list."""
+
+    @pytest.fixture(autouse=True)
+    def _fake_faster_whisper(self, monkeypatch):
+        loaded: list[str] = []
+
+        class FakeWhisperModel:
+            def __init__(self, size, **kwargs):
+                loaded.append(size)
+
+            def transcribe(self, path, **kwargs):
+                return [], types.SimpleNamespace(language="en", duration=1.0)
+
+        fake = types.ModuleType("faster_whisper")
+        fake.WhisperModel = FakeWhisperModel
+        monkeypatch.setitem(sys.modules, "faster_whisper", fake)
+        monkeypatch.setattr(engine, "_whisper_model_cache", {})
+        self.loaded = loaded
+
+    @staticmethod
+    def _audio(tmp_path: Path) -> Path:
+        path = tmp_path / "note.wav"
+        path.write_bytes(b"not really audio")
+        return path
+
+    def test_unset_config_uses_base(self, tmp_path, monkeypatch):
+        monkeypatch.delitem(engine.config["model"], "whisper_model", raising=False)
+        engine.transcribe_audio(self._audio(tmp_path))
+        assert self.loaded == ["base"]
+
+    def test_configured_value_is_passed_to_whisper_model(self, tmp_path, monkeypatch):
+        monkeypatch.setitem(engine.config["model"], "whisper_model", "medium")
+        engine.transcribe_audio(self._audio(tmp_path))
+        assert self.loaded == ["medium"]
+
+    def test_invalid_config_falls_back_to_base(self, tmp_path, monkeypatch):
+        monkeypatch.setitem(engine.config["model"], "whisper_model", "C:/models/evil")
+        engine.transcribe_audio(self._audio(tmp_path))
+        assert self.loaded == ["base"]
+
+    def test_explicit_argument_wins_over_config(self, tmp_path, monkeypatch):
+        monkeypatch.setitem(engine.config["model"], "whisper_model", "medium")
+        engine.transcribe_audio(self._audio(tmp_path), model_size="tiny")
+        assert self.loaded == ["tiny"]
 
 
 @pytest.mark.skipif(not _HAS_FFMPEG, reason="FFmpeg not installed")

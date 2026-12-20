@@ -429,19 +429,28 @@ from the allowed list? does new_filename repeat none of its words? is every noun
 # content, so the visual filename rules would only add noise to their prompts.
 TEXT_ONLY_PROFILES = frozenset({"document_naming", "spreadsheet_naming", "audio_naming"})
 
+# Shared rule for text-only profiles: source text may be in any language (an
+# Urdu voice note, an Arabic document), but the staged name and summary are English.
+TEXT_STYLE_BLOCK = """
+
+LANGUAGE - Write the filename and the summary in English even when the text or transcript is
+  in another language. Keep proper nouns (people, places, book titles) as they are written."""
+
 
 def get_active_prompt() -> str:
     """Return the active prompt text with categories expanded into the template.
 
     Media profiles also get the shared :data:`FILENAME_STYLE_BLOCK` and
     :data:`CATEGORY_HINT_BLOCK` appended; text-only profiles (documents,
-    spreadsheets, audio) do not.
+    spreadsheets, audio) get :data:`TEXT_STYLE_BLOCK` instead.
     """
     profile = get_active_profile()
     prompt = get_profile_prompt(profile)
     if profile not in TEXT_ONLY_PROFILES:
         prompt += FILENAME_STYLE_BLOCK
         prompt += CATEGORY_HINT_BLOCK
+    else:
+        prompt += TEXT_STYLE_BLOCK
     return prompt
 
 
@@ -783,11 +792,37 @@ def recommended_llamacpp_models(profile: list[str]) -> dict[str, str]:
     return out
 
 
-def pre_download_whisper(model_size: str = "base") -> bool:
-    """Pre-download a faster-whisper model so the first transcription is instant."""
+# Whisper model sizes faster-whisper can load by name. Anything else is
+# treated as a local path by faster-whisper, so an arbitrary string from config
+# must never reach it: unknown values fall back to the default.
+WHISPER_MODEL_SIZES = ("tiny", "base", "small", "medium", "large-v3")
+DEFAULT_WHISPER_MODEL = "base"
+
+
+def whisper_model_size(model_size: str | None = None) -> str:
+    """Return a valid Whisper model size, from ``model_size`` or the config.
+
+    Reads ``model.whisper_model`` at call time so ``reload_config()`` (and
+    monkeypatching in tests) stays effective. An unset or unknown value falls
+    back to :data:`DEFAULT_WHISPER_MODEL`.
+    """
+    if model_size is None:
+        model_size = str(config.get("model", {}).get("whisper_model") or "")
+    model_size = model_size.strip()
+    return model_size if model_size in WHISPER_MODEL_SIZES else DEFAULT_WHISPER_MODEL
+
+
+def pre_download_whisper(model_size: str | None = None) -> bool:
+    """Pre-download a faster-whisper model so the first transcription is instant.
+
+    Args:
+        model_size: Whisper model size; defaults to the configured
+            ``model.whisper_model`` so the pre-download fetches what
+            transcription will actually load.
+    """
     try:
         from huggingface_hub import snapshot_download
-        snapshot_download(repo_id=f"Systran/faster-whisper-{model_size}")
+        snapshot_download(repo_id=f"Systran/faster-whisper-{whisper_model_size(model_size)}")
         return True
     except Exception:
         return False
@@ -1558,7 +1593,7 @@ _whisper_model_cache: dict[str, Any] = {}
 _whisper_model_lock = threading.Lock()
 
 
-def transcribe_audio(audio_path: str | Path, model_size: str = "base") -> dict[str, Any]:
+def transcribe_audio(audio_path: str | Path, model_size: str | None = None) -> dict[str, Any]:
     """Transcribe an audio file using faster-whisper (local, no cloud).
 
     The model is lazily loaded and cached in memory for subsequent calls.
@@ -1566,7 +1601,9 @@ def transcribe_audio(audio_path: str | Path, model_size: str = "base") -> dict[s
     Args:
         audio_path: Path to the audio file (WAV, MP3, etc.).
         model_size: Whisper model size — tiny (39MB), base (74MB),
-                    small (244MB), medium (769MB), large-v3 (1.5GB).
+                    small (244MB), medium (769MB), large-v3 (1.5GB). Defaults
+                    to the configured ``model.whisper_model``; an unknown value
+                    falls back to base.
 
     Returns:
         Dict with keys: text (str), language (str), duration (float).
@@ -1576,6 +1613,7 @@ def transcribe_audio(audio_path: str | Path, model_size: str = "base") -> dict[s
     if not audio_path.exists():
         return {"text": "", "language": "", "duration": 0.0, "error": "File not found"}
 
+    model_size = whisper_model_size(model_size)
     if model_size not in _whisper_model_cache:
         with _whisper_model_lock:
             if model_size not in _whisper_model_cache:
