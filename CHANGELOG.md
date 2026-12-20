@@ -7,6 +7,10 @@
 - **The colour check is confident:** the dominant colour comes from a weighted hue histogram and is only reported when one hue family clearly wins, so mixed frames no longer produce a false flag, and a name listing several colours (`red_pink`) is not flagged when any of them matches.
 - **Prompt rules:** no invented place names, no invented objects in near-empty frames, subject-first word order, and no meaningless numbers in names.
 - **Time estimate from real footage:** the per-asset hint is now a measured mean with its spread ("~2.5 min per asset (1-6.5 min)" for the 35B on this laptop), shown as "Estimated" with a note that a faster GPU finishes sooner.
+- **The resume journal stays small:** the input list is written once and a ~78-byte state file is rewritten per asset, so a 10k-file run writes about 2 MB instead of ~13 GB.
+- **Two strong colours and the raw reply:** a gradient can report both hue families (pink and cyan), a name matching either is not flagged, and rows with review reasons show the model's raw reply in the run log.
+- **HEIC stills when Pillow can read them:** the image path falls back to Pillow (with an optional pillow-heif opener), and long-path extraction was verified to already work on Windows.
+- **Shared table shell:** Staging uses the shared table constants, and `DESIGN.md` now has the primitives inventory.
 
 ## [2.2.7] - 2026-12-19
 
