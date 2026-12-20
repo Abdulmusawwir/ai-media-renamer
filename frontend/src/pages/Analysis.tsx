@@ -58,6 +58,7 @@ import {
   classifyFile,
   estimateRemainingMsFromDurations,
   formatElapsed,
+  formatRawReplyLine,
   profileOptions,
   stepIndexFor,
   visionBlockReason,
@@ -490,6 +491,11 @@ export default function Analysis() {
           }
         } else if (assetAnalyzed) {
           finishAsset();
+          // The backend sends the raw model reply only for rows it flagged for
+          // review, so a clean row adds nothing to the log.
+          const rawReplyLine = formatRawReplyLine(
+            (data as { raw_reply?: unknown }).raw_reply,
+          );
           // The union models `asset` loosely (Record<string, unknown>); the UI
           // needs the richer shape, so this cast stays on the permissive field.
           const asset = data.asset as AnalyzedAsset | undefined;
@@ -505,7 +511,11 @@ export default function Analysis() {
             total: Number(assetAnalyzed.total ?? p.total),
             // A late result must not flip a terminal state back to "analyzing".
             status: p.running ? "analyzing" : p.status,
-            log: [...p.log, `✓ analyzed ${name ?? "asset"}`],
+            log: [
+              ...p.log,
+              `✓ analyzed ${name ?? "asset"}`,
+              ...(rawReplyLine ? [rawReplyLine] : []),
+            ],
           }));
         } else if (assetError) {
           finishAsset();

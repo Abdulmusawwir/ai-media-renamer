@@ -360,7 +360,14 @@ def clear_staging_draft() -> None:
 # error). A backend crash leaves it "running" on disk, so the next start can
 # offer to resume the files that were not processed yet. The staging draft is
 # separate: rows already analysed stay in Staging regardless.
+#
+# The journal has two parts so the per-asset write stays O(1): the immutable
+# file list (RUN_JOURNAL_FILE, written once - at 100k files it is ~10 MB) and a
+# tiny mutable state (RUN_JOURNAL_STATE_FILE, a few dozen bytes rewritten per
+# asset). Reading merges both; a legacy single-file journal (state absent) still
+# reads as before.
 RUN_JOURNAL_FILE = engine.USER_DATA_DIR / "cache" / "analysis-run.json"
+RUN_JOURNAL_STATE_FILE = engine.USER_DATA_DIR / "cache" / "analysis-run.state.json"
 _run_journal_lock = threading.Lock()
 
 _JOURNAL_VERSION = 1
@@ -398,12 +405,64 @@ def _validate_run_journal(raw) -> dict | None:
     }
 
 
+def _validate_run_state(raw) -> dict | None:
+    """Return a normalized state record, or None for anything unusable."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("run_id"), str):
+        return None
+    try:
+        processed = int(raw.get("processed", 0))
+        total = int(raw.get("total", 0))
+    except (TypeError, ValueError):
+        return None
+    if processed < 0 or total < 0:
+        return None
+    return {
+        "run_id": raw["run_id"],
+        "total": total,
+        "processed": min(processed, total),
+        "status": str(raw.get("status") or "running"),
+    }
+
+
+def _read_run_state_unlocked() -> tuple[bool, dict | None]:
+    """Read the mutable state half: ``(present, validated)``.
+
+    ``(False, None)`` when the file does not exist (a legacy single-file
+    journal); ``(True, None)`` when it exists but is corrupt.
+    """
+    try:
+        text = RUN_JOURNAL_STATE_FILE.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return False, None
+    except Exception:
+        return True, None
+    try:
+        raw = json.loads(text)
+    except Exception:
+        return True, None
+    return True, _validate_run_state(raw)
+
+
 def _read_run_journal_unlocked() -> dict | None:
     try:
         raw = json.loads(RUN_JOURNAL_FILE.read_text(encoding="utf-8"))
     except Exception:
         return None
-    return _validate_run_journal(raw)
+    journal = _validate_run_journal(raw)
+    if journal is None:
+        return None
+    present, state = _read_run_state_unlocked()
+    if present:
+        if state is None:
+            # A corrupt state half means the progress is unknown; do not offer
+            # a resume the user cannot trust.
+            return None
+        # A state left over from an earlier run (start crashed before it was
+        # replaced) is ignored: the header of the new run wins.
+        if state["run_id"] == journal["run_id"]:
+            journal["processed"] = min(state["processed"], journal["total"])
+            journal["status"] = state["status"]
+    return journal
 
 
 def start_run_journal(run_id: str, files: list[str]) -> None:
@@ -412,7 +471,8 @@ def start_run_journal(run_id: str, files: list[str]) -> None:
     Each input is recorded with its current size/mtime so a later resume can
     tell which files changed on disk in the meantime. A file that cannot be
     stat'ed is recorded with null metadata (and will count as changed if it
-    appears later).
+    appears later). The file list is written once; per-asset progress goes to
+    the small state file.
     """
     entries = []
     for raw_path in files:
@@ -432,25 +492,38 @@ def start_run_journal(run_id: str, files: list[str]) -> None:
         "processed": 0,
         "files": entries,
     }
+    state = {
+        "run_id": run_id,
+        "total": len(entries),
+        "processed": 0,
+        "status": "running",
+    }
     try:
         with _run_journal_lock:
+            # Header first: a crash between the two writes leaves a resumable
+            # journal at processed 0 rather than an orphan state file.
             _atomic_write_json(RUN_JOURNAL_FILE, journal)
+            _atomic_write_json(RUN_JOURNAL_STATE_FILE, state)
     except Exception:
         logging.getLogger(__name__).warning("run journal write failed", exc_info=True)
 
 
 def update_run_journal(processed: int | None = None, status: str | None = None) -> None:
-    """Advance the journal after one asset (or mark a status). Best-effort."""
+    """Advance the journal after one asset (or mark a status). Best-effort.
+
+    Only the tiny state file is rewritten - never the file list - so the cost
+    per asset does not grow with the batch size.
+    """
     try:
         with _run_journal_lock:
-            journal = _read_run_journal_unlocked()
-            if journal is None:
+            present, state = _read_run_state_unlocked()
+            if not present or state is None:
                 return
             if processed is not None:
-                journal["processed"] = max(0, min(int(processed), journal["total"]))
+                state["processed"] = max(0, min(int(processed), state["total"]))
             if status is not None:
-                journal["status"] = status
-            _atomic_write_json(RUN_JOURNAL_FILE, journal)
+                state["status"] = status
+            _atomic_write_json(RUN_JOURNAL_STATE_FILE, state)
     except Exception:
         logging.getLogger(__name__).warning("run journal update failed", exc_info=True)
 
@@ -462,10 +535,11 @@ def read_run_journal() -> dict | None:
 
 
 def clear_run_journal() -> None:
-    """Remove the journal (a terminal run has nothing left to resume)."""
+    """Remove both journal halves (a terminal run has nothing left to resume)."""
     try:
         with _run_journal_lock:
             RUN_JOURNAL_FILE.unlink(missing_ok=True)
+            RUN_JOURNAL_STATE_FILE.unlink(missing_ok=True)
     except Exception:
         logging.getLogger(__name__).warning("run journal clear failed", exc_info=True)
 

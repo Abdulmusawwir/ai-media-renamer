@@ -118,3 +118,24 @@ export function visionBlockReason(
   if (!needsVision || activeVision !== false) return null;
   return VISION_MODEL_REQUIRED;
 }
+
+/** Longest raw reply kept in the progress log, in characters. */
+export const RAW_REPLY_LOG_LIMIT = 160;
+
+/**
+ * One log line for the model's raw reply, or null when there is none.
+ *
+ * Review-worthy rows carry the raw reply so a bad name can be understood; it
+ * is whitespace-collapsed and cut to a bounded length so the log stays
+ * readable and never receives a multi-line dump.
+ */
+export function formatRawReplyLine(
+  raw: unknown,
+  limit: number = RAW_REPLY_LOG_LIMIT,
+): string | null {
+  if (typeof raw !== "string") return null;
+  const text = raw.replace(/\s+/g, " ").trim();
+  if (!text) return null;
+  if (text.length <= limit) return `raw reply: ${text}`;
+  return `raw reply: ${text.slice(0, limit).trimEnd()}...`;
+}
