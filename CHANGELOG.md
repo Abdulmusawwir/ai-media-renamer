@@ -12,7 +12,7 @@
 - **HEIC stills when Pillow can read them:** the image path falls back to Pillow (with an optional pillow-heif opener), and long-path extraction was verified to already work on Windows.
 - **Shared table shell:** Staging uses the shared table constants, and `DESIGN.md` now has the primitives inventory.
 - **HEIC photos decode reliably:** `pillow-heif` is bundled with the app, so `.heic` iPhone photos are read through Pillow when FFmpeg cannot decode them (verified inside the frozen backend, not just from source). Pillow moved to 13.0.0.
-- **Video frames are a setting:** 1-5 frames per video in Settings (the default stays 2), with a hardware-based suggestion line and the trade-off spelled out.
+- **Video frames are a setting:** 1-5 frames per video in Settings, defaulting to Auto (1-4 from your VRAM, RAM when there is no GPU) with an explicit override, the trade-off spelled out, and a rough run cost shown on the Analysis page before you start.
 
 ## [2.2.7] - 2026-12-19
 
