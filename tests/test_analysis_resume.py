@@ -7,6 +7,7 @@ through the normal run flow. Graceful terminal outcomes clear it.
 
 from __future__ import annotations
 
+import json
 import os
 import time
 
@@ -156,3 +157,76 @@ def test_journal_advances_per_asset_and_a_completed_run_leaves_nothing(monkeypat
     assert snapshots == [0, 1]
     assert deps.read_run_journal() is None
     assert client.get("/api/analysis/resume").json() is None
+
+
+def _isolated_journal(monkeypatch, tmp_path):
+    """Point both journal halves at tmp_path so a test owns them."""
+    monkeypatch.setattr(deps, "RUN_JOURNAL_FILE", tmp_path / "analysis-run.json")
+    monkeypatch.setattr(deps, "RUN_JOURNAL_STATE_FILE", tmp_path / "analysis-run.state.json")
+
+
+def test_per_asset_update_keeps_the_remaining_list_correct(monkeypatch, tmp_path):
+    _isolated_journal(monkeypatch, tmp_path)
+    files = [_make_file(tmp_path, f"{i}.jpg") for i in range(4)]
+    paths = [str(p) for p in files]
+    deps.start_run_journal("run-split", paths)
+    # The file list is written once and never touched again by progress.
+    header_after_start = deps.RUN_JOURNAL_FILE.read_bytes()
+
+    for index in range(1, 4):
+        deps.update_run_journal(processed=index)
+        assert deps.RUN_JOURNAL_FILE.read_bytes() == header_after_start
+
+    body = TestClient(app).get("/api/analysis/resume").json()
+    assert body["processed"] == 3
+    assert body["remaining"] == paths[3:]
+    assert deps.read_run_journal()["status"] == "running"
+
+    deps.update_run_journal(status="stopped")
+    assert deps.read_run_journal()["status"] == "stopped"
+
+
+def test_legacy_single_file_journal_still_resumes(monkeypatch, tmp_path):
+    _isolated_journal(monkeypatch, tmp_path)
+    files = [_make_file(tmp_path, f"{i}.jpg") for i in range(3)]
+    legacy = {
+        "version": 1,
+        "run_id": "legacy-run",
+        "started_at": "2026-01-01T00:00:00+00:00",
+        "status": "running",
+        "total": 3,
+        "processed": 1,
+        "files": [
+            {"path": str(p), "size": p.stat().st_size, "mtime": p.stat().st_mtime}
+            for p in files
+        ],
+    }
+    deps.RUN_JOURNAL_FILE.write_text(json.dumps(legacy), encoding="utf-8")
+    assert not deps.RUN_JOURNAL_STATE_FILE.exists()
+
+    body = TestClient(app).get("/api/analysis/resume").json()
+    assert body["run_id"] == "legacy-run"
+    assert body["processed"] == 1
+    assert body["remaining"] == [str(p) for p in files[1:]]
+
+
+def test_discard_removes_both_journal_parts(monkeypatch, tmp_path):
+    _isolated_journal(monkeypatch, tmp_path)
+    deps.start_run_journal("run-discard", [str(_make_file(tmp_path, "a.jpg"))])
+    deps.update_run_journal(processed=1)
+    assert deps.RUN_JOURNAL_FILE.exists()
+    assert deps.RUN_JOURNAL_STATE_FILE.exists()
+
+    assert TestClient(app).post("/api/analysis/resume/discard").json() == {"discarded": True}
+    assert not deps.RUN_JOURNAL_FILE.exists()
+    assert not deps.RUN_JOURNAL_STATE_FILE.exists()
+    assert deps.read_run_journal() is None
+
+
+def test_corrupt_state_reads_as_none(monkeypatch, tmp_path):
+    _isolated_journal(monkeypatch, tmp_path)
+    deps.start_run_journal("run-corrupt", [str(_make_file(tmp_path, "a.jpg"))])
+    deps.RUN_JOURNAL_STATE_FILE.write_text("{not json", encoding="utf-8")
+
+    assert deps.read_run_journal() is None
+    assert TestClient(app).get("/api/analysis/resume").json() is None
