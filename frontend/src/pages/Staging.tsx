@@ -54,6 +54,7 @@ import { SaveStatusBadge } from "../features/staging/SaveStatusBadge";
 import { StagingLoading } from "../features/staging/StagingLoading";
 import { InlineError } from "../ui/InlineError";
 import { EmptyState } from "../ui/EmptyState";
+import { TABLE_CLASS, TABLE_HEAD_ROW_CLASS } from "../ui/table";
 
 const columnHelper = createColumnHelper<StagedAsset>();
 
@@ -864,14 +865,14 @@ export default function Staging() {
           className="ui-scroll max-h-[600px] max-w-full rounded-lg border border-border bg-bg-elev lg:col-span-3"
         >
           <table
-            className="ui-table w-full border-collapse text-sm"
+            className={TABLE_CLASS}
             role="grid"
             aria-rowcount={visibleRows.length}
             aria-colcount={columns.length}
           >
             <thead>
               {table.getHeaderGroups().map((hg) => (
-                <tr key={hg.id} role="row" className="border-b border-border">
+                <tr key={hg.id} role="row" className={TABLE_HEAD_ROW_CLASS}>
                   {hg.headers.map((h) => {
                     const canSort = h.column.getCanSort();
                     const sorted = h.column.getIsSorted();

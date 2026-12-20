@@ -89,15 +89,35 @@ stricter than the skills' gentler-opacity approach. Do not regress it.
 
 ## Shared UI primitives
 
-Use these instead of re-inlining the same markup (`frontend/src/ui/` unless noted):
+Use these instead of re-inlining the same markup (`frontend/src/ui/` unless noted).
 
-- `SmallButton` - compact button (4px/10px padding; secondary, primary, danger).
-- `InlineError` - error row with optional Retry.
-- `EmptyState` - empty table/section body; callers keep their own wrapper.
-- `ProgressBar` - clamped values, `scaleX` animation only (never width).
-- Table class constants in `ui/table.ts` - shell, head row, head cell.
+### Inventory
+
+- `SmallButton` - compact `.ui-btn` at 4px/10px padding; variants secondary,
+  primary, danger; optional 14px icon. Used in Analysis, Commit, Models,
+  Settings, plus InlineError, ShortcutsHelp, LostConnectionBanner,
+  HiddenActionBanner, SaveStatusBadge.
+- `InlineError` - error row with optional Retry (renders a `SmallButton`).
+  Used in Commit, Models, Sessions, Settings, Setup, Staging.
+- `EmptyState` - `.ui-empty` body; callers keep their own table cell or
+  section wrapper. Used in Commit, Models, Sessions, Staging.
+- `ProgressBar` - clamped value, `scaleX` animation only (never width). Used
+  in Analysis, Models, Setup.
+- Table class constants in `ui/table.ts` - shell, table, head row, head cell,
+  right-aligned head cell. Used in Commit, Models, Sessions; Staging uses
+  `TABLE_CLASS` and `TABLE_HEAD_ROW_CLASS` only.
 - `ConfirmDialog`, `ShortcutsHelp`, `Tooltip`, `Skeleton`, `PageHeader`,
   `RouteSkeleton` (`components/`).
+
+### Not yet covered
+
+- Full-size `ui-btn ui-btn-*` buttons are still inlined across Analysis,
+  Commit, Models, Sessions, Settings, Setup, StartupError (`SmallButton` only
+  covers the compact size).
+- `ui-empty` markup is still hand-written in DirectoryPicker and CategoryChart.
+- `ui-inline-error` is still hand-written for the Settings update error.
+- Staging's table shell and sticky header cells differ from the shared
+  constants (max-height scroll container, sticky header), so they stay local.
 
 When a new duplicate of one of these patterns appears, extend the primitive
 rather than copy its classes.
