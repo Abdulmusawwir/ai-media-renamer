@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -13,6 +14,7 @@ from engine import (
     _has_audio_track,
     asset_kind,
     describe_extraction_failure,
+    extended_path,
     extract_audio_from_video,
     process_image_to_base64,
     process_video_to_base64,
@@ -162,6 +164,69 @@ class TestImageExtraction:
         result = process_image_to_base64(img)
         assert isinstance(result, str)
         assert len(result) > 100
+
+
+class TestPillowFallback:
+    """FFmpeg cannot decode every still; Pillow covers the rest."""
+
+    def test_falls_back_to_pil_when_ffmpeg_fails(self, tmp_path: Path, monkeypatch):
+        Image = pytest.importorskip("PIL.Image")  # noqa: N806 - the module's name
+        image = tmp_path / "still.png"
+        Image.new("RGB", (48, 32), "red").save(image)
+
+        def boom(*_args, **_kwargs):
+            raise subprocess.CalledProcessError(1, "ffmpeg")
+
+        monkeypatch.setattr("engine.subprocess.run", boom)
+        result = process_image_to_base64(image)
+        assert isinstance(result, str)
+        assert len(result) > 100
+
+    def test_heic_decodes_when_pillow_heif_is_installed(self, tmp_path: Path):
+        pytest.importorskip("pillow_heif")
+        Image = pytest.importorskip("PIL.Image")  # noqa: N806 - the module's name
+        heic = tmp_path / "photo.heic"
+        Image.new("RGB", (40, 30), "blue").save(heic, format="HEIF")
+        result = process_image_to_base64(heic)
+        assert isinstance(result, str)
+        assert len(result) > 100
+
+    def test_garbage_returns_none_even_with_pil(self, tmp_path: Path):
+        garbage = tmp_path / "garbage.png"
+        garbage.write_bytes(b"not an image at all")
+        assert process_image_to_base64(garbage) is None
+
+
+@pytest.mark.skipif(not _HAS_FFMPEG, reason="FFmpeg not installed")
+class TestLongPathExtraction:
+    def test_process_video_to_base64_from_a_path_over_260_chars(self, tmp_path: Path):
+        video = tmp_path / "short.mp4"
+        assert _create_test_video(video, duration=2.0, with_audio=False)
+
+        nested = tmp_path
+        first_dir: Path | None = None
+        while len(str(nested / "clip.mp4")) <= 260:
+            nested = nested / ("nested_folder_" + "x" * 24)
+            if first_dir is None:
+                first_dir = nested
+        try:
+            try:
+                nested.mkdir(parents=True, exist_ok=True)
+                long_video = nested / "clip.mp4"
+                shutil.move(str(video), str(long_video))
+            except OSError:
+                pytest.skip("long paths (>260 chars) are not enabled here")
+            assert len(str(long_video)) > 260
+            if os.name == "nt":
+                # Long enough to need the \\?\ prefix for a real filesystem
+                # call, yet FFmpeg reads the plain path: no prefix is needed.
+                assert extended_path(long_video) != str(long_video)
+            result = process_video_to_base64(long_video, hw_accel=None)
+            assert isinstance(result, str)
+            assert len(result) > 100
+        finally:
+            if first_dir is not None:
+                shutil.rmtree(first_dir, ignore_errors=True)
 
 
 class TestExtractionFailureMessages:

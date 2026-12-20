@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import datetime
 import hashlib
+import io
 import json
 import logging
 import os
@@ -30,6 +31,17 @@ import engine_providers as _engine_providers
 import engine_sessions as _engine_sessions
 import engine_text as _engine_text
 import engine_undo as _engine_undo
+
+# HEIC/HEIF stills are only readable through Pillow when the optional
+# pillow-heif plugin is installed (FFmpeg builds often lack a HEIC decoder).
+# Registered once at import time; without the plugin the FFmpeg path and the
+# format-aware failure message are used unchanged.
+try:
+    from pillow_heif import register_heif_opener
+
+    register_heif_opener()
+except Exception:
+    pass
 
 # The provider leaf owns the openai import; re-exported so ``engine.openai``
 # callers and tests (@patch("engine.openai.OpenAI")) keep working.
@@ -1370,8 +1382,41 @@ def process_video_to_base64(video_path: str | Path, hw_accel: str | None,
     return _extract_frame_to_base64(video_path, None)
 
 
+def _pil_image_to_base64(image_path: str | Path, max_edge: int) -> str | None:
+    """Decode a still image with Pillow as a fallback for FFmpeg.
+
+    Covers formats this FFmpeg build cannot decode (HEIC/HEIF through the
+    optional pillow-heif opener registered at import time). Never raises: a
+    missing Pillow or an unreadable file simply returns None.
+
+    Args:
+        image_path: Path to the image file.
+        max_edge: Maximum pixel dimension for the longest edge.
+
+    Returns:
+        Base64-encoded JPEG string, or None on failure.
+    """
+    try:
+        from PIL import Image
+    except Exception:
+        return None
+    try:
+        with Image.open(image_path) as image:
+            converted = image.convert("RGB")
+            converted.thumbnail((max_edge, max_edge))
+            buffer = io.BytesIO()
+            # ~FFmpeg's ``-q:v 3`` (mjpeg): visually near-lossless.
+            converted.save(buffer, format="JPEG", quality=90)
+        return base64.b64encode(buffer.getvalue()).decode("utf-8")
+    except Exception:
+        return None
+
+
 def process_image_to_base64(image_path: str | Path, max_edge: int = IMAGE_PREVIEW_MAX_EDGE) -> str | None:
     """Downscale an image and return as base64 JPEG.
+
+    Tries FFmpeg first; when it cannot decode the file (a HEIC still on a build
+    without a HEIC decoder, for example), falls back to Pillow.
 
     Args:
         image_path: Path to the image file.
@@ -1393,10 +1438,8 @@ def process_image_to_base64(image_path: str | Path, max_edge: int = IMAGE_PREVIE
     try:
         process = subprocess.run(cmd, capture_output=True, check=True, creationflags=_NO_WINDOW)
         return base64.b64encode(process.stdout).decode('utf-8')
-    except subprocess.CalledProcessError:
-        return None
-    except FileNotFoundError:
-        return None
+    except (subprocess.CalledProcessError, FileNotFoundError, OSError):
+        return _pil_image_to_base64(image_path, max_edge)
 
 
 def process_asset_to_base64(file_path: Path, hw_accel: str | None,

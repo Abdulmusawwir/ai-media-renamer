@@ -452,6 +452,12 @@ function LocalAISection() {
                 one or you can point at it under Advanced.
               </div>
             )}
+            {externalServer && (
+              <div>
+                Fit and time estimates are for the model files on disk - an
+                external server may be running something else.
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

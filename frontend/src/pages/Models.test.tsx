@@ -273,6 +273,25 @@ describe("Models local AI", () => {
     expect(screen.queryByText(/NVIDIA RTX 4070/)).toBeNull();
   });
 
+  it("caveats fit estimates when an external server is running", () => {
+    renderPage();
+    expect(
+      screen.getByText(/Fit and time estimates are for the model files on disk/)
+    ).toBeTruthy();
+  });
+
+  it("drops the fit caveat when this app owns the server", () => {
+    serverState.current = {
+      running: true,
+      owned: true,
+      base_url: "http://127.0.0.1:8080/v1",
+    };
+    renderPage();
+    expect(
+      screen.queryByText(/Fit and time estimates are for the model files on disk/)
+    ).toBeNull();
+  });
+
   it("shows GGUF header facts and the trained-context warning", () => {
     renderPage();
     // Discovered model row: architecture + trained context, and a text model
