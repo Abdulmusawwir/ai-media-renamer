@@ -1558,7 +1558,7 @@ def run_setup_flow(profile: list[str], win, no_launch: bool = True,
         win.set_progress(50)
         win.set_info("Downloading speech-to-text model (~74 MB)...")
         win.update()
-        pre_download_whisper("base")
+        pre_download_whisper(engine.whisper_model_size())
         win.set_step(step, "\u2713 Whisper \u2014 ready")
         win.set_progress(100)
         win.set_info("")

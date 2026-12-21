@@ -176,6 +176,7 @@
     "text_model": "qwen2.5:3b",
     "temperature": 0.15,
     "num_ctx": 8192,
+    "whisper_model": "base",
     "last_provider": "llamacpp",
     "llamacpp": {
       "base_url": "http://127.0.0.1:8080/v1",

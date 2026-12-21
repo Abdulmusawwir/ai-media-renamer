@@ -126,6 +126,39 @@ class TestPreDownloadWhisper:
         monkeypatch.setattr(sys.modules["huggingface_hub"], "snapshot_download", boom)
         assert engine.pre_download_whisper("base") is False
 
+    def _capture_repo(self, monkeypatch) -> dict:
+        called: dict = {}
+
+        def fake_snapshot(repo_id):
+            called["repo"] = repo_id
+            return "/some/cache/dir"
+        monkeypatch.setattr(sys.modules["huggingface_hub"], "snapshot_download", fake_snapshot)
+        return called
+
+    def test_uses_configured_model(self, monkeypatch):
+        monkeypatch.setitem(engine.config["model"], "whisper_model", "small")
+        called = self._capture_repo(monkeypatch)
+        assert engine.pre_download_whisper() is True
+        assert called["repo"] == "Systran/faster-whisper-small"
+
+    def test_unset_config_falls_back_to_base(self, monkeypatch):
+        monkeypatch.delitem(engine.config["model"], "whisper_model", raising=False)
+        called = self._capture_repo(monkeypatch)
+        assert engine.pre_download_whisper() is True
+        assert called["repo"] == "Systran/faster-whisper-base"
+
+    def test_invalid_config_falls_back_to_base(self, monkeypatch):
+        monkeypatch.setitem(engine.config["model"], "whisper_model", "..\\evil\\model")
+        called = self._capture_repo(monkeypatch)
+        assert engine.pre_download_whisper() is True
+        assert called["repo"] == "Systran/faster-whisper-base"
+
+    def test_explicit_size_wins_over_config(self, monkeypatch):
+        monkeypatch.setitem(engine.config["model"], "whisper_model", "small")
+        called = self._capture_repo(monkeypatch)
+        assert engine.pre_download_whisper("tiny") is True
+        assert called["repo"] == "Systran/faster-whisper-tiny"
+
 
 # ---------------------------------------------------------------------------
 # Setup profile persistence
