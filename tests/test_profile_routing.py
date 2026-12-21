@@ -173,11 +173,14 @@ class TestFilenameStyleBlock:
 
     # One phrase per naming-discipline rule added to the shared block: places are
     # never invented, near-empty frames name what is there, the subject leads,
-    # and stray numbers are dropped.
+    # a scene with several objects names what it is about, and stray numbers are
+    # dropped.
     NAMING_RULES = (
         "Name a place only when it is clearly identifiable",
         "When almost nothing is visible, name the one thing that is there",
         "Put the main subject first, then qualifiers",
+        "When several objects share the frame, name the subject the scene is about, "
+        "not merely the largest or brightest object",
         "Drop index numbers and timestamps unless the number is the subject",
     )
 
@@ -312,6 +315,17 @@ class TestCategoryHintBlock:
         assert "exactly one item" in block
         assert "repeat none of its words" in block
         assert "every noun" in block
+
+    ENERGY_HINT = "Electric arcs, lightning, plasma and energy waves"
+
+    def test_energy_hint_routes_to_an_existing_category_once(self):
+        """Electricity has a home: abstract_art, never fire_smoke_explosions."""
+        block = engine.CATEGORY_HINT_BLOCK
+        assert block.count(self.ENERGY_HINT) == 1
+        line = next(ln for ln in block.splitlines() if self.ENERGY_HINT in ln)
+        assert "abstract_art" in line
+        assert "fire_smoke_explosions" in line
+        assert "abstract_art" in engine.config["allowed_categories"]
 
 
 class TestPromptConsistency:

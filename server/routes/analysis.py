@@ -114,6 +114,14 @@ def _extract(path: Path, kind: str):
     if kind == "audio":
         result = engine.transcribe_audio(path)
         if isinstance(result, dict):
+            language = str(result.get("language") or "").strip().lower()
+            if language and not language.startswith("en"):
+                # One line in the run log, no new event type: the transcript
+                # itself is never changed, this only points at a better model.
+                logger.info(
+                    "non-English audio detected (%s) - a larger Whisper model in Settings may name these better",
+                    language,
+                )
             return result.get("text", "")
         return ""
     if kind == "document":
