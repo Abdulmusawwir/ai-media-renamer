@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import subprocess
@@ -23,6 +24,7 @@ from engine import (
     process_video_to_base64,
     transcribe_audio,
 )
+from server.routes import analysis as analysis_route
 from server.routes.analysis import _classify
 
 _HAS_FFMPEG = shutil.which("ffmpeg") is not None
@@ -352,3 +354,40 @@ class TestTranscribeAudio:
         assert "language" in result
         assert "duration" in result
         wav.unlink()
+
+
+class TestNonEnglishAudioHint:
+    """A non-English detection adds one log line; the transcript is untouched."""
+
+    HINT = "non-English audio detected"
+
+    def _extract(self, tmp_path, monkeypatch, result):
+        monkeypatch.setattr(engine, "detect_hw_accel", lambda: None)
+        monkeypatch.setattr(engine, "transcribe_audio", lambda path: result)
+        path = tmp_path / "note.wav"
+        path.write_bytes(b"not really audio")
+        return analysis_route._extract(path, "audio")
+
+    def _hints(self, caplog):
+        return [
+            record.getMessage()
+            for record in caplog.records
+            if self.HINT in record.getMessage()
+        ]
+
+    def test_non_english_detection_logs_the_line_once(self, tmp_path, monkeypatch, caplog):
+        result = {"text": "salam duniya", "language": "ur", "duration": 1.0}
+        with caplog.at_level(logging.INFO, logger="server.routes.analysis"):
+            text = self._extract(tmp_path, monkeypatch, result)
+        assert text == "salam duniya"  # the transcript itself is unchanged
+        hints = self._hints(caplog)
+        assert len(hints) == 1, hints
+        assert "(ur)" in hints[0]
+        assert "larger Whisper model" in hints[0]
+
+    def test_english_detection_logs_nothing(self, tmp_path, monkeypatch, caplog):
+        result = {"text": "hello world", "language": "en", "duration": 1.0}
+        with caplog.at_level(logging.INFO, logger="server.routes.analysis"):
+            text = self._extract(tmp_path, monkeypatch, result)
+        assert text == "hello world"
+        assert self._hints(caplog) == []

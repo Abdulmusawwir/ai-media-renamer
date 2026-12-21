@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Prompt and naming refinements
+- **Filler words are dropped:** `media_asset`, `asset` and `archive` join the generic list for tags and names (`stream` stays - a smoke or water stream is a real subject).
+- **Electricity gets a home:** a category hint routes electric arcs, lightning, plasma and energy waves to `abstract_art` instead of `fire_smoke_explosions`.
+- **Cyan vs blue is no longer a confident conflict:** real frames measured cyan at 172-204 degrees and blue at 214-221, so the two overlap; the pair no longer produces a review reason.
+- **Most meaningful subject:** when several objects share the frame, the name follows what the scene is about rather than the largest object.
+- **Non-English audio gets a hint:** `model.whisper_model` (default `base`) can be raised for better transcription, and the run log suggests it when Whisper detects a non-English language.
+
 ### Analysis quality follow-ups
 - **Names lose their category words:** a staged name that repeats its category (`purple_light_particles` in particles_dust) is cleaned in code (`purple_light`) with a review reason; guarded so a name never drops below two words.
 - **The colour check is confident:** the dominant colour comes from a weighted hue histogram and is only reported when one hue family clearly wins, so mixed frames no longer produce a false flag, and a name listing several colours (`red_pink`) is not flagged when any of them matches.

@@ -356,8 +356,8 @@ moments: describe what happens across them instead of treating each as a separat
 
 FILENAME STYLE (applies to new_filename):
 - Never repeat the chosen category's words (no "abstract_art_", "particles_", "fire_smoke_" prefixes).
-- No generic suffixes or filler ("fx", "vfx", "effect", "animation", "background")
-  unless that is the actual subject.
+- No generic suffixes or filler ("fx", "vfx", "effect", "animation", "background",
+  "media_asset", "asset", "archive") unless that is the actual subject.
 - Do not name the background or the medium ("black_background", "white_background")
   unless the background is the subject; overlays sit on black by nature.
 - Use only nouns and shapes the image actually shows: no "sphere" for a flat splatter,
@@ -375,6 +375,7 @@ FILENAME STYLE (applies to new_filename):
 - Name a place only when it is clearly identifiable; otherwise describe it neutrally.
 - When almost nothing is visible, name the one thing that is there, never an invented object.
 - Put the main subject first, then qualifiers (subject_qualifier_qualifier).
+- When several objects share the frame, name the subject the scene is about, not merely the largest or brightest object.
 - Drop index numbers and timestamps unless the number is the subject ("24", "2024").
 
 TOPIC AND DESCRIPTION (applies to topic, description and new_filename):
@@ -405,6 +406,7 @@ CATEGORY HINTS (pick the closest allowed category; never invent one):
 - Logos, brand marks, badges and their reveal animations → logo_stings.
 - Icon glyphs, sticker-style symbols, emoji-like graphics → animated_icons.
 - Fire, flames, smoke, explosions, sparks → fire_smoke_explosions.
+- Electric arcs, lightning, plasma and energy waves → abstract_art, never fire_smoke_explosions.
 - Floating dust, sand, glitter, snow, bokeh specks, particle fields → particles_dust.
 - Light leaks, lens flares, bloom, soft bokeh → light_leaks_bokeh.
 - Water, splashes, drips, liquid blobs → water_liquid_splashes.
