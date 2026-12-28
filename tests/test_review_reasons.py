@@ -167,6 +167,25 @@ def test_category_only_name_is_left_alone(asset_path, monkeypatch):
     assert "name cleaned: removed category word(s)" not in asset["review_reasons"]
 
 
+def test_caller_notices_become_review_reasons_on_text_assets(asset_path):
+    """Extraction warnings (weak transcript, scanned PDF) ride on the row."""
+    asset = _build_asset(
+        asset_path, _ai(), True, "document", "plain document text",
+        notices=["scanned PDF - named from its first 3 rendered page(s); check the name"],
+    )
+    assert asset["review_reasons"] == [
+        "scanned PDF - named from its first 3 rendered page(s); check the name"
+    ]
+
+
+def test_duplicate_notices_are_stamped_once(asset_path):
+    asset = _build_asset(
+        asset_path, _ai(), True, "audio", "salam duniya",
+        notices=["same warning", "same warning", ""],
+    )
+    assert asset["review_reasons"] == ["same warning"]
+
+
 def test_uncategorized_name_is_not_cleaned(asset_path):
     asset = _build_asset(asset_path, _ai(new_filename="red_heart_glow"), False, "image", "")
     assert asset["staged_name"] == "red_heart_glow"

@@ -46,7 +46,7 @@ def _run_one(tmp_path, monkeypatch, responses):
 
     monkeypatch.setattr(engine, "save_config", lambda: None)
     monkeypatch.setattr(engine, "_llamacpp_server_running", lambda: True)
-    monkeypatch.setattr(analysis_route, "_extract", lambda path, kind: "payload")
+    monkeypatch.setattr(analysis_route, "_extract", lambda path, kind, notices=None: "payload")
     monkeypatch.setattr(engine, "analyze_asset_with_ai", fake_analyze)
     monkeypatch.setattr(deps, "DRAFT_FILE", tmp_path / "staging-draft.json")
     monkeypatch.setattr(analysis_route.time, "sleep", lambda seconds: pauses.append(seconds))
@@ -113,7 +113,7 @@ def test_a_raised_exception_is_retried_too(tmp_path, monkeypatch):
     src.write_bytes(b"x")
     monkeypatch.setattr(engine, "save_config", lambda: None)
     monkeypatch.setattr(engine, "_llamacpp_server_running", lambda: True)
-    monkeypatch.setattr(analysis_route, "_extract", lambda path, kind: "payload")
+    monkeypatch.setattr(analysis_route, "_extract", lambda path, kind, notices=None: "payload")
     monkeypatch.setattr(engine, "analyze_asset_with_ai", flaky)
     monkeypatch.setattr(deps, "DRAFT_FILE", tmp_path / "staging-draft.json")
     monkeypatch.setattr(analysis_route.time, "sleep", lambda seconds: None)
@@ -141,7 +141,7 @@ def test_cancelled_run_does_not_retry(tmp_path, monkeypatch):
 
     monkeypatch.setattr(engine, "save_config", lambda: None)
     monkeypatch.setattr(engine, "_llamacpp_server_running", lambda: True)
-    monkeypatch.setattr(analysis_route, "_extract", lambda path, kind: "payload")
+    monkeypatch.setattr(analysis_route, "_extract", lambda path, kind, notices=None: "payload")
     monkeypatch.setattr(engine, "analyze_asset_with_ai", failing)
     monkeypatch.setattr(deps, "DRAFT_FILE", tmp_path / "staging-draft.json")
     monkeypatch.setattr(analysis_route.time, "sleep", lambda seconds: None)

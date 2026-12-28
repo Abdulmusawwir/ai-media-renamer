@@ -61,6 +61,7 @@ import {
   formatRawReplyLine,
   formatRunEstimate,
   profileOptions,
+  smallWhisperWarning,
   stepIndexFor,
   visionBlockReason,
 } from "../features/analysis/helpers";
@@ -802,6 +803,10 @@ export default function Analysis() {
   };
 
   const runBlockReason = getRunBlockReason(files);
+  // Upfront (pre-run) note: recordings queued with a small speech model get
+  // weak transcripts for non-English speech. Warn here, where the choice can
+  // still be made, instead of only in the run log afterwards.
+  const whisperWarning = smallWhisperWarning(files, configRecord);
   // The active model's own speed hint (already in /api/models/installed) is
   // the only estimate shown: no second formula, no new endpoint.
   const activeModelFit =
@@ -1321,6 +1326,15 @@ export default function Analysis() {
               </SmallButton>
             )
           )}
+        </div>
+      )}
+
+      {whisperWarning && !progress.running && (
+        <div className="flex flex-wrap items-center gap-2 text-sm text-warn" role="status">
+          <span>{whisperWarning}</span>
+          <SmallButton type="button" onClick={() => navigate("/settings")}>
+            Open Settings
+          </SmallButton>
         </div>
       )}
 

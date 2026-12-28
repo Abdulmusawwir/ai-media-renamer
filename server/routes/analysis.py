@@ -101,7 +101,27 @@ def _classify(path: Path) -> tuple[str, bool]:
     return kind, kind in ("audio", "document")
 
 
-def _extract(path: Path, kind: str):
+# Whisper reports a language code; the review reason names the language in
+# plain words where it can, and falls back to the upper-cased code.
+_LANGUAGE_NAMES = {
+    "ur": "Urdu", "ar": "Arabic", "hi": "Hindi", "fa": "Persian",
+    "tr": "Turkish", "bn": "Bengali", "ps": "Pashto", "sd": "Sindhi",
+    "pa": "Punjabi", "es": "Spanish", "fr": "French", "de": "German",
+    "ru": "Russian", "zh": "Chinese", "ja": "Japanese", "ko": "Korean",
+    "it": "Italian", "pt": "Portuguese",
+}
+
+# Sizes whose non-English transcripts are weak enough to deserve a warning
+# on the staged row (see _extract). Larger sizes are a Settings choice, not
+# a nag.
+_SMALL_WHISPER_SIZES = ("tiny", "base")
+
+
+def _language_name(code: str) -> str:
+    return _LANGUAGE_NAMES.get(code, code.upper())
+
+
+def _extract(path: Path, kind: str, notices: list[str] | None = None):
     """Extract a preview/base64 (or text) for the asset.
 
     Videos return a short list of frames (capped by the engine at 3, configured
@@ -114,6 +134,25 @@ def _extract(path: Path, kind: str):
     if kind == "audio":
         result = engine.transcribe_audio(path)
         if isinstance(result, dict):
+            language = str(result.get("language") or "").strip().lower()
+            if language and not language.startswith("en"):
+                # The run log keeps the detail, but a log line is invisible to
+                # anyone who does not open the log file - so the same fact is
+                # also stamped on the staged row as a review reason (the
+                # Review badge in Staging), where the name is checked. Only
+                # the small sizes warn: a user already on small/medium has
+                # made the trade-off deliberately.
+                logger.info(
+                    "non-English audio detected (%s) - a larger Whisper model in Settings may name these better",
+                    language,
+                )
+                size = engine.whisper_model_size()
+                if notices is not None and size in _SMALL_WHISPER_SIZES:
+                    notices.append(
+                        f"transcribed from {_language_name(language)} speech with the "
+                        f"small '{size}' Whisper model - check this name; a larger "
+                        "model in Settings may do better, then re-analyse"
+                    )
             return result.get("text", "")
         return ""
     if kind == "document":
@@ -146,7 +185,14 @@ def _review_reasons(ai_data: dict, is_text: bool, kind: str, preview: str) -> li
     return reasons
 
 
-def _build_asset(path: Path, ai_data: dict, is_text: bool, kind: str, preview: str) -> dict:
+def _build_asset(
+    path: Path,
+    ai_data: dict,
+    is_text: bool,
+    kind: str,
+    preview: str,
+    notices: list[str] | None = None,
+) -> dict:
     """Coerce an AI result into the engine staging-asset schema."""
     safe_name = engine.sanitize_name(ai_data.get("new_filename") or path.stem)
     category, _fallback = engine.validate_category(ai_data.get("suggested_category"))
@@ -158,6 +204,11 @@ def _build_asset(path: Path, ai_data: dict, is_text: bool, kind: str, preview: s
     review_reasons = _review_reasons(ai_data, is_text, kind, preview)
     if staged_name != safe_name:
         review_reasons.append("name cleaned: removed category word(s)")
+    # Caller-supplied quality warnings (weak transcript, scanned/thin PDF):
+    # they belong on the row, not only in the run log.
+    for notice in notices or []:
+        if notice and notice not in review_reasons:
+            review_reasons.append(notice)
     try:
         source_mtime = path.stat().st_mtime
     except OSError:
@@ -443,8 +494,12 @@ def run_analysis(
             # None, so duplicates are analyzed instead of copying a failure.
             leader_results[str(path)] = None
 
+            # Quality warnings collected during extraction (currently the
+            # non-English/small-Whisper transcript note) travel to the staged
+            # row as review reasons via _build_asset below.
+            extra_reasons: list[str] = []
             try:
-                extracted = _extract(path, kind)
+                extracted = _extract(path, kind, extra_reasons)
             except Exception as exc:  # extraction can fail (missing ffmpeg etc.)
                 emit(make_event("asset_error", name=path.name, path=str(path), error=str(exc), index=idx, total=total))
                 note_error(path.name, str(exc), idx)
@@ -467,10 +522,11 @@ def run_analysis(
             # images, render the first pages and analyze them through the image
             # path. The asset stays a document for staging and category.
             vision_pages: list[str] = []
+            is_pdf = is_text and path.suffix.lower() == ".pdf"
+            pdf_words = len(str(preview).split()) if is_pdf else 0
             if (
-                is_text
-                and path.suffix.lower() == ".pdf"
-                and len(str(preview).split()) < _PDF_VISION_MIN_WORDS
+                is_pdf
+                and pdf_words < _PDF_VISION_MIN_WORDS
                 and engine.active_model_reads_images()
             ):
                 vision_pages = engine.render_pdf_pages_to_base64(path)
@@ -481,6 +537,19 @@ def run_analysis(
                         len(vision_pages),
                         path.name,
                     )
+            # Both PDF outcomes deserve a visible note on the row, not only a
+            # log line: named-from-page-images may miss later content, and a
+            # thin text layer means the name rests on almost nothing. An
+            # empty preview never reaches here (asset_error above).
+            if vision_pages:
+                extra_reasons.append(
+                    f"scanned PDF - named from its first {len(vision_pages)} "
+                    "rendered page(s); check the name"
+                )
+            elif is_pdf and 0 < pdf_words < _PDF_VISION_MIN_WORDS:
+                extra_reasons.append(
+                    "very little readable text in this PDF - the name may be unreliable"
+                )
 
             if not preview and not vision_pages:
                 error = engine.describe_extraction_failure(path, kind)
@@ -553,7 +622,9 @@ def run_analysis(
                         note_error(path.name, str(detail), idx)
                         continue
                     # Build inside the scope so category validation uses this profile.
-                    asset = _build_asset(path, ai.get("data", {}), is_text, kind, preview)
+                    asset = _build_asset(
+                        path, ai.get("data", {}), is_text, kind, preview, extra_reasons
+                    )
                     raw_reply = _raw_reply_snippet(ai) if asset.get("review_reasons") else ""
             except Exception as exc:
                 emit(make_event("asset_error", name=path.name, path=str(path), error=str(exc), index=idx, total=total))

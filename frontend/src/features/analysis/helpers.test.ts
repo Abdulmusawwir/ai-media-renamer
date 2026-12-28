@@ -6,6 +6,7 @@ import {
   formatRawReplyLine,
   formatRunEstimate,
   median,
+  smallWhisperWarning,
   visionBlockReason,
 } from "./helpers";
 
@@ -104,6 +105,37 @@ describe("formatRunEstimate", () => {
 
   it("hides the line when nothing is queued", () => {
     expect(formatRunEstimate(0, "~2.5 min per asset (1-6.5 min)")).toBeNull();
+  });
+});
+
+describe("smallWhisperWarning", () => {
+  const audioConfig = (whisper_model?: string) => ({
+    audio_extensions: [".mp3", ".opus"],
+    video_extensions: [".mp4"],
+    image_extensions: [".jpg"],
+    model: whisper_model === undefined ? {} : { whisper_model },
+  });
+
+  it("warns before a run when recordings are queued with the base model", () => {
+    const warning = smallWhisperWarning(["C:\\notes\\a.opus"], audioConfig("base"));
+    expect(warning).toContain('"base"');
+    expect(warning).toContain("1 recording");
+    expect(warning).toContain("Settings");
+  });
+
+  it("defaults an unset or unknown size to base, like the engine", () => {
+    expect(smallWhisperWarning(["a.mp3"], audioConfig())).toContain('"base"');
+    expect(smallWhisperWarning(["a.mp3"], audioConfig("C:/evil"))).toContain('"base"');
+  });
+
+  it("stays quiet once a larger size is chosen", () => {
+    expect(smallWhisperWarning(["a.mp3"], audioConfig("small"))).toBeNull();
+    expect(smallWhisperWarning(["a.mp3"], audioConfig("medium"))).toBeNull();
+  });
+
+  it("stays quiet when no recordings are queued", () => {
+    expect(smallWhisperWarning(["clip.mp4", "photo.jpg"], audioConfig("base"))).toBeNull();
+    expect(smallWhisperWarning([], audioConfig("base"))).toBeNull();
   });
 });
 

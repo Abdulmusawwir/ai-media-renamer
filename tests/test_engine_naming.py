@@ -107,6 +107,21 @@ def test_normalize_tags_drops_generic_filler():
     ) == ["spark"]
 
 
+def test_normalize_tags_drops_media_asset_and_archive():
+    """The medium words the model padded real names with are filler too."""
+    assert engine_naming.normalize_tags(
+        ["media_asset", "asset", "archive", "spark"]
+    ) == ["spark"]
+
+
+def test_filler_list_is_shared_with_the_name_guard():
+    """The name guard uses the same set: a filler-only name is never thinned."""
+    for word in ("media", "asset", "archive"):
+        assert word in engine_naming.GENERIC_TAG_WORDS
+    assert engine_naming.strip_category_words("media_asset", "abstract_art") == "media_asset"
+    assert engine_naming.strip_category_words("archive", "abstract_art") == "archive"
+
+
 def test_normalize_tags_caps_at_eight():
     tags = [f"tag{i}" for i in range(10)]
     assert engine_naming.normalize_tags(tags) == tags[:8]
@@ -165,6 +180,12 @@ def _png_b64_regions(size, regions) -> str:
 def test_detect_dominant_colour_reads_the_blob():
     assert engine_naming.detect_dominant_colour(_png_b64((255, 105, 180))) == "pink"
     assert engine_naming.detect_dominant_colour(_png_b64((0, 255, 255))) == "cyan"
+
+
+def test_detect_dominant_colour_distinguishes_cyan_from_blue():
+    """Synthetic pure hues land on the expected side of the boundary."""
+    assert engine_naming.detect_dominant_colour(_png_b64((0, 255, 255))) == "cyan"
+    assert engine_naming.detect_dominant_colour(_png_b64((0, 0, 255))) == "blue"
 
 
 def test_detect_dominant_colour_keeps_red_with_warm_highlights():
@@ -249,8 +270,6 @@ def test_dominant_colours_rejects_garbage():
     [
         ("red_heart", "pink", "colour: name says red, frame looks pink"),
         ("pink_heart", "red", "colour: name says pink, frame looks red"),
-        ("cyan_glow", "blue", "colour: name says cyan, frame looks blue"),
-        ("blue_glow", "cyan", "colour: name says blue, frame looks cyan"),
         ("magenta_orb", "purple", "colour: name says magenta, frame looks purple"),
         ("purple_orb", "magenta", "colour: name says purple, frame looks magenta"),
         ("orange_sun", "yellow", "colour: name says orange, frame looks yellow"),
@@ -258,6 +277,10 @@ def test_dominant_colours_rejects_garbage():
         # Agreeing names, neutral words, unrelated pairs and no detection
         # never produce a reason.
         ("pink_heart", "pink", None),
+        # cyan and blue are adjacent hues: a mismatch is a weak warning, never
+        # a confident conflict (real cyan frames were flagged both ways).
+        ("cyan_glow", "blue", None),
+        ("blue_glow", "cyan", None),
         ("red_heart", "pink red", None),
         # A multi-colour name is not wrong when any of its colours matches.
         ("red_pink_heart", "pink", None),
@@ -271,6 +294,15 @@ def test_dominant_colours_rejects_garbage():
 )
 def test_colour_conflict_only_flags_confident_pairs(name, detected, expected):
     assert engine_naming.colour_conflict(name, detected) == expected
+
+
+def test_cyan_name_on_cyan_frame_is_never_flagged():
+    detected = engine_naming.dominant_colours(_png_b64((0, 255, 255)))
+    assert "cyan" in detected
+    assert engine_naming.colour_conflict("cyan_wings", detected) is None
+    # The pair is a weak warning at most: a blue name on a cyan frame is not a
+    # confident error, and neither is the reverse.
+    assert engine_naming.colour_conflict("blue_wings", detected) is None
 
 
 def test_colour_conflict_accepts_several_detected_families():

@@ -257,3 +257,58 @@ describe("Settings video frames", () => {
     expect(screen.getByText(/4 frames balances detail and speed/)).toBeTruthy();
   });
 });
+
+describe("Settings whisper model", () => {
+  beforeEach(() => {
+    putConfig.mockClear();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("renders the configured size", () => {
+    configRef.current = { ...BASE_CONFIG, model: { whisper_model: "small" } };
+    render(<Settings />);
+
+    const select = screen.getByLabelText("Whisper model size") as HTMLSelectElement;
+    expect(select.value).toBe("small");
+  });
+
+  it("defaults to base when unset or unknown, like the engine", () => {
+    configRef.current = { ...BASE_CONFIG, model: {} };
+    render(<Settings />);
+    expect(
+      (screen.getByLabelText("Whisper model size") as HTMLSelectElement).value
+    ).toBe("base");
+
+    cleanup();
+    configRef.current = { ...BASE_CONFIG, model: { whisper_model: "C:/evil" } };
+    render(<Settings />);
+    expect(
+      (screen.getByLabelText("Whisper model size") as HTMLSelectElement).value
+    ).toBe("base");
+  });
+
+  it("saves the selected size through the config patch", async () => {
+    configRef.current = { ...BASE_CONFIG, model: { whisper_model: "base" } };
+    render(<Settings />);
+
+    fireEvent.change(screen.getByLabelText("Whisper model size"), {
+      target: { value: "medium" },
+    });
+
+    await waitFor(() => {
+      expect(putConfig).toHaveBeenCalledWith({ model: { whisper_model: "medium" } });
+    });
+  });
+
+  it("explains the trade-off in plain words", () => {
+    configRef.current = { ...BASE_CONFIG, model: { whisper_model: "base" } };
+    render(<Settings />);
+
+    expect(screen.getByText(/Base is fine for English/)).toBeTruthy();
+    expect(screen.getByText(/Urdu and other non-English speech/)).toBeTruthy();
+    expect(screen.getByText(/Review badge saying so/)).toBeTruthy();
+  });
+});

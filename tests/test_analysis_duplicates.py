@@ -39,7 +39,7 @@ def _run(tmp_path, monkeypatch, files, analyze=None):
         calls.append(payload)
         return analyze(len(calls)) if analyze else _OK
 
-    def fake_extract(path, kind):
+    def fake_extract(path, kind, notices=None):
         extracts.append(str(path))
         return "payload"
 
