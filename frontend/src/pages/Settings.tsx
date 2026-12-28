@@ -1,7 +1,7 @@
 import { PageHeader } from "../components/PageHeader";
 import { useEffect, useRef, useState } from "react";
 import { useInRouterContext, useNavigate } from "react-router-dom";
-import { Save, RefreshCw, Cpu, Sparkles, FolderOpen, FileText, Download, ExternalLink, Film } from "lucide-react";
+import { Save, RefreshCw, Cpu, Sparkles, FolderOpen, FileText, Download, ExternalLink, Film, Mic } from "lucide-react";
 import { useConfig, useInstalledModels, usePutConfig } from "../hooks/api";
 import { useStore, useToast } from "../store";
 import { Skeleton } from "../components/Skeleton";
@@ -12,6 +12,19 @@ import { Tooltip } from "../components/Tooltip";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { InlineError } from "../ui/InlineError";
 import { SmallButton } from "../ui/SmallButton";
+
+/**
+ * Whisper sizes the speech-to-text step may use. Mirrors the engine
+ * allow-list (``engine.WHISPER_MODEL_SIZES``): the server rejects anything
+ * else, so these labels are the whole story the UI can offer.
+ */
+export const WHISPER_OPTIONS = [
+  { value: "tiny", label: "Tiny - fastest, least accurate (~40 MB)" },
+  { value: "base", label: "Base - default, good for English (~75 MB)" },
+  { value: "small", label: "Small - better for other languages (~250 MB)" },
+  { value: "medium", label: "Medium - strongest for other languages, slower (~800 MB)" },
+  { value: "large-v3", label: "Large v3 - most accurate, largest (~1.5 GB)" },
+];
 
 /** A model-folder setting may be a list or a ;-separated string. */
 function folderList(value: unknown): string[] {
@@ -85,6 +98,7 @@ export default function Settings() {
   const [foldersError, setFoldersError] = useState("");
   const [seededDirsKey, setSeededDirsKey] = useState("");
   const [framesError, setFramesError] = useState("");
+  const [whisperError, setWhisperError] = useState("");
   const installedModels = useInstalledModels();
   const pendingUpdateCheck = useStore((s) => s.pendingUpdateCheck);
   const setPendingUpdateCheck = useStore((s) => s.setPendingUpdateCheck);
@@ -341,6 +355,29 @@ export default function Settings() {
     } catch (err) {
       setFoldersError(err instanceof Error ? err.message : String(err));
       toast.error("Could not save model folders.");
+    }
+  };
+
+  // Unknown/missing resolves to base, exactly like the engine fallback, so
+  // the select never shows a value the backend would not honour.
+  const rawWhisper = String(
+    ((config?.model as Json | undefined)?.whisper_model ?? "")
+  ).trim().toLowerCase();
+  const selectWhisper = WHISPER_OPTIONS.some((o) => o.value === rawWhisper)
+    ? rawWhisper
+    : "base";
+
+  const saveWhisperModel = async (value: string) => {
+    setWhisperError("");
+    try {
+      const res = await put.mutateAsync({ model: { whisper_model: value } });
+      setConfig(res);
+      toast.success(
+        "Speech model saved - it applies from the next recording (a larger size downloads once on first use)."
+      );
+    } catch (err) {
+      setWhisperError(err instanceof Error ? err.message : String(err));
+      toast.error("Could not save the speech model.");
     }
   };
 
@@ -669,6 +706,39 @@ export default function Settings() {
           </p>
         )}
         {framesError && <InlineError message={framesError} />}
+      </div>
+
+      <div className="ui-surface">
+        <div className="mb-3 flex items-center gap-2 text-xs font-medium text-text-dim">
+          <Mic size={14} /> Speech-to-text (audio recordings)
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor="whisper-model" className="text-sm">
+            Whisper model size
+          </label>
+          <select
+            id="whisper-model"
+            className="rounded-md border border-border bg-bg px-2 py-1 text-sm"
+            value={selectWhisper}
+            disabled={put.isPending}
+            onChange={(e) => void saveWhisperModel(e.target.value)}
+          >
+            {WHISPER_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <p className="mt-2 text-[11px] text-text-dim">
+          Recordings are turned into text with this model before they are named.
+          Base is fine for English. For Urdu and other non-English speech, Small or
+          Medium is usually much more accurate - it is slower and downloads once,
+          on first use. Changing this takes effect from the next recording; no
+          restart is needed. If a recording is transcribed from non-English speech
+          with a small model, its row in Staging gets a Review badge saying so.
+        </p>
+        {whisperError && <InlineError message={whisperError} />}
       </div>
 
       <details className="ui-surface">

@@ -51,7 +51,7 @@ def _patch_engine(monkeypatch, tmp_path, analyze=None):
     monkeypatch.setattr(deps, "DRAFT_FILE", tmp_path / "staging-draft.json")
     monkeypatch.setattr(engine, "_llamacpp_server_running", lambda: True)
     monkeypatch.setattr(engine, "save_config", lambda: None)
-    monkeypatch.setattr(analysis_route, "_extract", lambda path, kind: "payload")
+    monkeypatch.setattr(analysis_route, "_extract", lambda path, kind, notices=None: "payload")
     monkeypatch.setattr(engine, "analyze_asset_with_ai", analyze or (lambda payload, **kw: _OK))
 
 

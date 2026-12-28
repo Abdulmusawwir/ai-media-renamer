@@ -27,6 +27,7 @@ def put_config(req: ConfigPutRequest) -> dict:
     if not isinstance(patch, dict):
         raise HTTPException(status_code=400, detail="patch must be an object")
     _validate_model_folders(patch)
+    _validate_whisper_model(patch)
 
     config = engine.config
     _deep_merge(config, patch)
@@ -66,6 +67,29 @@ def _normalize_folder_list(value: Any) -> list[str]:
             detail="model folders must be a list of paths or a ;-separated string",
         )
     return [str(part).strip() for part in parts if str(part).strip()]
+
+
+def _validate_whisper_model(patch: dict) -> None:
+    """Reject a Whisper size outside the allow-list before persisting.
+
+    ``engine.whisper_model_size`` already falls back to ``base`` for unknown
+    values (so a hand-edited config cannot inject a path into faster-whisper),
+    but a save that silently stores a different value than the UI picked
+    would confuse everyone: reject here, and the Settings UI shows the
+    reason inline.
+    """
+    model = patch.get("model")
+    if not isinstance(model, dict) or "whisper_model" not in model:
+        return
+    value = model.get("whisper_model")
+    if value not in engine.WHISPER_MODEL_SIZES:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "whisper_model must be one of: "
+                + ", ".join(engine.WHISPER_MODEL_SIZES)
+            ),
+        )
 
 
 def _validate_model_folders(patch: dict) -> None:

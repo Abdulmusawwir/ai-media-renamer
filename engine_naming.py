@@ -71,8 +71,12 @@ def sanitize_name(raw_name: str) -> str:
 
 
 # Words that describe the medium rather than the subject: a tag made only of
-# these adds nothing a search would use.
-GENERIC_TAG_WORDS = frozenset({"abstract", "background", "video", "clip", "image"})
+# these adds nothing a search would use. Multi-word filler such as
+# "media_asset" is caught word by word. "stream" is deliberately absent: a
+# smoke stream, a water stream or a data stream names a real subject.
+GENERIC_TAG_WORDS = frozenset(
+    {"abstract", "background", "video", "clip", "image", "media", "asset", "archive"}
+)
 MAX_TAGS = 8
 
 
@@ -174,7 +178,7 @@ def strip_category_words(name: str, category: str) -> str:
     # Never thin the name out: a one-word stem (or only filler left, such as
     # sanitize_name's "_media_asset" padding) keeps the original, so the first
     # subject word always survives.
-    non_subject = GENERIC_TAG_WORDS | {"media", "asset"}
+    non_subject = GENERIC_TAG_WORDS
     if len(kept) < 2 or all(word in non_subject for word in kept):
         return name
     return "_".join(kept)
@@ -273,9 +277,9 @@ def apply_naming_template(template_string: str, asset_data: dict[str, Any]) -> s
 # Preview colour / detail checks
 #
 # The vision model cannot always be trusted on colour (a pink heart renamed
-# "red", a cyan glow "blue"). These helpers read the preview pixels instead:
-# cheap, pure, no AI call, so the analysis route can flag a likely mistake for
-# human review without blocking the run.
+# "red"). These helpers read the preview pixels instead: cheap, pure, no AI
+# call, so the analysis route can flag a likely mistake for human review
+# without blocking the run.
 # ---------------------------------------------------------------------------
 
 # Small vocabulary the detector can return. "black" is deliberately absent:
@@ -320,9 +324,11 @@ _FLAT_VARIANCE_THRESHOLD = 20.0
 
 # Pairs a human would call a real mistake in either direction. Anything else
 # (green vs blue, red vs orange) is too subjective to flag.
+# cyan <-> blue is deliberately NOT here: they are adjacent hues (measured
+# frames put cyan at ~172-204 degrees and blue at ~214-221) and real cyan
+# frames were flagged in both directions, so a mismatch is not confident.
 _CONFUSABLE_COLOUR_PAIRS = (
     frozenset({"pink", "red"}),
-    frozenset({"cyan", "blue"}),
     frozenset({"magenta", "purple"}),
     frozenset({"orange", "yellow"}),
 )

@@ -56,7 +56,7 @@ def _run(
 
     monkeypatch.setattr(engine, "save_config", lambda: None)
     monkeypatch.setattr(engine, "_llamacpp_server_running", lambda: True)
-    monkeypatch.setattr(analysis_route, "_extract", lambda path, kind: text)
+    monkeypatch.setattr(analysis_route, "_extract", lambda path, kind, notices=None: text)
     monkeypatch.setattr(engine, "active_model_reads_images", lambda: vision)
     monkeypatch.setattr(engine, "render_pdf_pages_to_base64", fake_render)
     monkeypatch.setattr(engine, "analyze_asset_with_ai", fake_asset)
@@ -122,6 +122,29 @@ def test_non_pdf_document_has_no_fallback(tmp_path, monkeypatch):
     assert rendered == []
     assert calls["document"] == ["short note"]
     assert calls["asset"] == []
+
+
+def test_scanned_pdf_row_carries_a_review_reason(tmp_path, monkeypatch):
+    out, _calls, _rendered = _run(tmp_path, monkeypatch, "", vision=True)
+
+    assert len(out) == 1
+    assert out[0]["review_reasons"] == [
+        "scanned PDF - named from its first 2 rendered page(s); check the name"
+    ]
+
+
+def test_thin_pdf_without_vision_carries_a_review_reason(tmp_path, monkeypatch):
+    out, _calls, _rendered = _run(tmp_path, monkeypatch, "page 1", vision=False)
+
+    assert out[0]["review_reasons"] == [
+        "very little readable text in this PDF - the name may be unreliable"
+    ]
+
+
+def test_healthy_pdf_has_no_pdf_review_reason(tmp_path, monkeypatch):
+    out, _calls, _rendered = _run(tmp_path, monkeypatch, "word " * 30, vision=True)
+
+    assert out[0]["review_reasons"] == []
 
 
 def test_renderer_returns_jpeg_pages(tmp_path):
