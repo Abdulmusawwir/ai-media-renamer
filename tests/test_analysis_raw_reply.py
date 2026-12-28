@@ -35,7 +35,7 @@ def _run_one(tmp_path, monkeypatch, response, review_reasons=None):
 
     monkeypatch.setattr(engine, "save_config", lambda: None)
     monkeypatch.setattr(engine, "_llamacpp_server_running", lambda: True)
-    monkeypatch.setattr(analysis_route, "_extract", lambda path, kind: "payload")
+    monkeypatch.setattr(analysis_route, "_extract", lambda path, kind, notices=None: "payload")
     monkeypatch.setattr(engine, "analyze_asset_with_ai", lambda preview, **kw: response)
     monkeypatch.setattr(deps, "DRAFT_FILE", tmp_path / "staging-draft.json")
     monkeypatch.setattr(analysis_route.time, "sleep", lambda seconds: None)

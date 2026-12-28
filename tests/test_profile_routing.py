@@ -9,7 +9,7 @@ import engine
 from server.routes import analysis as analysis_route
 
 
-def _run(files, profile, monkeypatch, extract=lambda p, kind: "payload"):
+def _run(files, profile, monkeypatch, extract=lambda p, kind, notices=None: "payload"):
     """Run ``run_analysis`` with extraction + AI stubbed, capturing profiles."""
     seen: list[tuple[str, str]] = []
 

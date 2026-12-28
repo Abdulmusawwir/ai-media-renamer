@@ -102,6 +102,37 @@ export function classifyFile(
   return "document";
 }
 
+/**
+ * Upfront warning for a queue containing recordings while the speech-to-text
+ * (Whisper) size is one of the small ones. The small sizes handle English
+ * well but other languages poorly, and the user currently learns that only
+ * from a log line after the run - if at all. Shown BEFORE the run so the
+ * choice (continue anyway, or switch size in Settings) is theirs; it never
+ * blocks. An unknown/missing size resolves to "base", mirroring the engine,
+ * which falls back to base for anything outside its allow-list.
+ */
+export function smallWhisperWarning(
+  filePaths: string[],
+  config: Record<string, unknown> | null,
+): string | null {
+  const known = ["tiny", "base", "small", "medium", "large-v3"];
+  const raw = String(
+    (config?.model as { whisper_model?: unknown } | undefined)?.whisper_model ?? "",
+  )
+    .toLowerCase()
+    .trim();
+  const size = known.includes(raw) ? raw : "base";
+  if (size !== "tiny" && size !== "base") return null;
+  const recordings = filePaths.filter((f) => classifyFile(f, config) === "audio").length;
+  if (recordings === 0) return null;
+  return (
+    `These ${recordings} recording${recordings === 1 ? "" : "s"} will be transcribed with the small "${size}" speech model. ` +
+    "English is handled well, but other languages (for example Urdu) may give less accurate names. " +
+    "You can switch to Small or Medium in Settings for better results (slower, one-time download) - " +
+    "or just run the analysis either way."
+  );
+}
+
 /** Shown when the queue has images/videos but the active model is text-only. */
 export const VISION_MODEL_REQUIRED =
   "The active model cannot read images - pick a Vision model in Models.";

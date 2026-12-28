@@ -141,6 +141,28 @@ def test_missing_model_dir_is_rejected(config_client, tmp_path):
     assert missing in resp.json()["detail"]
 
 
+def test_whisper_model_roundtrips_through_put_and_get(config_client):
+    client, cfg_path = config_client
+
+    resp = _put(client, {"model": {"whisper_model": "small"}})
+
+    assert resp.status_code == 200
+    assert resp.json()["model"]["whisper_model"] == "small"
+    on_disk = json.loads(cfg_path.read_text(encoding="utf-8"))
+    assert on_disk["model"]["whisper_model"] == "small"
+
+
+def test_unknown_whisper_model_is_rejected_and_not_persisted(config_client):
+    client, cfg_path = config_client
+
+    resp = _put(client, {"model": {"whisper_model": "C:/models/evil"}})
+
+    assert resp.status_code == 400
+    assert "whisper_model" in resp.json()["detail"]
+    on_disk = json.loads(cfg_path.read_text(encoding="utf-8"))
+    assert "whisper_model" not in on_disk["model"]
+
+
 def test_install_dirs_pick_up_configured_scan_dir(monkeypatch, tmp_path):
     folder = tmp_path / "ggufs"
     folder.mkdir()
